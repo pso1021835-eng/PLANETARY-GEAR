@@ -2115,6 +2115,33 @@ const recFrac = st => { const n = st.R + st.s, d = st.s, g = (a, b) => b ? g(b, 
 $('#recDlg').addEventListener('close', abortRec);
 $('#recCancel').onclick = () => { abortRec(); };
 $('#recDlg').addEventListener('input', () => { abortRec(); recRevision++; REC = null; $('#recOut').textContent = ''; $('#trialOut').textContent = ''; });
+function runRecV2(design, spec, opt) {
+  if (typeof Worker !== 'function' || location.protocol === 'file:') {
+    return window.PGDRecommendV2.run(design, spec, {
+      E, C: window.PGDChecks, PG: PGD3D, bearings: window.PGDBearings?.crossRoller,
+    }, opt);
+  }
+  const { signal, onProgress } = opt;
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(signal.reason); return; }
+    const worker = new Worker('recommend-worker.js?v=t8fix-1');
+    const finish = (callback, value) => {
+      signal.removeEventListener('abort', abort);
+      worker.terminate();
+      callback(value);
+    };
+    const abort = () => finish(reject, signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    worker.onmessage = ({ data }) => {
+      if (data.progress) onProgress(data.progress);
+      else if (data.error) finish(reject, new Error(data.error));
+      else finish(resolve, data.result);
+    };
+    worker.onerror = event => finish(reject, new Error(event.message || '추천 계산 작업을 불러오지 못했습니다.'));
+    try { worker.postMessage({ design, spec }); }
+    catch (error) { finish(reject, error); }
+  });
+}
 $('#recGo').onclick = async () => {
   const num = id => +$('#' + id).value, out = $('#recOut');
   const engineMode = $('#rEngine')?.value || 'v2';
@@ -2159,10 +2186,10 @@ $('#recGo').onclick = async () => {
     const phaseLabel = { shortlist: '후보 탐색', eval: '정밀 계산·장착 검증', whatif: '개선안(What-if) 시뮬레이션' };
     let R2;
     try {
-      R2 = await window.PGDRecommendV2.run(design, {
+      R2 = await runRecV2(design, {
         ratio: spec.ratio, OD: spec.OD, H: spec.H, hollow: spec.hollow, mods: spec.mods, betas: spec.betas,
         modes: spec.modes, relaxInteger, ratioTolPct: relaxInteger ? Math.max(1, spec.ratioTolPct || 1) : 0,
-      }, { E, C: window.PGDChecks, PG: PGD3D, bearings: window.PGDBearings?.crossRoller }, {
+      }, {
         signal: ac.signal,
         onProgress: ev => setProg(`${phaseLabel[ev.phase] || ev.phase}… ${ev.done}/${ev.total} (${ev.pct}%)`, ev.pct),
       });
@@ -2185,17 +2212,26 @@ $('#recGo').onclick = async () => {
     const mLab = { pass: '<span class="good">충족</span>', input: '<span class="note">확인 필요</span>', fail: '<span class="bad">미달</span>' };
     const fmtVal = v => v && typeof v === 'object' ? (v.status === 'unloaded' ? '무부하' : v.status === 'endurance_inf' ? '무한수명' : '—') : fmt(v, 2);
 
-    const b = R2.bearing, bl = R2.bearingLimits, bs = R2.bearingStiffness;
-    const brgBanner = b ? `<p class="note"><b>출력 베어링:</b> ${esc(b.maker + ' ' + b.model)} (d${b.d}×D${b.D}×B${b.B} · dp ${fmt(bl.dp, 1)} mm) · <b>대용 한계토크(Q1-A M0):</b> ${fmt(bl.T_lim, 1)} N·m → 정격(1/3) <b>${fmt(bl.T_rated, 1)}</b> · 피크(2×) <b>${fmt(bl.T_peak, 1)}</b> N·m · <b>강성 Km:</b> ${bs?.Km ? fmt(bs.Km, 1) + ' N·m/arcmin' : '미수렴'} <small>(${esc(bs?.method || '')})</small></p>` : '';
+    const bearingsUsed = R2.bearingsUsed || [];
+    const brgBanner = bearingsUsed.length
+      ? `<p class="note"><b>출력 베어링:</b> ${bearingsUsed.length}종 · 각 추천안에서 대용 한계토크와 기울임 강성 확인</p>`
+      : '';
+    const bearingDetails = r => {
+      const { bearing: b, bearingLimits: bl, bearingStiffness: bs } = r;
+      return `<b>${esc(b.maker + ' ' + b.model)}</b><br><small class="note">d${b.d}×D${b.D}×B${b.B} · dp ${fmt(bl.dp, 1)} mm<br>대용 한계 M0 ${fmt(bl.T_lim, 1)} · 정격 ${fmt(bl.T_rated, 1)} · 피크 ${fmt(bl.T_peak, 1)} N·m<br>Km ${bs?.Km ? fmt(bs.Km, 1) + ' N·m/arcmin' : '계산 불가'} · ${esc(bs?.method || '')}</small>`;
+    };
     const covBanner = `<p class="note"><b>탐색 결과:</b> ${cov.satisfied ? `<span class="good">완전 충족 ${cov.foundCount}안 확보 (≥${cov.targetMin}안 달성)</span>` : `<span class="bad">완전 충족 ${cov.foundCount}안 (목표 ≥${cov.targetMin}안 미만)</span>`} · 탐색 ${R2.searched.toLocaleString()} → 정밀평가 ${R2.evaluated} · ${R2.ms} ms${cov.failReasons.length ? `<br>주요 제한: ${esc(cov.failReasons.slice(0, 3).join(' · '))}` : ''}${cov.relaxations.length ? `<br>완화 제안: ${esc(cov.relaxations.join(' · '))}` : ''}</p>`;
 
     if (!recs.length) {
       out.innerHTML = brgBanner + '<p class="bad">조건을 만족하는 기어 조합을 찾지 못했습니다.</p>' + covBanner;
       return;
     }
-    const required = Math.max(design.req.Trated, bl?.T_rated || 0);
-    const scale = Math.max(required, ...recs.map(r => Number.isFinite(r.cap) ? r.cap : 0));
-    const capBar = r => `<b class="${r.cap < required ? 'bad' : 'good'}">${fmt(r.cap, 1)}</b><span class="pg-bar pg-candidate limit ${r.cap < required ? 'bad' : 'good'}" aria-hidden="true"><i style="width:${100 * r.cap / Math.max(scale, 1e-6)}%"></i><em style="left:${100 * required / Math.max(scale, 1e-6)}%"></em></span>`;
+    const requiredOf = r => Math.max(design.req.Trated, r.bearingLimits.T_rated);
+    const scale = Math.max(...recs.map(r => Math.max(requiredOf(r), Number.isFinite(r.cap) ? r.cap : 0)), 1e-6);
+    const capBar = r => {
+      const required = requiredOf(r), cls = r.cap < required ? 'bad' : 'good';
+      return `<b class="${cls}">${fmt(r.cap, 1)}</b><span class="pg-bar pg-candidate limit ${cls}" aria-hidden="true"><i style="width:${100 * r.cap / scale}%"></i><em title="정격 기준 ${fmt(required, 1)} N·m" style="left:${100 * required / scale}%"></em></span>`;
+    };
     const stgTxt = r => r.stages.map(s => `${r.stages.length > 1 ? `${s.stage}단 ` : ''}m${s.m} · S${s.s}/P${s.p}/R${s.R}×${s.n} · b${fmt(s.b, 1)} · ${s.grade}급(${s.mat})`).join('<br>');
     const evDetails = r => {
       const evRows = (r.evidence || []).filter(e => e.status !== 'ok').map(e => `<li>${esc(e.label)}: 요구 ${esc(fmtVal(e.req))} vs 계산 ${esc(fmtVal(e.calc))} ${esc(e.unit || '')} (${e.status === 'over' ? '오버' : e.status === 'pending' ? '확인필요' : '미달'}${e.deltaPct != null ? ` ${e.deltaPct > 0 ? '+' : ''}${fmt(e.deltaPct, 1)}%` : ''})</li>`).join('');
@@ -2205,8 +2241,8 @@ $('#recGo').onclick = async () => {
     };
 
     out.innerHTML = brgBanner + covBanner +
-      `<div class="scroll"><table><tr><th>순위</th><th class="l">대표 역할</th><th>구성 · β</th><th>감속비</th><th class="l">제원 (모듈 · 잇수 · 유성 · 치폭 · 등급)</th><th>질량 · 1단 관성</th><th>허용 토크<br><small>N·m · 출력</small></th><th>장착<br><small>2-8</small></th><th class="l">근거 · What-if</th><th>외경 × 높이</th><th></th></tr>
-      ${recs.map((r, k) => `<tr class="${k === 0 && r.fullyFeasible ? 'gov' : ''}"><td>${r.rank}</td><td class="l">${esc(r.role)}</td><td>${typeName[r.type]}<br><small class="note">β ${r.beta}°</small></td><td><b>${fmt(r.ratio, 3)}</b></td><td class="l">${stgTxt(r)}</td><td>${fmt(r.mass * 1000, 0)} g<br><small class="note">J ${fmt(r.dynamics.J_eq * 1e6, 2)} g·m²</small></td><td>${capBar(r)}<br><small class="note">밸런스 ${fmt(r.balance * 100, 0)}%</small></td><td>${mLab[r.mountStatus] || r.mountStatus}</td><td class="l">${evDetails(r)}</td><td>Ø${fmt(r.OD, 1)} × ${fmt(r.H, 1)}</td><td><button class="btn" type="button" data-rec="${k}">적용</button></td></tr>`).join('')}</table></div>`;
+      `<div class="scroll"><table><tr><th>순위</th><th class="l">대표 역할</th><th>구성 · β</th><th>감속비</th><th class="l">제원 (모듈 · 잇수 · 유성 · 치폭 · 등급)</th><th>질량 · 1단 관성</th><th>허용 토크<br><small>N·m · 출력</small></th><th class="l">출력 베어링 · 장착</th><th class="l">근거 · What-if</th><th>외경 × 높이</th><th></th></tr>
+      ${recs.map((r, k) => `<tr class="${k === 0 && r.fullyFeasible ? 'gov' : ''}"><td>${r.rank}</td><td class="l">${esc(r.role)}</td><td>${typeName[r.type]}<br><small class="note">β ${r.beta}°</small></td><td><b>${fmt(r.ratio, 3)}</b></td><td class="l">${stgTxt(r)}</td><td>${fmt(r.mass * 1000, 0)} g<br><small class="note">J ${fmt(r.dynamics.J_eq * 1e3, 5)} g·m²</small></td><td>${capBar(r)}<br><small class="note">밸런스 ${fmt(r.balance * 100, 0)}%</small></td><td class="l">${bearingDetails(r)}<br>${mLab[r.mountStatus] || r.mountStatus}</td><td class="l">${evDetails(r)}</td><td>Ø${fmt(r.OD, 1)} × ${fmt(r.H, 1)}</td><td><button class="btn" type="button" data-rec="${k}">적용</button></td></tr>`).join('')}</table></div>`;
     out.querySelectorAll('[data-rec]').forEach(btn => btn.onclick = () => { const r = REC[+btn.dataset.rec]; D = JSON.parse(JSON.stringify(r.D)); $('#dname').value = D.name; $('#recDlg').close(); changed(); });
     return;
   }

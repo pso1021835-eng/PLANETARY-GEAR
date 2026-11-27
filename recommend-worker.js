@@ -1,0 +1,18 @@
+importScripts(
+  'carrier-geometry.js?v=pr28-1', 'bearings.js?v=brg-2', 'engine.js?v=bom1-1',
+  'viewer3d.js?v=bom1-1', 'checks.js?v=bom1-1', 'recommend-v2.js?v=t8fix-1'
+);
+
+self.onmessage = async ({ data: { design, spec } }) => {
+  try {
+    const result = await PGDRecommendV2.run(design, spec, {
+      E: PGD, C: PGDChecks, PG: PGD3D, bearings: PGDBearings.crossRoller,
+    }, {
+      onProgress: progress => self.postMessage({ progress }),
+    });
+    const recommendations = result.recommendations.map(({ R, cand, bs, opts, failKeys, ...row }) => row);
+    self.postMessage({ result: { ...result, recommendations } });
+  } catch (error) {
+    self.postMessage({ error: error.message });
+  }
+};
