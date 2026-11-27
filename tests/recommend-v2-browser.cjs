@@ -49,15 +49,46 @@ function serve() {
     await page.fill('#rH', '55');
     await page.fill('#rRatio', '16');
     await page.fill('#rMods', '0.5, 0.6, 0.8');
+    const cancelMs = await page.evaluate(() => new Promise((resolve, reject) => {
+      const out = document.querySelector('#recOut');
+      let started;
+      const observer = new MutationObserver(() => {
+        if (started === undefined && /정밀 계산·장착 검증… [1-9]/.test(out.textContent)) {
+          started = performance.now();
+          setTimeout(() => document.querySelector('#recCancel').click(), 0);
+        }
+        if (out.textContent.includes('추천 계산을 취소했습니다.')) {
+          observer.disconnect();
+          clearTimeout(deadline);
+          resolve(performance.now() - started);
+        }
+      });
+      const deadline = setTimeout(() => {
+        observer.disconnect();
+        reject(new Error('정밀 계산 중 추천 취소 확인 실패'));
+      }, 10000);
+      observer.observe(out, { childList: true });
+      document.querySelector('#recGo').click();
+    }));
+    assert.ok(cancelMs < 50, `정밀 계산 중 타이머 취소 <50ms, 실제 ${cancelMs.toFixed(1)}ms`);
+
     await page.click('#recGo');
     await page.waitForSelector('#recOut table', { timeout: 30000 });
 
     const outTxt = await page.$eval('#recOut', el => el.textContent);
     assert.match(outTxt, /출력 베어링:/);
-    assert.match(outTxt, /대용 한계토크\(Q1-A M0\):/);
-    assert.match(outTxt, /강성 Km:/);
-    const rowCount = await page.$$eval('#recOut > .scroll > table > tbody > tr', rows => rows.length);
-    assert.ok(rowCount >= 4, `헤더+최소 3안 기대, 실제 ${rowCount}행`);
+    const rows = await page.$$eval('#recOut > .scroll > table tr', rows => rows
+      .filter(row => row.querySelector('[data-rec]'))
+      .map(row => ({
+        bearing: row.cells[7].textContent,
+        limit: row.cells[6].querySelector('em')?.title
+      })));
+    const rowCount = rows.length;
+    assert.ok(rowCount >= 3, `최소 3안 기대, 실제 ${rowCount}안`);
+    for (const { bearing, limit } of rows) {
+      assert.match(bearing, /(?:THK|IKO) .+대용 한계.+피크.+Km /);
+      assert.match(limit, /정격 기준 [\d.]+ N·m/);
+    }
 
     // 2) 1안 적용 후 다이얼로그 닫힘 & 설계명 갱신
     await page.click('#recOut [data-rec="0"]');
@@ -71,6 +102,8 @@ function serve() {
     await page.click('#bRecommend');
     await page.waitForSelector('#recDlg[open]');
     await page.selectOption('#rEngine', 'v1');
+    await page.fill('#rOD', '90');
+    await page.fill('#rH', '55');
     await page.fill('#rRatio', '9');
     await page.fill('#rRatioTol', '0');
     await page.fill('#rMods', '0.6');
@@ -78,7 +111,7 @@ function serve() {
     await page.waitForSelector('#recOut table', { timeout: 30000 });
 
     assert.equal(errors.length, 0, `pageerror 발생: ${errors.join(' | ')}`);
-    console.log(`recommend-v2-browser: PASS (v2 rows=${rowCount - 1}, applied="${dname}", v1 compat ok, errors=0)`);
+    console.log(`recommend-v2-browser: PASS (cancel=${cancelMs.toFixed(1)}ms, v2 rows=${rowCount}, applied="${dname}", v1 compat ok, errors=0)`);
   } finally {
     await browser.close();
     server.close();

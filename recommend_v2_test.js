@@ -50,6 +50,14 @@ async function main() {
     assert.deepEqual(V2.serializeMetric(Infinity, 'load_zero'), { status: 'unloaded', value: null });
     assert.deepEqual(V2.serializeMetric(Infinity, 'endurance'), { status: 'endurance_inf', value: null });
     assert.deepEqual(V2.serializeMetric(Infinity, 'unbounded'), { status: 'unbounded', value: null });
+    const nearTie = [
+      ['A', 50, 61], ['B', 50.04, 60], ['C', 50.08, 59],
+    ].map(([model, torque, D]) => ({ ...iko, model, d: 40, dp: 50, B: 5, D, C0: torque * 40 }));
+    const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    const req = { Trated: 10, Tpeak: 20, Temerg: 30, s0: 1, ext: { Fr: 0, Fa: 0, M: 0 } };
+    const rankings = orders.map(order => V2.selectBearingCandidates(req, { maxBearings: 3 }, order.map(i => nearTie[i]))
+      .map(entry => entry.b.model).join(''));
+    assert.equal(new Set(rankings).size, 1, '베어링 순위가 근접 동점의 입력 순서에 따라 달라지면 안 됨');
     console.log('1) Bearing stiffness, torque limits (Q1-A/Q4-C), Infinity serialization: PASS');
   }
 
@@ -128,10 +136,21 @@ async function main() {
     const relaxRes = await V2.run(base1, { ratio: 22.5, OD: 76, H: 40, mods: [0.5, 0.6, 0.7, 0.8], betas: [0, 12], relaxInteger: true, ratioTolPct: 1, modes: { shared: true, sep: true } }, ENV);
     assert.ok(relaxRes.recommendations.length > 0, 'GC-01 완화 모드 후보 도출');
     assert.ok(relaxRes.recommendations.every(r => Math.abs(r.ratio - 22.5) / 22.5 <= 0.01 + 1e-6), 'GC-01 완화 ±1% 범위 준수');
+    const byModel = new Map(relaxRes.bearingsUsed.map(entry => [entry.bearing.model, entry]));
+    assert.ok(relaxRes.recommendations.some(row =>
+      row.bearing.maker + ' ' + row.bearing.model !== relaxRes.bearingCandidates[0].name),
+    '탐색 1순위와 다른 베어링을 쓴 추천안 포함');
+    assert.deepEqual([...byModel.keys()], [...new Set(relaxRes.recommendations.map(r => r.bearing.model))]);
+    assert.equal(relaxRes.bearing.model, relaxRes.recommendations[0].bearing.model);
+    for (const row of relaxRes.recommendations) {
+      const entry = byModel.get(row.bearing.model);
+      assert.deepEqual(row.bearingLimits, entry.bearingLimits);
+      assert.deepEqual(row.bearingStiffness, V2.bearingStiffness(row.bearing, E));
+    }
     console.log(`4) GC-01 strict(none) & Q3-A relaxed(±1%): PASS (strict=0, relaxed=${relaxRes.recommendations.length}, feasible=${relaxRes.coverage.foundCount}, ${relaxRes.ms}ms)`);
   }
 
-  // 5) GC-02 (i=20, 2단 분리 정수비 4×5) 성능 ≤5초 & What-if 재판정
+  // 5) GC-02 (i=20, 2단 분리 정수비 4×5) 성능 ≤4초 & What-if 재판정
   {
     const base2 = makeBase({
       Trated: 28, Tpeak: 70, Temerg: 95, rpm: 3500, lifeH: 8000, ratio: 20, Dmax: 62, Lmax: 32,
@@ -139,7 +158,7 @@ async function main() {
       duty: [{ torque: 100, time: 20, rpm: 0, mode: 'rated' }, { torque: 60, time: 35, rpm: 0, mode: 'rated' }, { torque: 30, time: 30, rpm: 0, mode: 'rated' }, { torque: 70, time: 15, rpm: 0, mode: 'stop' }],
     }, 2, false);
     const res2 = await V2.run(base2, { ratio: 20, OD: 62, H: 32, mods: [0.4, 0.5, 0.6, 0.7], betas: [0, 12] }, ENV);
-    assert.ok(res2.ms <= 5000, `GC-02 실행시간 ≤5000ms 목표, 실제 ${res2.ms}ms`);
+    assert.ok(res2.ms <= 4000, `GC-02 실행시간 ≤4000ms 목표, 실제 ${res2.ms}ms`);
     assert.ok(res2.recommendations.length > 0, 'GC-02 정수비(4×5 등) 후보 도출');
     for (const r of res2.recommendations) {
       for (const s of r.stages) assert.equal(s.R % s.s, 0, 'GC-02 단별 정수비 준수');
@@ -150,7 +169,7 @@ async function main() {
         }
       }
     }
-    console.log(`5) GC-02 (i=20 integer 4x5 + What-if + ≤5s): PASS (found=${res2.coverage.foundCount}, top=${res2.recommendations.length}, ${res2.ms}ms)`);
+    console.log(`5) GC-02 (i=20 integer 4x5 + What-if + ≤4s): PASS (found=${res2.coverage.foundCount}, top=${res2.recommendations.length}, ${res2.ms}ms)`);
   }
 
   // 6) GC-03 (i=6, 1단 QDD 정수비) & 기존 GC-01/02/03 JSON 장착 상태(input/fail) 판별 회귀
@@ -166,6 +185,11 @@ async function main() {
       assert.equal(r.stages[0].R % r.stages[0].s, 0);
       const mRecalc = ENV.PG.partsList(r.R, r.D).reduce((s, p) => s + (p.mass || 0) * (p.qty || 1), 0);
       assert.ok(Math.abs(mRecalc - r.mass) < 1e-6, 'GC-03 최종 BOM 질량 동기화');
+      const carrier = ENV.PG.partsList(r.R, r.D).find(p => p.id === 'carrier1');
+      const geom = r.R.ctx.stages[0].carrier;
+      const expected = 0.5 * carrier.mass * ((geom.outerD / 2000) ** 2 + (geom.innerD / 2000) ** 2);
+      assert.ok(expected > 0 && Math.abs(r.dynamics.J_c1 - expected) < 1e-12, '캐리어 BOM 질량의 관성 반영');
+
     }
 
     // 장착 미확정(input) 및 장착 미달(fail)이 완전 충족에서 제외되는지 기존 T1 골든케이스 JSON으로 검증 (파일 존재 시)
@@ -208,22 +232,23 @@ async function main() {
   // 8) 실행 중 AbortSignal 취소(<50ms) 및 재실행 정상 복구
   {
     const ac = new AbortController();
-    let abortAt = 0, aborted = false;
-    try {
-      await V2.run(detBase, detSpec, ENV, {
-        signal: ac.signal,
-        onProgress: () => { if (!ac.signal.aborted) { abortAt = Date.now(); ac.abort(); } },
-      });
-    } catch (e) {
-      aborted = e.aborted === true || e.name === 'AbortError';
-    }
-    const cancelDelay = Date.now() - abortAt;
-    assert.ok(aborted, 'AbortSignal 즉시 취소 동작');
-    assert.ok(cancelDelay < 50, `취소 지연 <50ms 목표, 실제 ${cancelDelay}ms`);
+    let scheduledAt, timer, cancelledAt;
+    await assert.rejects(() => V2.run(detBase, detSpec, ENV, {
+      signal: ac.signal,
+      onProgress: event => {
+        if (event.phase !== 'eval' || event.done === 0 || event.done === event.total || scheduledAt !== undefined) return;
+        scheduledAt = performance.now();
+        timer = setTimeout(() => { cancelledAt = performance.now(); ac.abort(); }, 1);
+      },
+    }), { name: 'AbortError' });
+    clearTimeout(timer);
+    const cancelDelay = performance.now() - scheduledAt;
+    assert.ok(cancelledAt !== undefined && cancelDelay < 50,
+      `정밀평가 타이머 예약에서 취소 완료까지 50ms 미만, 실제 ${cancelDelay.toFixed(1)}ms`);
     // 취소 직후 재실행 정상 일치
     const after = await V2.run(detBase, detSpec, ENV);
     assert.equal(JSON.stringify(V2.toDeterministicSnapshot(after)), refSnap, '취소 후 재실행 결정성 일치');
-    console.log(`8) AbortSignal cancel (${cancelDelay}ms < 50ms) & clean re-run: PASS`);
+    console.log(`8) AbortSignal cancel (${cancelDelay.toFixed(1)}ms < 50ms) & clean re-run: PASS`);
   }
 
   // 9) R-T8 Q2-A 차단 결함 회귀 + noRegression(동수 교체·pass→input 금지) + THK Km 선도 판독 + 무부하/무한수명 실출력 구분

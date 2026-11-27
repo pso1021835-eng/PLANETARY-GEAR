@@ -12,6 +12,10 @@
   const r05 = v => Math.round(v * 2) / 2;
   const f05 = v => Math.floor(v * 2) / 2;
   const q4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : v;
+  const compareQuantized = (a, b, scale) => {
+    const qa = Math.round(a * scale), qb = Math.round(b * scale);
+    return qa < qb ? -1 : qa > qb ? 1 : 0;
+  };
   const gcd = (a, b) => b ? gcd(b, a % b) : a;
   const STEEL_RHO = 7850; // kg/m^3, 일반 합금강 밀도 (표준 물성)
 
@@ -226,7 +230,7 @@
         const xSlim = (x.b.d / x.lim.dp) >= 0.80;
         const ySlim = (y.b.d / y.lim.dp) >= 0.80;
         if (xSlim !== ySlim) return Number(ySlim) - Number(xSlim);
-        const tDiff = Math.round((x.lim.T_lim - y.lim.T_lim) * 10);
+        const tDiff = compareQuantized(x.lim.T_lim, y.lim.T_lim, 10);
         if (tDiff !== 0) return tDiff;
         return (x.b.D - y.b.D) || (x.b.B - y.b.B) || bearingId(x.b).localeCompare(bearingId(y.b));
       }
@@ -354,22 +358,22 @@
     const nA = a.stages.reduce((v, s) => v + s.n, 0);
     const nB = b.stages.reduce((v, s) => v + s.n, 0);
     if (nA !== nB) return nA - nB;
-    const pDiff = Math.round((b.proxyCap - a.proxyCap) * 1e4);
+    const pDiff = compareQuantized(b.proxyCap, a.proxyCap, 1e4);
     if (pDiff !== 0) return pDiff;
-    const jDiff = Math.round((a.proxyJ1 - b.proxyJ1) * 1e9);
+    const jDiff = compareQuantized(a.proxyJ1, b.proxyJ1, 1e9);
     if (jDiff !== 0) return jDiff;
-    const dDiff = Math.round((Math.abs(a.dev2) - Math.abs(b.dev2)) * 1e4);
+    const dDiff = compareQuantized(Math.abs(a.dev2), Math.abs(b.dev2), 1e4);
     if (dDiff !== 0) return dDiff;
     return candShortKey(a).localeCompare(candShortKey(b));
   }
 
   function compareShortlistLight(a, b) {
     // 경량·저관성 축 별도 top-K 슬롯
-    const jDiff = Math.round((a.proxyJ1 - b.proxyJ1) * 1e9);
+    const jDiff = compareQuantized(a.proxyJ1, b.proxyJ1, 1e9);
     if (jDiff !== 0) return jDiff;
-    const odDiff = Math.round((a.od1 - b.od1) * 1e4);
+    const odDiff = compareQuantized(a.od1, b.od1, 1e4);
     if (odDiff !== 0) return odDiff;
-    const pDiff = Math.round((b.proxyCap - a.proxyCap) * 1e4);
+    const pDiff = compareQuantized(b.proxyCap, a.proxyCap, 1e4);
     if (pDiff !== 0) return pDiff;
     return candShortKey(a).localeCompare(candShortKey(b));
   }
@@ -394,6 +398,19 @@
   const yieldTick = () => typeof setImmediate === 'function'
     ? new Promise(r => setImmediate(r))
     : new Promise(r => setTimeout(r, 0));
+
+  const monotonicNow = () => globalThis.performance?.now() ?? Date.now();
+
+  function createCheckpoint(signal) {
+    let lastYield = monotonicNow();
+    return async (force = false) => {
+      checkAbort(signal);
+      if (!force && monotonicNow() - lastYield < 8) return;
+      await yieldTick();
+      lastYield = monotonicNow();
+      checkAbort(signal);
+    };
+  }
 
   // ---- Stage 2–3 비동기 탐색 (청크 진행률 + AbortSignal + 전순서 top-K)
   async function searchShortlistAsync(spec, bearingEntry, passCfg, E, opt = {}) {
@@ -474,25 +491,24 @@
       insertTopK(lightBins.get(gKey), cand, lightLimit, compareShortlistLight);
     };
 
-    const maybeYield = async () => {
+    let lastYield = monotonicNow();
+    const maybeYield = () => {
       ops++;
-      if (!emittedFirst || ops % chunkSize === 0) {
-        emittedFirst = true;
+      if (emittedFirst && ops % chunkSize !== 0 &&
+          (ops % 64 !== 0 || monotonicNow() - lastYield < 8)) return null;
+      emittedFirst = true;
+      checkAbort(signal);
+      onProgress?.({
+        phase: 'shortlist', done: doneTasks, total: Math.max(1, totalTasks),
+        pct: Math.min(99, Math.round(100 * doneTasks / Math.max(1, totalTasks))),
+      });
+      return yieldTick().then(() => {
+        lastYield = monotonicNow();
         checkAbort(signal);
-        if (onProgress) {
-          onProgress({
-            phase: 'shortlist',
-            done: doneTasks,
-            total: Math.max(1, totalTasks),
-            pct: Math.min(99, Math.round(100 * doneTasks / Math.max(1, totalTasks))),
-          });
-        }
-        await yieldTick();
-        checkAbort(signal);
-      }
+      });
     };
 
-    // 첫 청크 ≤50 ms 내 shortlist 진행률 이벤트 발행 보장
+    // Yield before beginning the first shortlist chunk.
     await maybeYield();
 
     for (const beta of betas) {
@@ -540,6 +556,8 @@
           const R1cap = Math.floor((Dcap - 10.5 * m1) / mt1);
           const arr = [];
           for (let R1 = RULE.minRingTeeth; R1 <= R1cap; R1++) {
+            const pause = maybeYield();
+            if (pause) await pause;
             const od1 = ringODEst(m1, R1, beta);
             for (const o1 of getStages(m1, R1, RULE.stageRatio)) {
               if (!sunHollowPreOK(o1, beta)) continue;
@@ -571,7 +589,8 @@
           const opts2 = getStages(m2, R2, target <= RULE.stageRatio[1] + 1e-6 ? singleBounds : RULE.stageRatio);
 
           for (const o2 of opts2) {
-            await maybeYield();
+            const pause = maybeYield();
+            if (pause) await pause;
             if (!sunHollowPreOK(o2, beta)) continue;
             const i2 = o2.ratio;
 
@@ -587,6 +606,8 @@
             // ① 링 공유 (단계 16)
             if (modes.shared) {
               for (const o1 of opts2) {
+                const pause = maybeYield();
+                if (pause) await pause;
                 if (o1.ratio < l1 - 1e-9 || o1.ratio > h1 + 1e-9) continue;
                 if (!sunHollowPreOK(o1, beta)) continue;
                 tryPushCand('shared', beta, [o1, o2], dev2, od2, od2, () => resolveShared(o1, o2));
@@ -602,6 +623,8 @@
                 const arr = sepFirstByMod.get(m1);
                 if (!arr || !arr.length) continue;
                 for (let idx = lowerBound(arr, l1 - 1e-9); idx < arr.length && arr[idx].o1.ratio <= h1 + 1e-9; idx++) {
+                  const pause = maybeYield();
+                  if (pause) await pause;
                   const { o1, od1 } = arr[idx];
                   if (od1 > od2 + 1e-6) continue;
                   if (m1 === m2 && o1.R === R2) continue;
@@ -792,7 +815,7 @@
   }
 
   // ---- 1단 동역학 지표 (단계 18-19: 관성·속도·마찰·효율·강성 출력환산)
-  function computeStage1Dynamics(R, D, L, PG) {
+  function computeStage1Dynamics(R, D, L, PG, bom) {
     const stg0 = R.ctx.stages[0];
     const s0 = stg0.st;
     const g0 = stg0.geo;
@@ -800,8 +823,8 @@
     const iAfter = R.ctx.stages.slice(1).reduce((v, s) => v * s.geo.ratio, 1);
 
     // 실제 부품 질량 기반 관성 (1단 썬·유성·캐리어 포함, kg·m^2)
-    let parts = [];
-    try { if (PG?.partsList) parts = PG.partsList(R, D); } catch (e) { }
+    let parts = bom || [];
+    try { if (!bom && PG?.partsList) parts = PG.partsList(R, D); } catch (e) { }
     const massOfId = id => {
       const p = parts.find(x => x.id === id);
       return p ? (p.mass || 0) : null;
@@ -810,10 +833,10 @@
     const diS = (g0.rims?.[0]?.solid ? 0 : (g0.rims?.[0]?.diameter || 0)) / 1000;
     const diP = (g0.rims?.[1]?.solid ? 0 : (g0.rims?.[1]?.diameter || 0)) / 1000;
     const ms = massOfId('sun1') ?? (STEEL_RHO * PI / 4 * Math.max(0, ds * ds - diS * diS) * bw);
-    const mp = massOfId('pl1') ?? (STEEL_RHO * PI / 4 * Math.max(0, dp * dp - diP * diP) * bw);
-    const mc = massOfId('car1') ?? 0;
-    const carOD = (stg0.carrier?.outerD || g0.parts[2].d * 0.8) / 1000;
-    const carID = (stg0.carrier?.innerD || ds * 1.1) / 1000;
+    const mp = massOfId('planet1') ?? (STEEL_RHO * PI / 4 * Math.max(0, dp * dp - diP * diP) * bw);
+    const mc = massOfId('carrier1') ?? 0;
+    const carOD = (stg0.carrier?.outerD ?? g0.parts[2].d * 0.8) / 1000;
+    const carID = (stg0.carrier?.innerD ?? g0.parts[0].d * 1.1) / 1000;
 
     const J_s1 = 0.5 * ms * ((ds / 2) ** 2 + (diS / 2) ** 2);
     const J_p1 = 0.5 * mp * ((dp / 2) ** 2 + (diP / 2) ** 2);
@@ -875,6 +898,21 @@
       if (gF.length) return { ok: false, why: `${stg.i + 1}단 기하 오류: ${gF.join(' · ')}`, D, bs };
     }
 
+    if (opts.deferMountFail && C?.outBearingFit) {
+      let fit, layout;
+      try {
+        layout = PG.layout({ ctx: ctxPre }, D);
+        fit = C.outBearingFit({ ctx: ctxPre }, D, layout);
+      }
+      catch (e) { return { ok: false, why: '배치 계산 실패: ' + e.message, D, bs }; }
+      // These failures already stop width tuning. Rate them only when needed to explain a shortfall.
+      const mountFailure = fit?.inner?.checks.find(check => check.status === 'fail');
+      const outsideOD = spec.OD > 0 && 2 * Math.max(layout.housR, layout.flangeR) > spec.OD + 0.05;
+      if (mountFailure || outsideOD) {
+        return { ok: false, deferred: true, D, bs, why: mountFailure?.note || '외경 상한 초과' };
+      }
+    }
+
     let R;
     try { R = E.analyze(D); } catch (e) { return { ok: false, why: '계산 오류: ' + e.message, D, bs }; }
     if (R.errors && R.errors.length) return { ok: false, why: R.errors[0], D, bs, R };
@@ -890,9 +928,10 @@
     const mountChecks = CK['2-8']?.fit?.inner?.checks || [];
 
     // BOM 질량 정밀 산출
-    let mass = Infinity;
+    let mass = Infinity, bom;
     try {
-      mass = PG.partsList(R, D).reduce((s, p) => s + (p.mass || 0) * (p.qty || 1), 0);
+      bom = PG.partsList(R, D);
+      mass = bom.reduce((s, p) => s + (p.mass || 0) * (p.qty || 1), 0);
     } catch (e) { mass = Infinity; }
 
     // 단별 허용 토크 (공통 출력축 환산: 1단은 reducerCap 직사용, 2단 중간반복은 rated 안전율 근사, 최종확정 시 E.capacity 정밀계산)
@@ -920,7 +959,7 @@
     const balance = outCaps.length > 1 ? Math.min(...outCaps) / Math.max(Math.max(...outCaps), 1e-9) : 1;
 
     // 1단 동역학
-    const dynamics = computeStage1Dynamics(R, D, L, PG);
+    const dynamics = computeStage1Dynamics(R, D, L, PG, bom);
 
     // 필수 판정 집계 (원값 판정 — 반올림 전)
     const failMap = new Map();
@@ -1040,7 +1079,8 @@
   }
 
   // ---- Stage 4: 치폭 배분·밸런스 + 재검토 (단계 20, 22)
-  function tuneAndRework(base, spec, cand, passOpts, env) {
+  async function tuneAndRework(base, spec, cand, passOpts, env, checkpoint) {
+    await checkpoint();
     const { E } = env;
     const cosB = Math.cos(cand.beta * RAD);
     const d1Of = s => (s.m / cosB) * Math.min(s.s, s.p);
@@ -1075,13 +1115,14 @@
     }
 
     // 높이 제약이 있으면 초기 치폭 합이 H_avail을 넘지 않게 축소
-    const buildEval = (w, o, fast = true) => {
+    const buildEval = async (w, o, deferMountFail = false) => {
+      await checkpoint();
       const D = buildDesign(base, spec, cand, w, o, E);
-      return evaluateDesign(D, spec, cand, w, { ...o, fastStageCap: fast }, env);
+      return evaluateDesign(D, spec, cand, w, { ...o, fastStageCap: true, deferMountFail }, env);
     };
 
     let curOpts = { ...passOpts };
-    let best = buildEval(bs, curOpts, true);
+    let best = await buildEval(bs, curOpts, true);
     if (!best.ok) return best;
 
     // 장착 불가 또는 외경 불가 등 치폭 조정으로 해결 불가한 후보는 즉시 반환
@@ -1113,7 +1154,7 @@
         }
       }
       if (nb.every((v, k) => v === bs[k])) break;
-      const alt = buildEval(nb, curOpts, true);
+      const alt = await buildEval(nb, curOpts);
       if (alt.ok && sameTeethAndRatio(best, alt) && (
         (best.failKeys.has('env:H') && !alt.failKeys.has('env:H') && noRegression({ ...best, failKeys: new Set([...best.failKeys]) }, alt)) ||
         (noRegression(best, alt) && (alt.failCount < best.failCount || alt.cap > best.cap * (1 + RULE.improveThreshold) || (alt.fullyFeasible && best.fullyFeasible && alt.balance > best.balance + 0.05 && alt.mass < best.mass)))
@@ -1134,7 +1175,7 @@
         nb[strong] = +(nb[strong] - step).toFixed(1);
         nb[weak] = clampB(cand.stages[weak], nb[weak] + step);
         if (nb.every((v, k) => v === bs[k])) break;
-        const alt = buildEval(nb, curOpts, true);
+        const alt = await buildEval(nb, curOpts);
         if (alt.ok && sameTeethAndRatio(best, alt) && noRegression(best, alt) &&
             (alt.failCount < best.failCount || alt.cap > best.cap * (1 + RULE.improveThreshold))) {
           best = alt; bs = nb;
@@ -1150,6 +1191,7 @@
       const Dt = clone(best.D);
       let mod = false;
       for (let i = 0; i < Dt.config.stages; i++) {
+        await checkpoint();
         const sc = E.shiftCandidates(Dt, i, 'slide')?.list?.[0];
         if (sc && Number.isFinite(sc.xs) && Number.isFinite(sc.xp)) {
           Dt.stages[i].xs = +sc.xs.toFixed(4);
@@ -1160,6 +1202,7 @@
         }
       }
       if (mod) {
+        await checkpoint();
         const alt = evaluateDesign(Dt, spec, cand, bs, { ...curOpts, fastStageCap: true }, env);
         if (alt.ok && sameTeethAndRatio(best, alt) && noRegression(best, alt) &&
             (alt.failCount < best.failCount || alt.cap > best.cap * (1 + RULE.improveThreshold))) {
@@ -1173,7 +1216,7 @@
     if (canImprove() && hasGearFail() && (curOpts.grade ?? best.D.stages[0].grade) > 5 && reworkCount < RULE.maxReworkIters) {
       reworkCount++;
       const o5 = { ...curOpts, grade: 5 };
-      const alt = buildEval(bs, o5, true);
+      const alt = await buildEval(bs, o5);
       if (alt.ok && noRegression(best, alt) && (alt.failCount < best.failCount || alt.cap > best.cap * (1 + RULE.improveThreshold))) {
         best = alt; curOpts = o5;
       }
@@ -1183,7 +1226,7 @@
     if (canImprove() && hasGearFail() && spec.allowCarburize !== false && cand.stages.some(s => s.m > 0.4) && !curOpts.carburize && reworkCount < RULE.maxReworkIters) {
       reworkCount++;
       const oC = { ...curOpts, carburize: true };
-      const alt = buildEval(bs, oC, true);
+      const alt = await buildEval(bs, oC);
       if (alt.ok && noRegression(best, alt) && (alt.failCount < best.failCount || alt.cap > best.cap * (1 + RULE.improveThreshold))) {
         best = alt; curOpts = oC;
       }
@@ -1369,9 +1412,9 @@
     const nA = a.stages.reduce((v, s) => v + s.n, 0);
     const nB = b.stages.reduce((v, s) => v + s.n, 0);
     if (nA !== nB) return nA - nB;
-    const bDiff = Math.round((b.balance - a.balance) * 1e4);
+    const bDiff = compareQuantized(b.balance, a.balance, 1e4);
     if (bDiff !== 0) return bDiff;
-    const cDiff = Math.round((b.cap - a.cap) * 1e4);
+    const cDiff = compareQuantized(b.cap, a.cap, 1e4);
     if (cDiff !== 0) return cDiff;
     return a.canonicalKey.localeCompare(b.canonicalKey);
   }
@@ -1380,11 +1423,11 @@
     if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
     if (a.failCount !== b.failCount) return a.failCount - b.failCount;
     if (a.mountPending !== b.mountPending) return Number(a.mountPending) - Number(b.mountPending);
-    const mDiff = Math.round((a.mass - b.mass) * 1e5);
+    const mDiff = compareQuantized(a.mass, b.mass, 1e5);
     if (mDiff !== 0) return mDiff;
-    const jDiff = Math.round((a.dynamics.J_eq - b.dynamics.J_eq) * 1e9);
+    const jDiff = compareQuantized(a.dynamics.J_eq, b.dynamics.J_eq, 1e9);
     if (jDiff !== 0) return jDiff;
-    const eDiff = Math.round(((b.dynamics.eta1 || 0) - (a.dynamics.eta1 || 0)) * 1e5);
+    const eDiff = compareQuantized(b.dynamics.eta1 || 0, a.dynamics.eta1 || 0, 1e5);
     if (eDiff !== 0) return eDiff;
     return a.canonicalKey.localeCompare(b.canonicalKey);
   }
@@ -1393,9 +1436,9 @@
     if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
     if (a.failCount !== b.failCount) return a.failCount - b.failCount;
     if (a.mountPending !== b.mountPending) return Number(a.mountPending) - Number(b.mountPending);
-    const cDiff = Math.round((b.cap - a.cap) * 1e4);
+    const cDiff = compareQuantized(b.cap, a.cap, 1e4);
     if (cDiff !== 0) return cDiff;
-    const kDiff = Math.round(((b.dynamics.stiffnessOut || 0) - (a.dynamics.stiffnessOut || 0)) * 1e4);
+    const kDiff = compareQuantized(b.dynamics.stiffnessOut || 0, a.dynamics.stiffnessOut || 0, 1e4);
     if (kDiff !== 0) return kDiff;
     return a.canonicalKey.localeCompare(b.canonicalKey);
   }
@@ -1481,7 +1524,7 @@
       failKeys: [...r.failKeys].sort(),
       stages: r.stages.map(s => ({ m: s.m, s: s.s, p: s.p, R: s.R, n: s.n, b: q4(s.b), grade: s.grade, mat: s.mat, xs: q4(s.xs), xp: q4(s.xp), xr: q4(s.xr), sunBore: q4(s.sunBore) })),
       dynamics: {
-        J_eq: q4(r.dynamics.J_eq * 1e6), // g·m^2 단위 양자화
+        J_eq: q4(r.dynamics.J_eq * 1e6), // kg·mm² 단위 양자화
         vt1: q4(r.dynamics.vt1),
         eta1: q4(r.dynamics.eta1),
         stiffnessOut: q4(r.dynamics.stiffnessOut),
@@ -1503,6 +1546,7 @@
           T_peak: q4(result.bearingLimits.T_peak),
         },
       } : null,
+      bearingsUsed: (result.bearingsUsed || []).map(b => bearingName(b.bearing)),
       recommendations: result.recommendations.map(pickRec),
     };
   }
@@ -1550,7 +1594,7 @@
       return {
         status: 'none',
         strictInteger: spec.strictInteger,
-        bearing: null, bearingLimits: null, bearingStiffness: null,
+        bearing: null, bearingLimits: null, bearingStiffness: null, bearingsUsed: [],
         recommendations: [],
         coverage: {
           targetMin: RULE.topMin, foundCount: 0, satisfied: false,
@@ -1562,8 +1606,7 @@
       };
     }
 
-    const primaryBearing = bearingPool[0];
-    const primaryStiff = bearingStiffness(primaryBearing.b, E);
+    const checkpoint = createCheckpoint(signal);
 
     // 확장 패스 순서: ① n=3 무전위 → ② n=3 전위허용 → ③ n=4..6 전위허용 (사양 13-14, 23 · 중복 n=3 재탐색 제거)
     const passes = [
@@ -1572,7 +1615,7 @@
       { name: 'n4to6-shift', ns: RULE.planetExtended, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: 2 },
     ];
 
-    const allEvaluated = [];
+    const allEvaluated = [], deferred = [];
     const seenCandKeys = new Set();
     const rejectReasons = new Map();
     const noteReject = why => { if (why) rejectReasons.set(why, (rejectReasons.get(why) || 0) + 1); };
@@ -1600,9 +1643,15 @@
           seenCandKeys.add(k);
           return true;
         });
+        if (toEval.length) {
+          onProgress?.({ phase: 'eval', done: 0, total: toEval.length, pct: 0 });
+          await checkpoint(true);
+        }
         for (let i = 0; i < toEval.length; i++) {
           checkAbort(signal);
-          const row = tuneAndRework(baseDesign, spec, toEval[i], { strictInteger: spec.strictInteger }, evalEnv);
+          const cand = toEval[i];
+          const row = await tuneAndRework(baseDesign, spec, cand, { strictInteger: spec.strictInteger }, evalEnv, checkpoint);
+          if (row.deferred) deferred.push({ ...row, cand });
           if (row.ok) {
             const invErrs = verifyInvariants(row, spec, spec.strictInteger, evalEnv);
             if (!invErrs.length) allEvaluated.push(row);
@@ -1612,8 +1661,7 @@
           }
           if (onProgress && (i % 4 === 3 || i === toEval.length - 1)) {
             onProgress({ phase: 'eval', done: i + 1, total: toEval.length, pct: Math.round(100 * (i + 1) / Math.max(1, toEval.length)) });
-            await yieldTick();
-            checkAbort(signal);
+            await checkpoint();
           }
         }
         if (feasibleDistinctCount() >= RULE.topMin) break;
@@ -1621,18 +1669,39 @@
       if (feasibleDistinctCount() >= RULE.topMin) break;
     }
 
+    // Keep enough rated near-misses to explain a shortfall without rating every identical seat failure.
+    for (const entry of deferred.sort((a, b) => compareShortlist(a.cand, b.cand))) {
+      if (dedupeByGearCombo(allEvaluated).length >= spec.topN) break;
+      await checkpoint();
+      const row = evaluateDesign(entry.D, spec, entry.cand, entry.bs, { strictInteger: spec.strictInteger, fastStageCap: true }, evalEnv);
+      if (row.ok && !verifyInvariants(row, spec, spec.strictInteger, evalEnv).length) allEvaluated.push(row);
+    }
+
     const distinct = dedupeByGearCombo(allEvaluated);
     const feasibleDistinct = distinct.filter(r => r.fullyFeasible);
     const top = pickRepresentativeTop(distinct, spec.topN);
 
-    // 최종 상위안만 exact stageCap(E.capacity) 정밀 동기화 + 근거표(단계 24) + What-if(단계 27)
+    const used = new Map();
+    // 최종 상위안의 단별 한계·근거·What-if 산출
     for (let k = 0; k < top.length; k++) {
-      checkAbort(signal);
-      if (top[k].stages.length > 1) {
-        const exact = evaluateDesign(clone(top[k].D), spec, top[k].cand, top[k].bs, { ...top[k].opts, fastStageCap: false }, evalEnv);
-        if (exact.ok) top[k] = { ...exact, role: top[k].role };
+      await checkpoint();
+      const row = top[k], { D, R } = row;
+      if (row.stages.length > 1) {
+        const op = { rpm: D.req.rpm, cycles: E.cyclesFor(D.req.lifeH) };
+        for (let i = 0; i < row.stageCap.length; i++) {
+          await checkpoint();
+          const stage = row.stageCap[i];
+          const after = R.ctx.stages.slice(i + 1).reduce((ratio, st) => ratio * st.geo.ratio, 1);
+          stage.out = Math.min(E.capacity(R.ctx, op, D.req, i + 1), R.bearingCap?.[i] ?? Infinity);
+          stage.own = stage.out / after;
+        }
+        const caps = row.stageCap.map(stage => stage.out);
+        row.balance = Math.min(...caps) / Math.max(...caps, 1e-9);
       }
-      top[k].rank = k + 1;
+      const key = bearingId(row.bearing);
+      if (!used.has(key)) used.set(key, { bearing: row.bearing, bearingLimits: row.bearingLimits, bearingStiffness: bearingStiffness(row.bearing, E) });
+      row.bearingStiffness = used.get(key).bearingStiffness;
+      row.rank = k + 1;
       top[k].evidence = buildEvidence(top[k], baseDesign.req);
       top[k].whatIf = (top[k].fullyFeasible || k >= RULE.topMin)
         ? []
@@ -1685,9 +1754,10 @@
     return {
       status,
       strictInteger: spec.strictInteger,
-      bearing: primaryBearing.b,
-      bearingLimits: primaryBearing.lim,
-      bearingStiffness: primaryStiff,
+      bearing: top[0]?.bearing ?? null,
+      bearingLimits: top[0]?.bearingLimits ?? null,
+      bearingStiffness: top[0]?.bearingStiffness ?? null,
+      bearingsUsed: [...used.values()],
       bearingCandidates: bearingPool.map(x => ({ name: bearingName(x.b), D: x.b.D, B: x.b.B, C0: x.b.C0, verified: x.ver, T_lim: q4(x.lim.T_lim), T_rated: q4(x.lim.T_rated), meetsReq: x.lim.meetsReqTorque && x.lim.extOk })),
       recommendations: top,
       coverage,
