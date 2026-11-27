@@ -128,9 +128,9 @@ label.f input{height:34px;padding:0 9px;background:var(--bg-deep);border:1px sol
     const m = ((cap / D.req.Trated) - 1) * 100;
     document.getElementById('dock').innerHTML = `
       <span class="light ${ok ? 'ok' : 'bad'}"><i></i>${ok ? '충족' : `미달 ${fails}건`}</span>
-      <div class="dock-kpi"><span>허용 / 요구 토크</span><b>${cap.toFixed(1)} / ${D.req.Trated.toFixed(1)} N·m</b></div>
+      <div class="dock-kpi"><span>허용 정격 / 요구 정격</span><b>${cap.toFixed(1)} / ${D.req.Trated.toFixed(1)} N·m</b></div>
       <div class="dock-sep"></div>
-      <div class="dock-kpi"><span>여유율</span><b class="${m >= 0 ? 'good' : 'bad'}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
+      <div class="dock-kpi"><span>한계(베어링) · 여유율</span><b>${item.bearingLimits?.T_lim ? item.bearingLimits.T_lim.toFixed(1) + ' N·m' : '—'} · <span class="${m >= 0 ? 'good' : 'bad'}">${m >= 0 ? '+' : ''}${m.toFixed(1)}%</span></b></div>
       <div class="dock-sep"></div>
       <div class="dock-kpi"><span>외형 · 질량</span><b>Ø${item.OD.toFixed(0)}×${item.H.toFixed(0)} mm · ${massGOf(item)} g</b></div>
       <div class="dock-sep"></div>

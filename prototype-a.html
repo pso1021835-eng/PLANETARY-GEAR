@@ -138,8 +138,8 @@ label.f input{height:38px;padding:0 10px;background:var(--bg-deep);border:1px so
           <span class="light ${ok ? 'ok' : 'bad'}"><i></i>${ok ? '전 항목 충족' : `미달 ${fails}건`}</span>
         </div>
         <div class="kpi-list">
-          <div class="kpi"><span>허용 / 요구 정격</span><b>${cap.toFixed(1)} / ${D.req.Trated.toFixed(1)} N·m</b></div>
-          <div class="kpi"><span>토크 여유율</span><b class="${marginPct >= 0 ? 'good' : 'bad'}">${marginPct >= 0 ? '+' : ''}${marginPct.toFixed(1)} %</b></div>
+          <div class="kpi"><span>허용 정격 / 요구 정격</span><b>${cap.toFixed(1)} / ${D.req.Trated.toFixed(1)} N·m</b></div>
+          <div class="kpi"><span>한계 토크(베어링) · 여유율</span><b>${item.bearingLimits?.T_lim ? item.bearingLimits.T_lim.toFixed(1) + ' N·m' : '—'} · <span class="${marginPct >= 0 ? 'good' : 'bad'}">${marginPct >= 0 ? '+' : ''}${marginPct.toFixed(1)}%</span></b></div>
           <div class="kpi"><span>감속비 · 외형</span><b>${item.ratio.toFixed(2)} : 1 · Ø${item.OD.toFixed(0)}×${item.H.toFixed(0)}</b></div>
           <div class="kpi"><span>예상 질량 · 베어링</span><b>${massGOf(item)} g · ${item.bearing?.model || D.outBearing?.name || '—'}</b></div>
         </div>

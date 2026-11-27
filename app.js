@@ -605,11 +605,17 @@ function go(id, anchor) {
   try { history.replaceState(null, '', '#' + id); } catch (e) { }
   renderRail(); render(); window.scrollTo(0, 0); applyFocus();
 }
+function bearingLimitNm(d = D) {
+  const b = d?.outBearing;
+  if (!(b?.C0 > 0 && b?.dp > 0)) return NaN;
+  const s0 = Math.max(1, d?.req?.s0 || 1);
+  return b.C0 * b.dp / (2000 * s0);
+}
 function torqueBars(target, limit) {
   if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(limit) || limit < 0) return '<p class="note">토크 비교 계산 불가</p>';
   const scale = Math.max(target, limit);
   const row = (title, value, cls) => `<div class="pg-compare-row"><div class="pg-compare-label"><span>${title}</span><b>${fmt(value, 1)} N·m</b></div><span aria-hidden="true" class="pg-bar ${cls}"><i style="width:${100 * value / scale}%"></i></span></div>`;
-  return `<div class="pg-compare">${row('요구 정격', target, '')}${row('기어·유성 베어링 한계', limit, limit < target ? 'limit bad' : 'limit')}</div>`;
+  return `<div class="pg-compare">${row('요구 정격', target, '')}${row('허용 정격 (기어·유성 베어링)', limit, limit < target ? 'limit bad' : 'limit')}</div>`;
 }
 function renderVerdict() {
   const el = $('#verdict'), chip = $('#vchip');
@@ -618,9 +624,10 @@ function renderVerdict() {
   const unavailable = R?.verdict?.filter(missing) || [];
   const status = [failed.length && failed.length + '개 미달', unavailable.length && unavailable.length + '개 계산 불가'].filter(Boolean).join(' · ') || '계산 항목 충족';
   const ok = !failed.length && !unavailable.length;
+  const bl = bearingLimitNm(D);
   if (chip) {
     if (!R || R.errors?.length) chip.innerHTML = '<b class="bad">계산 불가</b>';
-    else chip.innerHTML = `<span>한계 ${fmt(R.reducerCap, 1)} / 요구 ${fmt(D.req.Trated, 1)} N·m</span><span class="vb ${ok ? 'good' : 'bad'}">${status}</span><i>▾</i>`;
+    else chip.innerHTML = `<span>허용 정격 ${fmt(R.reducerCap, 1)} / 요구 정격 ${fmt(D.req.Trated, 1)} N·m${Number.isFinite(bl) ? ` · 한계(베어링) ${fmt(bl, 1)} N·m` : ''}</span><span class="vb ${ok ? 'good' : 'bad'}">${status}</span><i>▾</i>`;
   }
   if (!R || R.errors?.length) { el.innerHTML = `<div class="kpi"><div class="label">계산 불가</div></div><ul class="warns">${(R?.errors || []).map(e => `<li>${esc(e)}</li>`).join('')}</ul><button type="button" class="btn" data-vgo="page:1-1">요구 조건 확인</button>`; bindVerdictLinks(el); return; }
   const bearing = R.bearingCap?.indexOf(R.reducerCap) >= 0 && R.reducerCap !== R.capacityLife;
@@ -724,8 +731,8 @@ function showTorqueTrace() {
     ${support}<div class="scroll"><table><tr><th>비교 항목</th><th>기준안</th><th>현재안</th></tr>
     ${tr('단별 유성 치폭 / 개수',ref?.sizes || '—',cur.sizes)}${tr('운전 기준',renderCase(ref),renderCase(cur))}
     ${tr('요구 정격 N·m', ref ? fmt(ref.target,1) : '—', fmt(cur.target,1))}${tr('요구 대비 여유 N·m', ref ? fmt(ref.total-ref.target,1) : '—', fmt(cur.total-cur.target,1))}
-    ${tr('기어 한계 N·m',ref ? fmt(ref.gear,2) : '—',diff('gear'))}${tr('기어 지배 부위',ref?.part || '—',cur.part)}${tr('지배점 하중계수',ref?.loadFactors || '—',cur.loadFactors)}
-    ${tr('감속기 한계 N·m',ref ? fmt(ref.total,2) : '—',diff('total'))}${tr('감속기 지배 부위',ref?.gov || '—',cur.gov)}
+    ${tr('기어 허용 정격 N·m',ref ? fmt(ref.gear,2) : '—',diff('gear'))}${tr('기어 지배 부위',ref?.part || '—',cur.part)}${tr('지배점 하중계수',ref?.loadFactors || '—',cur.loadFactors)}
+    ${tr('허용 정격 (기어·유성 베어링) N·m',ref ? fmt(ref.total,2) : '—',diff('total'))}${tr('지배 부위',ref?.gov || '—',cur.gov)}
     ${tr('유성 베어링 L10 (최저)', ref ? (ref.L10 < 1e4 ? fmtN0(ref.L10) : fmtH(ref.L10)) + ' h' : '—', (cur.L10 < 1e4 ? fmtN0(cur.L10) : fmtH(cur.L10)) + ' h' + (ref && Math.abs(ref.L10 - cur.L10) > 1e-6 * Math.max(1, ref.L10) ? ` — ${causes.brg || '베어링 입력 변화 없음 (하중 변화)'}` : ''))}
     ${tr('유성 베어링 C / C0 · 출처', ref ? ref.brg.map((b, i) => `${i + 1}단 ${fmtN0(b.C)} / ${fmtN0(b.C0)} N · ${b.src}`).join(' · ') : '—', cur.brg.map((b, i) => `${i + 1}단 ${fmtN0(b.C)} / ${fmtN0(b.C0)} N · ${b.src}`).join(' · '))}
     ${tr('하중분배 방식', ref?.share || '—', cur.share)}${tr('목표 수명', ref ? fmt(ref.life, 0) + ' h' : '—', fmt(cur.life, 0) + ' h' + (ref && ref.life !== cur.life ? ' (변경)' : ''))}
@@ -871,7 +878,7 @@ const VIEWS = {
       <tr><td class="l">구성</td>${cmpItems.map(x => { const sm = x.summary || {}; return `<td>${sm.stages ? `${sm.stages}단${sm.sharedRing ? ' 공용' : ''} · ${(sm.gears || []).map(g => `m${g.m} ${g.s}/${g.p}/${g.r}×${g.n}`).join(' + ')}` : '—'}</td>`; }).join('')}</tr>
       <tr><td class="l">감속비</td>${cmpItems.map(x => `<td>${fN(x.summary?.ratio, 3)}</td>`).join('')}</tr>
       <tr><td class="l">외경 × 길이 (mm)</td>${cmpItems.map(x => `<td>${x.summary?.OD ? `Ø${fN(x.summary.OD)} × ${fN(x.summary.L)}` : '—'}</td>`).join('')}</tr>
-      <tr><td class="l">요구 정격 / 허용 토크</td>${cmpItems.map(x => `<td>${fN(x.request?.Trated)} / <b>${fN(x.summary?.reducerCap)}</b> N·m</td>`).join('')}</tr>
+      <tr><td class="l">요구 정격 / 허용 정격</td>${cmpItems.map(x => `<td>${fN(x.request?.Trated)} / <b>${fN(x.summary?.reducerCap)}</b> N·m</td>`).join('')}</tr>
       <tr><td class="l">출력 베어링</td>${cmpItems.map(x => `<td>${esc(x.summary?.outBearing || '—')}</td>`).join('')}</tr>
       <tr><td class="l">효율 / 백래시</td>${cmpItems.map(x => `<td>${x.summary?.eff != null ? fN(x.summary.eff * 100, 1) + '%' : '—'} / ${x.summary?.backlash != null ? fN(x.summary.backlash, 1) + '′' : '—'}</td>`).join('')}</tr>
       <tr><td class="l">지배 부위</td>${cmpItems.map(x => `<td class="l note">${esc(x.summary?.governing || '—')}</td>`).join('')}</tr>
@@ -899,7 +906,7 @@ const VIEWS = {
       <span class="note">내 케이스 ${mine.length}건 (IndexedDB · 제한 없음) · 기본 설계 ${DBLIB.length}건 · 비교 선택 ${DBCMP.size}/3</span></p>
       ${DBMSG ? `<p class="note" id="dbMsg">${esc(DBMSG)}</p>` : ''}</div>
       ${cmpCard}
-      <div class="card scroll"><table class="dbt"><tr><th>비교</th><th class="l">이름 · 개정</th><th>구성</th><th>감속비</th><th>외경 × 길이 mm</th><th>요구 정격</th><th>감속기 한계</th><th>기어 용량 N·m<br><small>오차 0 / ISO</small></th><th class="l">지배 부위</th><th>판정</th><th></th></tr>${my}${lib}</table>
+      <div class="card scroll"><table class="dbt"><tr><th>비교</th><th class="l">이름 · 개정</th><th>구성</th><th>감속비</th><th>외경 × 길이 mm</th><th>요구 정격</th><th>허용 정격</th><th>기어 용량 N·m<br><small>오차 0 / ISO</small></th><th class="l">지배 부위</th><th>판정</th><th></th></tr>${my}${lib}</table>
       ${!my && !lib ? '<p class="note">케이스가 없습니다.</p>' : ''}</div>`;
   },
   overviewOld() {
@@ -1089,14 +1096,16 @@ const W = {
   },
   limits() {
     if (!R?.ctx || R.errors?.length) return '';
-    return `<div class="card"><h3>한계 토크</h3><table>
+    const bl = bearingLimitNm(D);
+    return `<div class="card"><h3>허용 정격 · 한계 토크</h3><table>
       <tr><td>목표 수명 ${D.req.lifeH} h · ${D.req.rpm} rpm (기어)</td><td><button type="button" class="btn" data-torque-trace>${fmt(R.capacityLife)} N·m · 근거</button></td></tr>
       <tr><td>무한 수명 (10¹⁰회)</td><td>${fmt(R.capacityInf)} N·m</td></tr>
       <tr><td>정적 (피크 기준 SH ${D.req.SHstat} · SF ${D.req.SFstat})</td><td>${fmt(R.staticCap)} N·m</td></tr>
-      <tr><td>유성 베어링 한계 (목표 수명)</td><td>${R.bearingCap.map(v => fmt(v, 1)).join(' / ')} N·m</td></tr>
+      <tr><td>유성 베어링 허용 정격 (목표 수명)</td><td>${R.bearingCap.map(v => fmt(v, 1)).join(' / ')} N·m</td></tr>
       <tr><td>피크 ${D.req.Tpeak} N·m 지배 안전율</td><td class="${R.peakCheck.ok ? '' : 'bad'}">${fmt(R.peakCheck.S, 3)} / ${R.peakCheck.target} · ${R.peakCheck.label}</td></tr>
       <tr><td>비상 ${D.req.Temerg} N·m 지배 안전율</td><td class="${R.emergCheck.ok ? '' : 'bad'}">${fmt(R.emergCheck.S, 3)} / ${R.emergCheck.target} · ${R.emergCheck.label}</td></tr>
-      <tr><td><b>기어·유성 베어링 수명 한계</b></td><td><b>${fmt(R.reducerCap, 2)} N·m</b> · ${esc(R.reducerGov)}</td></tr></table></div>`;
+      <tr><td><b>허용 정격 (기어·유성 베어링)</b></td><td><b>${fmt(R.reducerCap, 2)} N·m</b> · ${esc(R.reducerGov)}</td></tr>
+      ${Number.isFinite(bl) ? `<tr><td><b>한계 토크 (출력 베어링 상한 M0)</b></td><td><b>${fmt(bl, 1)} N·m</b> · ${esc(D.outBearing?.name || '출력 베어링')}</td></tr>` : ''}</table></div>`;
   },
   lube() {
     if (!R?.lube) return '';
@@ -1838,7 +1847,7 @@ function overviewView() {
             <div data-cad-panel="results"><div class="ov-sum">${issues.length ? `<div class="card"><h3>기준 미달·주의 ${issues.length}곳</h3><ol class="iss">${issues.map((g, k) => `<li class="${g.sev}"><button data-iss="${k}">${esc(g.title)}</button></li>`).join('')}</ol></div>` : '<div class="card"><h3 class="good">모든 항목이 기준을 만족합니다</h3></div>'}
     ${VIEWS.overviewOld().replace(/^<h2>.*?<\/h2><p class="lead">.*?<\/p>/s, '')}${componentsHTML()}</div></div>
           </div></aside></section></div>
-    <footer class="cad-status"><span>감속비 <b>${fmt(R.ratio,2)} : 1</b></span><span>기어·유성 베어링 한계 <b>${fmt(R.reducerCap,2)} N·m</b></span><span class="note">드래그 회전 · Shift+드래그 이동 · 휠 확대 · 우클릭 보기 설정</span></footer>
+    <footer class="cad-status"><span>감속비 <b>${fmt(R.ratio,2)} : 1</b></span><span>허용 정격 <b>${fmt(R.reducerCap,2)} N·m</b></span>${Number.isFinite(bearingLimitNm(D)) ? `<span>한계(베어링) <b>${fmt(bearingLimitNm(D),1)} N·m</b></span>` : ''}<span class="note">드래그 회전 · Shift+드래그 이동 · 휠 확대 · 우클릭 보기 설정</span></footer>
   </section>`;
 }
 

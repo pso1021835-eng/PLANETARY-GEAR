@@ -231,6 +231,8 @@
 
     const Trated = srcD.req?.Trated;
     const reducerCap = srcR.reducerCap;
+    const ob = srcD.outBearing;
+    const bearingLimitNm = (ob?.C0 > 0 && ob?.dp > 0) ? ob.C0 * ob.dp / (2000 * Math.max(1, srcD.req?.s0 || 1)) : NaN;
     const marginNm = fin(reducerCap) && fin(Trated) ? reducerCap - Trated : NaN;
     const marginPct = fin(reducerCap) && fin(Trated) && Trated > 0 ? ((reducerCap / Trated) - 1) * 100 : NaN;
 
@@ -292,6 +294,7 @@
         rpm: srcD.req?.rpm,
         lifeH: srcD.req?.lifeH,
         reducerCap,
+        bearingLimitNm,
         capacityLife: srcR.capacityLife,
         staticCap: srcR.staticCap,
         marginNm,
@@ -384,7 +387,7 @@
 
         <div class="rep-kpis">
           <div class="rep-kpi"><span class="note">감속비 · 외형 · 질량</span><b data-rep-ratio>${f(k.ratio, 3)} : 1</b><small class="note">${fin(k.OD) ? `Ø${f(k.OD, 1)} × ${f(k.L, 1)} mm` : '—'}${fin(k.massG) ? ` · ${Math.round(k.massG)} g` : ''}</small></div>
-          <div class="rep-kpi"><span class="note">허용 / 요구 정격 토크</span><b><span data-rep-cap>${f(k.reducerCap, 2)}</span> / <span data-rep-req>${f(k.Trated, 1)}</span> N·m</b><small class="${marginCls}" data-rep-margin>여유율 ${esc(marginStr)}</small></div>
+          <div class="rep-kpi"><span class="note">허용 정격 / 요구 정격</span><b><span data-rep-cap>${f(k.reducerCap, 2)}</span> / <span data-rep-req>${f(k.Trated, 1)}</span> N·m</b><small class="${marginCls}" data-rep-margin>여유율 ${esc(marginStr)}${fin(k.bearingLimitNm) ? ` · 한계(베어링) ${f(k.bearingLimitNm, 1)} N·m` : ''}</small></div>
           <div class="rep-kpi"><span class="note">지배 부품 (한계 결정)</span><b data-rep-gov>${esc(k.governing)}</b><small class="note">피크 ${f(k.Tpeak, 1)} · 비상 ${f(k.Temerg, 1)} N·m · ${f(k.rpm, 0)} rpm · ${f(k.lifeH, 0)} h</small></div>
           <div class="rep-kpi"><span class="note">출력 베어링 · 효율 · 백래시</span><b>${esc(k.outBearing)}</b><small class="note">효율 ${f(k.effPct, 1)}% <span class="tag">근사</span> · 백래시 ${f(k.backlashArcmin, 1)}′ <span class="tag">근사</span></small></div>
         </div>
