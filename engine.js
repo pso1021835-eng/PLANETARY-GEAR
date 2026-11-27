@@ -563,7 +563,7 @@
     // Sun centre held by its shaft/bearings (not floating): radial play cs (µm), then support stiffness ks (N/µm).
     // Equilibrium = minimum of the convex energy  Σ ½kp·max(0, u − g_i(s))² − W·u + ½ks·max(0, |s| − cs)²,
     // g_i(s) = gap of path i (planet position error) shifted by the sun displacement s along the planet's tangent.
-    const sup = sunSupportK(D, stg.i);
+    const sup = sunSupportK(D, stg.i, Fmean);
     const ks = Math.max(1e-9, sup.k), cs = Math.max(0, sup.play || 0), kp = kpath;
     const phi = Array.from({ length: n }, (_, j) => 2 * Math.PI * j / n), emax = Math.max(...errs);
     const e0 = errs.map(e => emax - e), dg = phi.map(p => [Math.sin(p), -Math.cos(p)]);
@@ -594,7 +594,11 @@
     const loads = Array.from({ length: n }, (_, j) => kp * Math.max(0, x[0] - gap(x, j)));
     const sx = x[1], sy = x[2];
     const value = Math.min(n, Math.max(...loads) / Fmean);
-    return { value, loads, src: '모델', note: `썬 고정 지지 (강성 ${ks.toFixed(1)} N/µm${sup.src !== '직접 입력' ? ' = ' + sup.src : ''}, 유격 ${cs} µm) · 유성 위치오차 ${delta} µm · 경로 강성 ${kpath.toFixed(0)} N/µm`, sunShift: Math.hypot(sx, sy) };
+    const sunShift = Math.hypot(sx, sy);
+    const supLabel = sup.model
+      ? `썬 동심 베어링 ${sup.model} ${sup.clearance} (강성 ${ks.toFixed(1)} N/µm · 반경 유격 ${cs.toFixed(1)} µm · 이동 ${sunShift.toFixed(1)} µm)`
+      : `썬 고정 지지 (강성 ${ks.toFixed(1)} N/µm${sup.src !== '직접 입력' ? ' = ' + sup.src : ''}, 유격 ${cs} µm)`;
+    return { value, loads, src: '모델', note: `${supLabel} · 유성 위치오차 ${delta} µm · 경로 강성 ${kpath.toFixed(0)} N/µm`, sunShift };
   }
 
   // ------------------------------------------------------------ evaluation at one operating point
@@ -1027,9 +1031,61 @@
     const ktor = 4 * n * kweb * rw * rw / 1000;                                            // N·m/rad: mean pin rotation = ½ far-plate windup
     return { double, kweb, windup, slope, ktor, sigma, Fweb, span, w, h, I, A, fromShape, webShape: wb?.shape };
   }
-  // sun radial support: 썬 지지 베어링은 사이트 범위에서 삭제 (BOM-1 2026-11-26) → 고정 가정 20 N/µm · 유격 0
-  const SUN_SUPPORT = { k: 20, play: 0, src: '가정 (썬 지지 베어링 범위 밖)' };
-  function sunSupportK() { return { ...SUN_SUPPORT }; }
+  // sun concentric support bearing: 기본(미선택)은 기존 고정 가정 20 N/µm · 유격 0 유지(compat 0-diff).
+  // 형번 선택 시 Palmgren (1959) / Harris & Kotzalas Vol.1 Eq.(7.31) 깊은홈 볼 반경 강성 + ISO 5753-1:2009 표 1 반경 내부틈새(Cr/2) 산출.
+  // d, D, B, C, C0: ISO 15 / SKF·NSK 표준 카탈로그 치수(mm, N). Dw, Z: 동급 표준 추정값(가정 병기).
+  const SUN_BEARINGS = [
+    { model: '6800', series: '6800', d: 10, D: 19, B: 5, C: 1720, C0: 840, Dw: 2.381, Z: 10 },
+    { model: '6801', series: '6800', d: 12, D: 21, B: 5, C: 1920, C0: 1040, Dw: 2.381, Z: 11 },
+    { model: '6802', series: '6800', d: 15, D: 24, B: 5, C: 2080, C0: 1250, Dw: 2.381, Z: 13 },
+    { model: '6803', series: '6800', d: 17, D: 26, B: 5, C: 2230, C0: 1460, Dw: 2.381, Z: 14 },
+    { model: '6804', series: '6800', d: 20, D: 32, B: 7, C: 4000, C0: 2470, Dw: 3.175, Z: 13 },
+    { model: '6805', series: '6800', d: 25, D: 37, B: 7, C: 4300, C0: 2950, Dw: 3.175, Z: 15 },
+    { model: '6806', series: '6800', d: 30, D: 42, B: 7, C: 4550, C0: 3400, Dw: 3.175, Z: 17 },
+    { model: '6900', series: '6900', d: 10, D: 22, B: 6, C: 2700, C0: 1270, Dw: 3.175, Z: 9 },
+    { model: '6901', series: '6900', d: 12, D: 24, B: 6, C: 2890, C0: 1460, Dw: 3.175, Z: 10 },
+    { model: '6902', series: '6900', d: 15, D: 28, B: 7, C: 4350, C0: 2250, Dw: 3.969, Z: 10 },
+    { model: '6903', series: '6900', d: 17, D: 30, B: 7, C: 4600, C0: 2550, Dw: 3.969, Z: 11 },
+    { model: '6904', series: '6900', d: 20, D: 37, B: 9, C: 6350, C0: 3650, Dw: 4.762, Z: 11 },
+    { model: '6905', series: '6900', d: 25, D: 42, B: 9, C: 7000, C0: 4550, Dw: 4.762, Z: 12 },
+    { model: '6000', series: '6000', d: 10, D: 26, B: 8, C: 4550, C0: 1960, Dw: 4.762, Z: 7 },
+    { model: '6001', series: '6000', d: 12, D: 28, B: 8, C: 5100, C0: 2380, Dw: 4.762, Z: 8 },
+    { model: '6002', series: '6000', d: 15, D: 32, B: 9, C: 5600, C0: 2840, Dw: 4.762, Z: 9 },
+    { model: '6003', series: '6000', d: 17, D: 35, B: 10, C: 6000, C0: 3250, Dw: 4.762, Z: 10 },
+    { model: '6004', series: '6000', d: 20, D: 42, B: 12, C: 9400, C0: 5000, Dw: 6.350, Z: 9 },
+  ];
+  // ISO 5753-1:2009 Table 1: radial internal clearance Cr [min, max] (µm) for cylindrical-bore deep groove ball bearings
+  const ISO5753_CR = [
+    { dMax: 10, C2: [0, 7], CN: [2, 13], C3: [8, 23], C4: [14, 29] },
+    { dMax: 18, C2: [0, 9], CN: [3, 18], C3: [11, 25], C4: [18, 33] },
+    { dMax: 24, C2: [0, 10], CN: [5, 20], C3: [13, 28], C4: [20, 36] },
+    { dMax: 30, C2: [1, 11], CN: [5, 20], C3: [13, 28], C4: [23, 41] },
+    { dMax: 40, C2: [1, 11], CN: [6, 20], C3: [15, 33], C4: [28, 46] },
+  ];
+  function sunBearingClearance(d, cls = 'CN') {
+    if (cls === '0' || cls === 'C0' || cls === 'preload') return { min: 0, max: 0, mid: 0, play: 0, cls: '0' };
+    const row = ISO5753_CR.find(r => d <= r.dMax) || ISO5753_CR[ISO5753_CR.length - 1];
+    const key = row[cls] ? cls : 'CN';
+    const [min, max] = row[key];
+    const mid = (min + max) / 2;
+    return { min, max, mid, play: mid / 2, cls: key }; // 편측 반경 유격 cs = Cr/2 (µm)
+  }
+  const SUN_SUPPORT = { k: 20, play: 0, src: '가정 (썬 지지 베어링 미선택)' };
+  function sunSupportK(D, stageIdx = 0, Fmean = 0) {
+    const sb = D?.stages?.[stageIdx]?.sunBearing;
+    const cat = sb?.model ? SUN_BEARINGS.find(b => b.model === sb.model) : null;
+    if (!cat) return { ...SUN_SUPPORT };
+    const clr = sunBearingClearance(cat.d, sb.clearance || 'CN');
+    // Palmgren (1959) / Harris Vol.1 Eq.(7.31): δr(mm) = 4.36e-4 · Qmax^(2/3) / Dw^(1/3), Qmax = 5·Fr/Z
+    const Fr = Math.max(0.05 * cat.C0, fin(Fmean) && Fmean > 0 ? Fmean : 0);
+    const Qmax = 5 * Fr / cat.Z;
+    const deltaUm = 4.36e-4 * Math.pow(Qmax, 2 / 3) / Math.pow(cat.Dw, 1 / 3) * 1000;
+    const k = Fr / Math.max(deltaUm, 1e-6); // N/µm (할선 반경 강성)
+    return {
+      k, play: clr.play, crRange: [clr.min, clr.max], model: cat.model, clearance: clr.cls,
+      src: 'Palmgren/Harris + ISO 5753-1:2009 (Dw·Z 추정)',
+    };
+  }
 
   // ------------------------------------------------------------ output main bearing (cross-roller style equivalent load)
   // Output-bearing external loads: the catalogue formulas use magnitudes, so each entry is a size ≥ 0 in its unit.
@@ -1420,7 +1476,11 @@
     add('하중', 'KA', D.loads.KA, D.loads.KA === 1 ? '모델' : '가정', '스펙트럼에 피크를 포함하므로 1.0');
     const so = o.rated.stages;
     so.forEach(s => add('하중', `${s.i + 1}단 Kγ`, s.Kg.toFixed(3), s.KgSrc, s.KgNote));
-    add('하중', '썬 지지 (플로팅 아님)', ctx.stages.map(s => { const k = sunSupportK(D, s.i); return `${k.k.toFixed(1)} N/µm · 유격 ${k.play} µm`; }).join(' / '), '가정', '썬 지지 베어링 삭제 (BOM-1) → 고정 가정 · Kγ에 영향');
+    const hasSunBrg = ctx.stages.some(s => !!sunSupportK(D, s.i).model);
+    add('하중', '썬 동심 지지 베어링',
+      ctx.stages.map(s => { const k = sunSupportK(D, s.i); return k.model ? `${k.model} ${k.clearance}: ${k.k.toFixed(1)} N/µm · 반경유격 ${k.play.toFixed(1)} µm (Cr ${k.crRange[0]}~${k.crRange[1]} µm)` : `${k.k.toFixed(1)} N/µm · 유격 ${k.play} µm (미선택 가정)`; }).join(' / '),
+      hasSunBrg ? '모델' : '가정',
+      hasSunBrg ? 'Palmgren (1959) / Harris Vol.1 Eq.(7.31) 볼 반경 강성 + ISO 5753-1:2009 표 1 내부틈새 (Dw·Z 동급 추정)' : '썬 지지 베어링 미선택 → 고정 가정 20 N/µm · 유격 0');
     if (ctx.basis === 'iso') add('하중', 'KHβ 치폭 오차', 'Fβx = |1.33·B1·fsh − B2·fHβ5| (ISO 6336-1:2019 방법 C)', '규격', 'fHβ5 = 5급 잇줄 기울기 공차, B1·B2 = 리드 수정별 · KISSsoft와 같은 방식 · Kv·KHα는 정밀도 등급 공차');
     else if (ctx.basis === 'ideal') add('하중', '오차·공차', '0 (이론 계산)', '이론', '피치·치형·잇줄 오차, 유성 위치 오차, 캐리어 평행도 = 0 · 공차는 시편 시뮬레이션(11-1)에서만 무작위로 반영');
     else add('하중', 'fma (잇줄 오차)', D.loads.fmaMode === 'worst' ? '최악합 (식 64)' : '제곱합 (식 66)', '규격', 'ISO 1328 공차 + 캐리어 핀 구멍 평행도 ' + D.loads.carrierParallel + ' µm');
@@ -1546,7 +1606,7 @@
     const ideal = run('ideal'), iso = run('iso');
     return ideal && iso ? { ideal: ideal.cap, iso: iso.cap, ratio: iso.cap / ideal.cap, wm: iso.wm, lowLoad: iso.wm < 100, kg: D.loads?.kgMode === 'fixed' ? D.loads.kgFixed : D.loads?.kgMode } : null;
   }
-  const api = { basisBand, shiftMap, shiftCandidates, shiftScore, lubrication, rollerModel, carrierModel, sunSupportK, viscosityAt, CASES, applyCase, outputBearing, carrierPin, sensitivity, analyze, prepare, evaluate, capacity, monteCarlo, geometry, ringTeeth, ringShiftOffset, matchRingShift, sharedStage, sharedRingOf, syncSharedRing, planetShiftFor, centresFor, tolerances, material, FAMILY, hrc2hv, hv2hrc, curve, ZN, YN, defaultDesign, templateDesign, cyclesFor, spectrumDamage, bearingLife, staticCheck, dutyMode, dutyLevels, dutyTorque, setDutyUnit, syncDutyTorque, migrateDuty, validateExt, NAMES };
+  const api = { basisBand, shiftMap, shiftCandidates, shiftScore, lubrication, rollerModel, carrierModel, sunSupportK, SUN_BEARINGS, sunBearingClearance, viscosityAt, CASES, applyCase, outputBearing, carrierPin, sensitivity, analyze, prepare, evaluate, capacity, monteCarlo, geometry, ringTeeth, ringShiftOffset, matchRingShift, sharedStage, sharedRingOf, syncSharedRing, planetShiftFor, centresFor, tolerances, material, FAMILY, hrc2hv, hv2hrc, curve, ZN, YN, defaultDesign, templateDesign, cyclesFor, spectrumDamage, bearingLife, staticCheck, dutyMode, dutyLevels, dutyTorque, setDutyUnit, syncDutyTorque, migrateDuty, validateExt, NAMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.PGD = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
