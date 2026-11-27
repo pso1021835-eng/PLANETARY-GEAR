@@ -22,7 +22,15 @@ function migrateLoaded(d) {
   return d;
 }
 function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.schema === 'pgd/1') { s.config.floatingSun = false; return migrateLoaded(s); } } catch (e) { } return E.defaultDesign(); }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { } }
+function showSaveError(msg) {
+  const b = $('#saveBanner'), m = $('#saveBannerMsg');
+  if (b && m) { m.textContent = msg; b.hidden = false; }
+}
+if (window.PGDStorage) window.PGDStorage.onError(showSaveError);
+function save() {
+  if (window.PGDStorage) { window.PGDStorage.saveDraft(KEY, D); return; }
+  try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { showSaveError('현재 작업 자동 저장에 실패했습니다: ' + e.message); }
+}
 const get = p => p.split('.').reduce((o, k) => o?.[k], D);
 const set = (p, v) => { const ks = p.split('.'), last = ks.pop(); ks.reduce((o, k) => (o[k] ??= {}), D)[last] = v; };
 
@@ -844,22 +852,48 @@ const partLabel = r => `${r.stage}단 ${r.mesh} · ${r.partName}`;
 const VIEWS = {
   // 설계 의뢰 → 자동 설계 (최종 목적 흐름, request-ui.js)
   req() { return window.PGDRequestUI ? PGDRequestUI.html() : head('설계 의뢰', '모듈을 불러오지 못했습니다.'); },
-  // 설계 파일 DB: 케이스(요구 조건 · 설계 제원 · 결과 요약 · 전체 설계)를 쌓아 참고·학습에 쓴다. 초안 — 이 브라우저 저장 + 기본 설계.
+  // 설계 파일 DB: IndexedDB 무제한 저장 + 개정(Rev)·확정 잠금 + 백업 파일 복원 + 나란히 비교
   db() {
     const mine = dbMine(), q = (DBQ || '').trim().toLowerCase();
     const fN = (x, d = 1) => x == null || !Number.isFinite(+x) ? '—' : (+x).toFixed(d);
-    const row = (k, x, kind, del) => { const sm = x.summary || {}, rq = x.request || {}; if (q && !JSON.stringify([x.name, sm, rq]).toLowerCase().includes(q)) return '';
+    const allByKey = new Map();
+    mine.forEach(x => allByKey.set('id:' + x.id, x));
+    DBLIB.forEach((x, i) => allByKey.set('lib:' + i, x));
+    const cmpItems = [...DBCMP].map(k => allByKey.get(k)).filter(Boolean);
+    const cmpCard = cmpItems.length >= 2 ? `<div class="card scroll"><h3>선택 설계 비교 (${cmpItems.length}건) <button class="btn" id="dbCmpClear" type="button">선택 해제</button></h3><table>
+      <tr><th class="l">항목</th>${cmpItems.map(x => `<th>${esc(x.name || '')}${x.rev ? ` <small class="note">Rev ${x.rev}${x.locked ? ' · 잠금' : ''}</small>` : ''}</th>`).join('')}</tr>
+      <tr><td class="l">구성</td>${cmpItems.map(x => { const sm = x.summary || {}; return `<td>${sm.stages ? `${sm.stages}단${sm.sharedRing ? ' 공용' : ''} · ${(sm.gears || []).map(g => `m${g.m} ${g.s}/${g.p}/${g.r}×${g.n}`).join(' + ')}` : '—'}</td>`; }).join('')}</tr>
+      <tr><td class="l">감속비</td>${cmpItems.map(x => `<td>${fN(x.summary?.ratio, 3)}</td>`).join('')}</tr>
+      <tr><td class="l">외경 × 길이 (mm)</td>${cmpItems.map(x => `<td>${x.summary?.OD ? `Ø${fN(x.summary.OD)} × ${fN(x.summary.L)}` : '—'}</td>`).join('')}</tr>
+      <tr><td class="l">요구 정격 / 허용 토크</td>${cmpItems.map(x => `<td>${fN(x.request?.Trated)} / <b>${fN(x.summary?.reducerCap)}</b> N·m</td>`).join('')}</tr>
+      <tr><td class="l">출력 베어링</td>${cmpItems.map(x => `<td>${esc(x.summary?.outBearing || '—')}</td>`).join('')}</tr>
+      <tr><td class="l">효율 / 백래시</td>${cmpItems.map(x => `<td>${x.summary?.eff != null ? fN(x.summary.eff * 100, 1) + '%' : '—'} / ${x.summary?.backlash != null ? fN(x.summary.backlash, 1) + '′' : '—'}</td>`).join('')}</tr>
+      <tr><td class="l">지배 부위</td>${cmpItems.map(x => `<td class="l note">${esc(x.summary?.governing || '—')}</td>`).join('')}</tr>
+      <tr><td class="l">판정</td>${cmpItems.map(x => { const vf = x.summary?.verdictFail; return `<td>${vf ? (vf.length ? `<b class="bad">${vf.length}개 미달</b>` : '<b class="good">전 항목 충족</b>') : '—'}</td>`; }).join('')}</tr>
+      </table></div>` : '';
+    const row = (k, x, kind, isMine) => {
+      const sm = x.summary || {}, rq = x.request || {};
+      if (q && !JSON.stringify([x.name, sm, rq, x.memo]).toLowerCase().includes(q)) return '';
       const cfg = sm.stages ? `${sm.stages}단${sm.sharedRing ? ' 공용 링' : ''} · ${(sm.gears || []).map(g => `m${g.m} ${g.s}/${g.p}/${g.r}×${g.n}`).join(' + ')}` : '—';
-      return `<tr><td><b>${esc(x.name || '')}</b><br><small class="note">${kind}${x.saved ? ' · ' + new Date(x.saved).toLocaleString('ko-KR') : ''}</small></td><td>${esc(cfg)}</td><td>${fN(sm.ratio, 3)}</td><td>${sm.OD ? `Ø${fN(sm.OD)} × ${fN(sm.L)}` : '—'}</td>
+      const revBadge = isMine ? ` <span class="tag ${x.locked ? '모델' : ''}">Rev ${x.rev || 1}${x.locked ? ' · 확정 잠금' : ''}</span>` : '';
+      const chk = DBCMP.has(k) ? ' checked' : '';
+      const actions = isMine
+        ? `<button class="btn" data-dbo="${esc(k)}">불러오기</button> <button class="btn" data-dblock="${esc(x.id)}">${x.locked ? '잠금 해제' : '확정 잠금'}</button> <button class="btn" data-dbx="${esc(x.id)}"${x.locked ? ' disabled title="확정 잠금 해제 후 삭제 가능"' : ''}>삭제</button>`
+        : `<button class="btn" data-dbo="${esc(k)}">불러오기</button>`;
+      return `<tr><td><input type="checkbox" data-dbcmp="${esc(k)}" aria-label="비교 선택"${chk}></td><td><b>${esc(x.name || '')}</b>${revBadge}<br><small class="note">${kind}${x.saved ? ' · ' + new Date(x.saved).toLocaleString('ko-KR') : ''}</small></td><td>${esc(cfg)}</td><td>${fN(sm.ratio, 3)}</td><td>${sm.OD ? `Ø${fN(sm.OD)} × ${fN(sm.L)}` : '—'}</td>
         <td>${rq.Trated != null ? fN(rq.Trated) + ' N·m' : '—'}</td><td>${sm.reducerCap != null ? `<b>${fN(sm.reducerCap)}</b> N·m` : '—'}</td><td>${sm.band ? `${fN(sm.band.ideal)} / ${fN(sm.band.iso)}${sm.band.lowLoad ? '<br><small class="note">저하중 ' + fN(sm.band.wm, 0) + ' N/mm</small>' : ''}` : '—'}<br><small class="note">판정 ${esc(rq.basis === 'iso' ? 'ISO' : rq.basis === 'ideal' ? '오차 0' : rq.basis || '')}</small></td><td class="l note">${esc(sm.governing || '')}</td>
         <td>${sm.verdictFail ? (sm.verdictFail.length ? `<b class="bad">${sm.verdictFail.length}개 미달</b>` : '<b class="good">전 항목 충족</b>') : '—'}</td>
-        <td><button class="btn" data-dbo="${k}">불러오기</button>${del != null ? ` <button class="btn" data-dbx="${del}">삭제</button>` : ''}</td></tr>`; };
-    const lib = DBLIB.map((x, i) => row('lib:' + i, x, '기본 설계')).join(''), my = mine.map((x, i) => row('mine:' + i, x, '내 케이스', i)).join('');
-    return head('설계 DB', '설계 케이스를 같은 형식(pgd-case/1: 요구 조건 · 설계 제원 · 결과 요약 · 전체 설계)으로 쌓아 두고 참고하거나 불러옵니다. 초안: 내 케이스는 이 브라우저에 저장되며, 내보낸 파일을 저장소 designs/ 에 모으면 기본 설계로 공유됩니다.') + `
+        <td>${actions}</td></tr>`;
+    };
+    const lib = DBLIB.map((x, i) => row('lib:' + i, x, '기본 설계', false)).join('');
+    const my = mine.map(x => row('id:' + x.id, x, '내 케이스', true)).join('');
+    return head('설계 DB', '작업한 설계를 브라우저 영구 저장소(IndexedDB, 건수 제한 없음)에 보관합니다. 확정 잠금한 설계는 수정·삭제되지 않으며, 불러와 수정한 뒤 저장하면 자동으로 다음 개정(Rev)이 생깁니다.') + `
       <div class="card"><div class="grid"><label class="f">검색 (이름 · 구성 · 지배 부위)<input type="text" id="dbQ" value="${esc(DBQ || '')}"></label></div>
-      <p><button class="btn primary" id="dbSave2">현재 설계를 DB에 저장</button> <button class="btn" id="dbExp2">DB 내보내기 (케이스 JSON)</button> <button class="btn" id="dbImp2">케이스 JSON 가져오기</button>
-      <span class="note">내 케이스 ${mine.length}건 · 기본 설계 ${DBLIB.length}건</span></p></div>
-      <div class="card scroll"><table class="dbt"><tr><th class="l">이름</th><th>구성</th><th>감속비</th><th>외경 × 길이 mm</th><th>요구 정격</th><th>감속기 한계</th><th>기어 용량 N·m<br><small>오차 0 / ISO</small></th><th class="l">지배 부위</th><th>판정</th><th></th></tr>${my}${lib}</table>
+      <p style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><button class="btn primary" id="dbSave2">현재 설계를 DB에 저장</button> <button class="btn" id="dbDl">백업 파일 저장 (.json)</button> <button class="btn" id="dbUpBtn">백업 파일 복원</button><input type="file" id="dbUpFile" accept=".json,application/json" hidden> <button class="btn" id="dbExp2">JSON 복사</button> <button class="btn" id="dbImp2">JSON 붙여넣기</button>
+      <span class="note">내 케이스 ${mine.length}건 (IndexedDB · 제한 없음) · 기본 설계 ${DBLIB.length}건 · 비교 선택 ${DBCMP.size}/3</span></p>
+      ${DBMSG ? `<p class="note" id="dbMsg">${esc(DBMSG)}</p>` : ''}</div>
+      ${cmpCard}
+      <div class="card scroll"><table class="dbt"><tr><th>비교</th><th class="l">이름 · 개정</th><th>구성</th><th>감속비</th><th>외경 × 길이 mm</th><th>요구 정격</th><th>감속기 한계</th><th>기어 용량 N·m<br><small>오차 0 / ISO</small></th><th class="l">지배 부위</th><th>판정</th><th></th></tr>${my}${lib}</table>
       ${!my && !lib ? '<p class="note">케이스가 없습니다.</p>' : ''}</div>`;
   },
   overviewOld() {
@@ -1339,7 +1373,7 @@ const AFTER = {
       env: () => ({ E, C: PGDChecks, P: window.PGDProc, REC: PGDRecommend, PG: PGD3D }),
       render: () => render(true),
       apply: d => dbApply(d, true),
-      saveCase: (d, r) => { const l = dbMine(); l.unshift(caseRecord(d, r)); dbPut(l.slice(0, 200)); dbRender(); },
+      saveCase: async (d, r) => { const res = await dbSaveRecord(caseRecord(d, r)); if (res.ok && res.record) D.meta = Object.assign({}, D.meta, { caseId: res.record.id, familyId: res.record.familyId, rev: res.record.rev }); dbRender(); },
       lib: () => DBLIB || [], mine: () => dbMine(), open: key => dbOpen(key, true),
       // 선택안 3D 미리보기 — 가공 부품(S·P·R·C·핀) 기어 보기, 화면을 다시 그리면 정리된다
       preview: (host, r, d) => {
@@ -1354,13 +1388,74 @@ const AFTER = {
   },
   db(m) {
     const q = m.querySelector('#dbQ'); if (q) q.oninput = () => { DBQ = q.value; const pos = q.selectionStart; render(true); const n = $('#dbQ'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } };
-    m.querySelector('#dbSave2').onclick = () => { const l = dbMine(); l.unshift(caseRecord()); dbPut(l.slice(0, 200)); dbRender(); render(true); };
+    m.querySelector('#dbSave2').onclick = async () => {
+      const res = await dbSaveRecord(caseRecord());
+      if (res.ok && res.record) {
+        D.meta = Object.assign({}, D.meta, { caseId: res.record.id, familyId: res.record.familyId, rev: res.record.rev });
+        save();
+        DBMSG = `저장 완료: "${res.record.name}" (Rev ${res.record.rev})`;
+      }
+      dbRender(); render(true);
+    };
+    m.querySelector('#dbDl').onclick = () => {
+      const payload = window.PGDStorage ? window.PGDStorage.exportBackup() : { schema: 'pgd-backup/1', exportedAt: new Date().toISOString(), count: dbMine().length, cases: dbMine() };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `planetary-gear-db-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      DBMSG = `백업 파일 저장 완료 (${payload.count}건). 새 브라우저에서 "백업 파일 복원"으로 그대로 복구할 수 있습니다.`;
+      render(true);
+    };
+    const upFile = m.querySelector('#dbUpFile');
+    m.querySelector('#dbUpBtn').onclick = () => upFile && upFile.click();
+    if (upFile) upFile.onchange = async () => {
+      const f = upFile.files && upFile.files[0]; if (!f) return;
+      try {
+        const txt = await f.text();
+        const res = await dbImportPayload(txt);
+        if (!res.ok) { showSaveError(res.error); return; }
+        DBMSG = `백업 복원 완료: 신규 ${res.added}건 · 갱신 ${res.updated}건${res.skippedLocked ? ` · 확정 잠금 보호 ${res.skippedLocked}건` : ''} (총 ${res.total}건)`;
+        dbRender(); render(true);
+      } catch (e) { showSaveError('백업 파일 읽기 실패: ' + e.message); }
+      upFile.value = '';
+    };
     m.querySelector('#dbExp2').onclick = () => $('#dbExport').click();
-    m.querySelector('#dbImp2').onclick = () => dlg('케이스 JSON 가져오기', '', 'DB 내보내기로 받은 케이스 JSON(배열 또는 한 건)을 붙여 넣으세요. 내 케이스에 추가됩니다.', '가져오기', () => {
-      try { let a = JSON.parse($('#dlgText').value); if (!Array.isArray(a)) a = [a]; a = a.filter(x => x && x.schema === 'pgd-case/1' && x.D); if (!a.length) throw new Error('pgd-case/1 케이스가 없습니다');
-        dbPut([...a, ...dbMine()].slice(0, 200)); dbRender(); $('#dlg').close(); render(true); return null; } catch (e) { return '가져오기 실패: ' + e.message; } });
+    m.querySelector('#dbImp2').onclick = () => dlg('케이스 JSON 가져오기', '', '백업 JSON(pgd-backup/1) 또는 케이스 JSON(pgd-case/1)을 붙여 넣으세요.', '가져오기', async () => {
+      const res = await dbImportPayload($('#dlgText').value);
+      if (!res.ok) return '가져오기 실패: ' + res.error;
+      DBMSG = `가져오기 완료: 신규 ${res.added}건 · 갱신 ${res.updated}건 (총 ${res.total}건)`;
+      dbRender(); $('#dlg').close(); render(true); return null;
+    });
+    const clr = m.querySelector('#dbCmpClear');
+    if (clr) clr.onclick = () => { DBCMP.clear(); render(true); };
+    m.querySelectorAll('[data-dbcmp]').forEach(cb => cb.onchange = () => {
+      const k = cb.dataset.dbcmp;
+      if (cb.checked) { if (DBCMP.size >= 3) { cb.checked = false; DBMSG = '비교는 최대 3건까지 선택할 수 있습니다.'; render(true); return; } DBCMP.add(k); }
+      else DBCMP.delete(k);
+      render(true);
+    });
     m.querySelectorAll('[data-dbo]').forEach(b => b.onclick = () => dbOpen(b.dataset.dbo, true));
-    m.querySelectorAll('[data-dbx]').forEach(b => b.onclick = () => { if (!confirm('이 케이스를 삭제할까요?')) return; const l = dbMine(); l.splice(+b.dataset.dbx, 1); dbPut(l); dbRender(); render(true); });
+    m.querySelectorAll('[data-dblock]').forEach(b => b.onclick = async () => {
+      const id = b.dataset.dblock;
+      const cur = dbMine().find(x => x.id === id);
+      if (!cur) return;
+      if (cur.locked && !confirm('확정 잠금을 해제할까요? (해제하면 삭제할 수 있게 됩니다)')) return;
+      const res = window.PGDStorage ? await window.PGDStorage.setLocked(id, !cur.locked) : { ok: false, error: '저장소 모듈 없음' };
+      if (res.ok) DBMSG = res.record.locked ? `"${res.record.name}" (Rev ${res.record.rev}) 확정 잠금 완료` : `"${res.record.name}" (Rev ${res.record.rev}) 잠금 해제`;
+      dbRender(); render(true);
+    });
+    m.querySelectorAll('[data-dbx]').forEach(b => b.onclick = async () => {
+      const id = b.dataset.dbx;
+      if (!confirm('이 케이스를 삭제할까요?')) return;
+      const res = window.PGDStorage ? await window.PGDStorage.removeCase(id) : { ok: false, error: '저장소 모듈 없음' };
+      if (!res.ok) { showSaveError(res.error); return; }
+      DBCMP.delete('id:' + id);
+      DBMSG = '케이스를 삭제했습니다.';
+      dbRender(); render(true);
+    });
   },
   map(m) {
     if (!window.PGDMap) return;
@@ -2122,22 +2217,40 @@ function dlg(title, text, note, okLabel, onOk) {
   $('#dlgOk').onclick = async e => { e.preventDefault(); const msg = await onOk(); if (msg) $('#dlgNote').textContent = msg; };
   $('#dlg').showModal();
 }
-const validView = h => STEPS.some(s => s[0] === h) || h === 'core' || h === 'studio' || (h.startsWith('cg-') && !!window.PGDGroups?.G[h.slice(3)]) || !!VIEW_ITEM[h] || (h.startsWith('st-') && STAGE_KEYS.includes(h.slice(3))) || (h.startsWith('it-') && !!IT()[h.slice(3)]);
+const validView = h => STEPS.some(s => s[0] === h) || h === 'core' || h === 'studio' || h === 'db' || h === 'req' || (h.startsWith('cg-') && !!window.PGDGroups?.G[h.slice(3)]) || !!VIEW_ITEM[h] || (h.startsWith('st-') && STAGE_KEYS.includes(h.slice(3))) || (h.startsWith('it-') && !!IT()[h.slice(3)]);
 window.addEventListener('hashchange', () => { const [h, a] = location.hash.slice(1).split('/'); if (validView(h) && h !== view) go(h, a); });
 { const [h0, a0] = location.hash.slice(1).split('/'); if (validView(h0)) { view = VIEW_ITEM[h0] ? 'it-' + VIEW_ITEM[h0] : h0.startsWith('st-') && a0 && IT()[a0] ? 'it-' + a0 : h0; if (view.startsWith('it-')) LASTITEM = view.slice(3); } }
 $('#vchip').onclick = () => document.body.classList.toggle('vopen');
 document.addEventListener('click', e => { if (document.body.classList.contains('vopen') && !e.target.closest('#verdict,#vchip')) document.body.classList.remove('vopen'); });
-// 설계 파일 DB (초안): 기본 설계(designs/index.json)와 이 브라우저에 저장한 내 설계. 누르면 JSON 불러오기와 같은 경로로 적용.
+// 설계 파일 DB: IndexedDB 주 저장소(PGDStorage) + 기본 설계(designs/index.json)
 const DBKEY = 'pgd-db-v1';
-const dbMine = () => { try { return JSON.parse(localStorage.getItem(DBKEY)) || []; } catch (e) { return []; } };
-const dbPut = list => { try { localStorage.setItem(DBKEY, JSON.stringify(list)); } catch (e) { } };
+const dbMine = () => window.PGDStorage ? window.PGDStorage.list() : (() => { try { return JSON.parse(localStorage.getItem(DBKEY)) || []; } catch (e) { return []; } })();
+const dbSaveRecord = rec => window.PGDStorage ? window.PGDStorage.saveCase(rec) : Promise.resolve({ ok: false, error: '저장소 모듈을 불러오지 못했습니다.' });
+const dbImportPayload = txt => window.PGDStorage ? window.PGDStorage.importBackup(txt) : Promise.resolve({ ok: false, error: '저장소 모듈을 불러오지 못했습니다.' });
 let DBLIB = [];
 let DBQ = '';
+let DBMSG = '';
+const DBCMP = new Set();
+const saveCloseBtn = $('#saveBannerClose');
+if (saveCloseBtn) saveCloseBtn.onclick = () => { const b = $('#saveBanner'); if (b) b.hidden = true; };
 function dbApply(d, toOverview) { d = JSON.parse(JSON.stringify(d)); d.schema = 'pgd/1'; d.config.floatingSun = false; D = migrateLoaded(d); $('#dname').value = D.name || ''; $('#moreMenu').hidden = true; changed(); if (toOverview) go('overview'); }
 async function dbOpen(key, toOverview) {
   const [k, i] = key.split(':');
   try {
-    if (k === 'mine') return dbApply(dbMine()[+i].D, toOverview);
+    if (k === 'id') {
+      const rec = dbMine().find(x => x.id === i);
+      if (!rec) throw new Error('케이스를 찾을 수 없습니다');
+      const d = JSON.parse(JSON.stringify(rec.D));
+      d.meta = Object.assign({}, d.meta, { caseId: rec.id, familyId: rec.familyId, rev: rec.rev });
+      return dbApply(d, toOverview);
+    }
+    if (k === 'mine') {
+      const rec = dbMine()[+i];
+      if (!rec) throw new Error('케이스를 찾을 수 없습니다');
+      const d = JSON.parse(JSON.stringify(rec.D));
+      d.meta = Object.assign({}, d.meta, { caseId: rec.id, familyId: rec.familyId, rev: rec.rev });
+      return dbApply(d, toOverview);
+    }
     const x = DBLIB[+i]; if (x.D) return dbApply(x.D, toOverview);
     if (x.builtin) return dbApply(E[x.builtin](), toOverview);
   } catch (err) { alert('불러오기 실패: ' + err.message); }
@@ -2154,17 +2267,19 @@ async function dbLoadLib(list) {
   return list;
 }
 function dbRender() {
-  const mine = dbMine(), row = (k, name, sub) => `<div class="dbrow"><button type="button" class="dbload" data-db="${k}">${esc(name)} <small>${esc(sub)}</small></button></div>`;
-  $('#dbList').innerHTML = DBLIB.map((x, i) => row('lib:' + i, x.name, '기본')).join('') + mine.slice(0, 5).map((x, i) => row('mine:' + i, x.name, `${x.summary?.reducerCap ? (+x.summary.reducerCap).toFixed(0) + ' N·m · ' : ''}${new Date(x.saved).toLocaleDateString('ko-KR')}`)).join('') || '<span class="note">없음</span>';
+  const mine = dbMine(), row = (k, name, sub) => `<div class="dbrow"><button type="button" class="dbload" data-db="${esc(k)}">${esc(name)} <small>${esc(sub)}</small></button></div>`;
+  $('#dbList').innerHTML = DBLIB.map((x, i) => row('lib:' + i, x.name, '기본')).join('') + mine.slice(0, 5).map(x => row('id:' + x.id, x.name, `Rev ${x.rev || 1}${x.locked ? ' · 잠금' : ''}${x.summary?.reducerCap ? ' · ' + (+x.summary.reducerCap).toFixed(0) + ' N·m' : ''}`)).join('') || '<span class="note">없음</span>';
   $('#dbList').querySelectorAll('[data-db]').forEach(b => b.onclick = e => { e.stopPropagation(); dbOpen(b.dataset.db); });
 }
+if (window.PGDStorage) window.PGDStorage.init().then(() => { dbRender(); if (view === 'db') render(true); });
 fetch('designs/index.json?v=std-4').then(r => r.json()).catch(() => [{ name: 'HDS 예제', builtin: 'defaultDesign' }, { name: 'RH065 템플릿', builtin: 'templateDesign' }])
   .then(l => { DBLIB = l; dbRender(); return dbLoadLib(l); }).then(() => { if (view === 'db') render(true); });
 // 케이스 레코드 (pgd-case/1): 나중에 모아서 참고·학습에 쓰도록 요구 조건 · 설계 제원 · 결과 요약을 같은 형식으로 남긴다.
 function caseRecord(D = PGDApp.state().D, R = PGDApp.state().R) {
   const ok = R && !R.errors?.length, S = ok ? R.ctx.stages : [];
   let L = null; try { if (ok) L = PGD3D.layout(R, D); } catch (e) { }
-  return { schema: 'pgd-case/1', id: Date.now().toString(36), name: D.name || '이름 없음', saved: new Date().toISOString(), source: 'site',
+  return { schema: 'pgd-case/1', id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6), name: D.name || '이름 없음', saved: new Date().toISOString(), source: 'site',
+    parentId: D.meta?.caseId || null,
     request: { Trated: D.req.Trated, Tpeak: D.req.Tpeak, Temerg: D.req.Temerg, rpm: D.req.rpm, lifeH: D.req.lifeH, ratio: D.req.ratio ?? null, Dmax: D.req.Dmax ?? null, Lmax: D.req.Lmax ?? null, ext: D.req.ext, duty: D.req.duty, basis: D.loads?.basis },
     summary: ok ? { stages: S.length, sharedRing: !!D.config.sharedRing, ratio: R.ratio,
       gears: S.map(x => ({ s: x.st.s, p: x.st.p, r: x.geo.r, n: x.st.n, m: x.st.m, beta: x.st.beta, b: x.st.b })),
@@ -2174,8 +2289,8 @@ function caseRecord(D = PGDApp.state().D, R = PGDApp.state().R) {
     D: JSON.parse(JSON.stringify(D)) };
 }
 $('#dbPage').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = true; go('db'); };
-$('#dbSave').onclick = e => { e.stopPropagation(); const l = dbMine(); l.unshift(caseRecord()); dbPut(l.slice(0, 200)); dbRender(); if (view === 'db') render(true); };
-$('#dbExport').onclick = e => { e.stopPropagation(); const txt = JSON.stringify(dbMine(), null, 1); dlg('설계 DB 내보내기', txt, `케이스 ${dbMine().length}건 (pgd-case/1: 요구 조건 · 설계 제원 · 결과 요약 · 전체 설계). 저장소 designs/ 폴더에 모아 두면 기본 DB로 공유됩니다.`, '복사', async () => { try { await navigator.clipboard.writeText(txt); return '복사했습니다.'; } catch (err) { return '복사 실패: 직접 선택해 복사하세요.'; } }); };
+$('#dbSave').onclick = async e => { e.stopPropagation(); const res = await dbSaveRecord(caseRecord()); if (res.ok && res.record) { D.meta = Object.assign({}, D.meta, { caseId: res.record.id, familyId: res.record.familyId, rev: res.record.rev }); save(); DBMSG = `저장 완료: "${res.record.name}" (Rev ${res.record.rev})`; } dbRender(); if (view === 'db') render(true); };
+$('#dbExport').onclick = e => { e.stopPropagation(); const payload = window.PGDStorage ? window.PGDStorage.exportBackup() : { schema: 'pgd-backup/1', count: dbMine().length, cases: dbMine() }; const txt = JSON.stringify(payload, null, 1); dlg('설계 DB 내보내기', txt, `케이스 ${payload.count}건 (pgd-backup/1: 개정·확정 잠금·전체 설계 포함). 복사하거나 "백업 파일 저장"으로 보관하세요.`, '복사', async () => { try { await navigator.clipboard.writeText(txt); return '복사했습니다.'; } catch (err) { return '복사 실패: 직접 선택해 복사하세요.'; } }); };
 $('#bMore').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = !$('#moreMenu').hidden; };
 document.addEventListener('click', e => { if (!e.target.closest('#moreMenu')) $('#moreMenu').hidden = true; });
 window.PGDApp = { go, state: () => ({ D, R }), view: () => view, rvState: id => rvState(id), sig: id => sigOf(id, ictx()), mapSelect: id => MAPV?.select(id), mapState: () => MAPV?.state(), items: () => procEval().flatMap(g => g.items.map(i => i.id)), groups: () => window.PGDGroups?.ORDER || [], studio: () => ({ id: STUDIO.id, parts: studioParts(), dims: studioDims(STUDIO.id).length, mounted: !!PARTV }), studioPick: id => { STUDIO.id = id; STUDIO.view = null; render(true); } };

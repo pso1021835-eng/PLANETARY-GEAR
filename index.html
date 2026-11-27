@@ -496,6 +496,8 @@ nav.rail button.it.on{color:var(--ink);background:var(--soft)}
  .plist li{grid-template-columns:36px minmax(0,1fr) auto;grid-template-areas:"id t ok" "id s r"}.plist li>.rv{justify-self:end}
  .pgrid{grid-template-columns:minmax(0,1fr)}.pcard,.pcx{min-width:0}
 }
+.save-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;background:#3a1814;border-bottom:1px solid var(--brick);color:#ffd5cf;font-size:13px}
+.save-banner[hidden]{display:none}
 </style>
 <link rel="stylesheet" href="overview-workspace.css?v=cad1">
 </head>
@@ -520,6 +522,7 @@ nav.rail button.it.on{color:var(--ink);background:var(--soft)}
    <a href="https://claude.ai/artifact/UPQ16z5xqNfS2ZKaHnyG9V" target="_blank" rel="noopener">설계 프로세스 화이트보드</a>
   </div></div>
 </header>
+<div id="saveBanner" class="save-banner" role="alert" hidden><span id="saveBannerMsg"></span><button type="button" class="btn" id="saveBannerClose">닫기</button></div>
 <div class="layout">
  <nav class="rail" id="rail" aria-label="설계 단계"></nav><button type="button" id="railBtn" aria-controls="rail" aria-expanded="false">☰ 목록</button>
  <main id="main"></main>
@@ -600,6 +603,7 @@ nav.rail button.it.on{color:var(--ink);background:var(--soft)}
 <script src="autodesign.js?v=bom1-1"></script>
 <script src="bearing-first.js?v=bf-3"></script>
 <script src="request-ui.js?v=bf-3"></script>
+<script src="storage.js?v=t9-1"></script>
 <script defer src="app.js?v=pg-ux-1"></script>
 </body>
 </html>
