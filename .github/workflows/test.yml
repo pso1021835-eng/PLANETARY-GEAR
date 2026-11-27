@@ -51,6 +51,8 @@ jobs:
         run: node recommend_v2_test.js
       - name: 설계 DB 저장소 (IndexedDB · 개정 · 확정 잠금 · 백업 무손실)
         run: node storage_test.js
+      - name: 1페이지 리포트 · 기어 제원표 · 2D 도면 정합 (D007)
+        run: node report_test.js
       - name: 유성 베어링 · 핀 독립 검증
         run: node bearing_pin_verify_test.js
       - name: 문법 검사
@@ -66,3 +68,4 @@ jobs:
           node tests/recommend-v2-browser.cjs
           node tests/storage-browser.cjs
           node tests/ui-a11y-browser.cjs
+          node tests/report-browser.cjs
