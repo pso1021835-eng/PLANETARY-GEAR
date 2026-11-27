@@ -556,12 +556,16 @@ nav.rail button.it.on{color:var(--ink);background:var(--soft)}
  <h3 style="margin-top:0">추천 제원 생성</h3>
  <p class="note" id="recRequirements"></p>
  <div class="grid rec-in">
+  <label class="f">추천 방식<select id="rEngine"><option value="v2" selected>D009 베어링 기준 v2 (28단계)</option><option value="v1">기존 탐색 (v1)</option></select></label>
+  <label class="f">감속비 정수비 (사양 11 · Q3-A)<select id="rIntMode"><option value="strict" selected>단별 정수비 (R/S∈ℤ 엄격)</option><option value="relax">소수 목표 완화 (±1% 해제)</option></select></label>
+  <label class="f">비틀림각 탐색<select id="rBetaMode"><option value="auto" selected>자동 교차 (0° + 12°)</option><option value="fixed">입력각 고정</option></select></label>
+  <label class="f">중공 지름 Ø (mm)<input type="number" id="rHollow" step="any" min="0" placeholder="빈칸=자동 최대 · 0=중실"></label>
   <label class="f">최대 외경 Ø (mm)<input type="number" id="rOD" step="any"></label>
   <label class="f">최대 높이 (mm)<input type="number" id="rH" step="any"></label>
   <label class="f">목표 감속비<input type="number" id="rRatio" step="any" min="2"></label>
-  <label class="f">감속비 허용 편차 (%)<input type="number" id="rRatioTol" step="any" min="0" max="100" value="0"></label>
+  <label class="f">감속비 허용 편차 (%)<input type="number" id="rRatioTol" step="any" min="0" max="100" value="1"></label>
   <label class="f">1단 썬 최소 PCD (mm)<input type="number" id="rSunPCD" step="any" min="0" placeholder="제한 없음"></label>
-  <label class="f">치직각 모듈 후보 (쉼표)<input type="text" id="rMods" placeholder="0.4, 0.6, 0.8"></label>
+  <label class="f">치직각 모듈 후보 (쉼표)<input type="text" id="rMods" placeholder="0.4, 0.5, 0.6, 0.8"></label>
   <label class="f">비틀림각 β (°)<input type="number" id="rBeta" step="any"></label>
   <label class="f">기어 치폭 b (mm)<input type="number" id="rB" step="any" placeholder="빈칸 = 단별 자동 배분"></label>
   <div class="f">1단 유성 개수<span class="rec-ck" id="rNs"><label><input type="checkbox" value="2">2</label><label><input type="checkbox" value="3" checked>3</label><label><input type="checkbox" value="4" checked>4</label><label><input type="checkbox" value="5" checked>5</label><label><input type="checkbox" value="6" checked>6</label><label><input type="checkbox" value="7">7</label><label><input type="checkbox" value="8">8</label></span></div>
@@ -569,14 +573,14 @@ nav.rail button.it.on{color:var(--ink);background:var(--soft)}
   <label class="f"><span><input type="checkbox" id="rShift" checked> 전위 조합 포함</span><small class="note">전위계수 ±0.5 이내 · 유성 잇수는 표준값 ±1 탐색</small></label>
   <div class="f">구성<span class="rec-ck" id="rModes"><label><input type="checkbox" value="one" checked>1단</label><label><input type="checkbox" value="shared" checked>2단 링 공유</label><label><input type="checkbox" value="sep" checked>2단 링 분리</label></span></div>
  </div>
- <p class="note">편차 0%는 목표 감속비에 일치하는 조합을 검색합니다. 유성 등간격 위상 조건은 모든 후보에 적용합니다. 치폭을 비우면 최대 높이에 맞춰 자동 배분합니다. 간이 강도 상위 후보를 정밀 계산해 허용 토크 순으로 표시합니다. 핀·베어링·캐리어 치수는 예제 설계에서 환산한 초안입니다.</p>
+ <p class="note">D009 v2: 크로스롤러 베어링 선정·강성·대용 한계토크(M0, 정격 M0/3, 피크 2×정격) 기준으로 유성 3개 우선(부족 시 4–6 확장)·링 공유/분리 병행·장착(2-8) 검증·3축 대표안(표준/경량·저관성/고토크)과 미달 시 What-if 개선안을 산출합니다.</p>
  <details id="toothTrial"><summary>지정 잇수 조합 검토 (단독 1단)</summary>
   <div class="grid"><label class="f">선 잇수 S<input type="number" min="1" step="1" id="trialS"></label><label class="f">유성 잇수 P<input type="number" min="1" step="1" id="trialP"></label><label class="f">링 잇수 R<input type="number" min="1" step="1" id="trialR"></label><label class="f">유성 개수<input type="number" min="2" step="1" id="trialN"></label>
   <label class="f">치직각 모듈 mm<input type="number" step="any" id="trialM"></label><label class="f">치폭 mm<input type="number" step="any" id="trialB"></label><label class="f">치직각 압력각 °<input type="number" step="any" id="trialA"></label></div>
   <p class="note">위 비틀림각과 전위 조합 설정을 사용합니다. 링 고정 · 선 입력 · 캐리어 출력.</p>
   <button class="btn" type="button" id="trialGo">치합 검토</button><div id="trialOut" aria-live="polite"></div></details>
  <div id="recOut"></div>
- <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn" value="cancel">닫기</button><button class="btn primary" id="recGo" type="button">계산</button></div>
+ <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn" value="cancel">닫기</button><button class="btn" id="recCancel" type="button" hidden>계산 취소</button><button class="btn primary" id="recGo" type="button">계산</button></div>
 </form></dialog>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="carrier-geometry.js?v=pr28-1"></script>
@@ -584,6 +588,7 @@ nav.rail button.it.on{color:var(--ink);background:var(--soft)}
 <script src="engine.js?v=bom1-1"></script>
 <script src="viewer3d.js?v=bom1-1"></script>
 <script src="recommend.js?v=bf-1"></script>
+<script src="recommend-v2.js?v=d009-1"></script>
 <script src="drawings.js?v=bom1-1"></script>
 <script src="checks.js?v=bom1-1"></script>
 <script src="process.js?v=bom1-1"></script>

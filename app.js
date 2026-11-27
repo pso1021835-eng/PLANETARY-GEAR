@@ -1920,14 +1920,15 @@ $('#bImport').onclick = () => dlg('JSON 불러오기', '', '이 사이트에서 
   try { const d = JSON.parse($('#dlgText').value); if (d.schema !== 'pgd/1') throw new Error('형식이 다릅니다'); d.config.floatingSun = false; D = migrateLoaded(d); $('#dname').value = D.name || ''; changed(); $('#dlg').close(); return null; } catch (e) { return '불러오지 못했습니다: ' + e.message; }
 });
 // 추천 제원: 외형·목표 감속비·입력축 조건 → 허용 토크 순
-let REC = null, recDesign = '', recRevision = 0, recSeed = null;
+let REC = null, recDesign = '', recRevision = 0, recSeed = null, recAbort = null;
+const abortRec = () => { if (recAbort) { recAbort.abort(); recAbort = null; } };
 function openRecommend(seed = D, target = null) {
   $('#moreMenu').hidden = true;
   const last = D.stages[D.stages.length - 1];
   let L = null; try { if (R?.ctx && !R.errors?.length) L = PGD3D.layout(R, D); } catch (e) { L = null; }
   const key = JSON.stringify(D), reset = key !== recDesign || seed !== D || recSeed !== D;
-  const v = (id, x) => { const el = $('#' + id); if (reset || el.value === '') el.value = x; };
-  if (reset) { recRevision++; REC = null; $('#recOut').textContent = ''; $('#trialOut').textContent = ''; }
+  const v = (id, x) => { const el = $('#' + id); if (el && (reset || el.value === '')) el.value = x; };
+  if (reset) { abortRec(); recRevision++; REC = null; $('#recOut').textContent = ''; $('#trialOut').textContent = ''; }
   recDesign = key; recSeed = seed;
   $('#recRequirements').textContent = `정격 ${fmt(seed.req.Trated, 1)} N·m · 목표 수명 ${fmtN0(seed.req.lifeH)} h · ${fmtN0(seed.req.rpm)} rpm` +
     (seed !== D ? ' · 관절 케이스 가정' : '');
@@ -1986,21 +1987,30 @@ $('#trialGo').onclick = () => {
     <p class="note">링 전위 0.1, 외접 전위합 0.05 간격 · 링 전위별 첫 통과안. 제외 사유 (중복 집계) · ${result.reasons.map(([k,n])=>esc(k)+' '+n+'회').join(' · ') || '없음'}</p>`;
 };
 const recFrac = st => { const n = st.R + st.s, d = st.s, g = (a, b) => b ? g(b, a % b) : a, k = g(n, d); return d / k === 1 ? `${n / k}` : `${n / k}/${d / k}`; };
-$('#recDlg').addEventListener('input', () => { recRevision++; REC = null; $('#recOut').textContent = ''; $('#trialOut').textContent = ''; });
+$('#recDlg').addEventListener('close', abortRec);
+$('#recCancel').onclick = () => { abortRec(); };
+$('#recDlg').addEventListener('input', () => { abortRec(); recRevision++; REC = null; $('#recOut').textContent = ''; $('#trialOut').textContent = ''; });
 $('#recGo').onclick = async () => {
   const num = id => +$('#' + id).value, out = $('#recOut');
+  const engineMode = $('#rEngine')?.value || 'v2';
   const mods = [...new Set($('#rMods').value.split(/[\s,;/]+/).map(Number).filter(x => x > 0))].sort((a, b) => a - b);
   const ns = [...$('#rNs').querySelectorAll('input:checked')].map(x => +x.value);
   const ns2 = [...$('#rNs2').querySelectorAll('input:checked')].map(x => +x.value);
   const modes = Object.fromEntries([...$('#rModes').querySelectorAll('input')].map(x => [x.value, x.checked]));
   const bIn = $('#rB').value.trim();
-  const spec = { OD: num('rOD'), H: num('rH'), ratio: num('rRatio'), ratioTolPct: num('rRatioTol'), minSunPCD: num('rSunPCD'), mods, beta: num('rBeta'), b: bIn === '' ? null : +bIn, ns, ns2, modes, allowShift: $('#rShift').checked };
+  const hIn = $('#rHollow') ? $('#rHollow').value.trim() : '';
+  const betaMode = $('#rBetaMode')?.value || 'auto';
+  const betaVal = num('rBeta');
+  const betas = betaMode === 'auto' ? [...new Set([0, betaVal > 0 ? betaVal : 12])].sort((a, b) => a - b) : [betaVal];
+  const spec = { OD: num('rOD'), H: num('rH'), ratio: num('rRatio'), ratioTolPct: num('rRatioTol'), minSunPCD: num('rSunPCD'), mods, beta: betaVal, betas, b: bIn === '' ? null : +bIn, hollow: hIn === '' ? null : +hIn, ns, ns2, modes, allowShift: $('#rShift').checked };
   const err = !(spec.OD > 0 && spec.H > 0) ? '외경과 높이를 넣어 주세요.' : !(spec.ratio > 2) ? '목표 감속비는 2보다 큰 값으로 넣어 주세요.'
     : !(spec.ratioTolPct >= 0 && spec.ratioTolPct <= 100) ? '감속비 허용 편차는 0~100%로 넣어 주세요.'
     : !(spec.minSunPCD >= 0) ? '1단 썬 PCD는 0 이상으로 넣어 주세요.'
+    : hIn !== '' && !(spec.hollow >= 0) ? '중공 지름은 0 이상으로 넣거나 비워 두세요 (빈칸 = 자동 최대).'
     : !mods.length ? '모듈 후보를 하나 이상 넣어 주세요 (예: 0.5, 0.6, 0.8).' : !(spec.beta >= 0 && spec.beta < 45) ? '비틀림각은 0 ~ 45° 사이로 넣어 주세요.'
     : bIn !== '' && !(spec.b > 0) ? '치폭은 양수로 넣거나 비워 두세요 (자동 배분).' : !ns.length ? '유성 개수를 하나 이상 고르세요.' : !Object.values(modes).some(Boolean) ? '구성을 하나 이상 고르세요.' : '';
   if (err) { out.innerHTML = `<p class="bad">${err}</p>`; return; }
+  abortRec();
   const revision = ++recRevision, design = JSON.parse(JSON.stringify(recSeed || D));
   if (recSeed !== D && Object.hasOwn(E.CASES, design.req.case)) {
     E.applyCase(design, design.req.case, spec.ratio);
@@ -2008,13 +2018,80 @@ $('#recGo').onclick = async () => {
   }
   $('#recRequirements').textContent = `정격 ${fmt(design.req.Trated, 1)} N·m · 목표 수명 ${fmtN0(design.req.lifeH)} h · ${fmtN0(design.req.rpm)} rpm` +
     (recSeed !== D ? ' · 관절 케이스 가정' : '');
-  const go_ = $('#recGo'); go_.disabled = true;
-  out.innerHTML = '<p class="note">조건에 맞는 잇수 조합을 찾는 중…</p>';
+  const go_ = $('#recGo'), cancel_ = $('#recCancel');
+  go_.disabled = true; if (cancel_) cancel_.hidden = false;
+  const ac = new AbortController(); recAbort = ac;
+  const setProg = (txt, pct) => {
+    if (revision !== recRevision) return;
+    out.innerHTML = `<p class="note">${esc(txt)}</p><div class="prog"><i style="width:${Math.max(2, Math.min(100, pct || 0))}%"></i></div>`;
+  };
+  setProg('조건에 맞는 조합을 찾는 중…', 4);
   await new Promise(r => setTimeout(r, 0));
+
+  // ---- D009 추천 알고리즘 v2 경로
+  if (engineMode === 'v2' && window.PGDRecommendV2) {
+    const relaxInteger = ($('#rIntMode')?.value || 'strict') === 'relax';
+    const phaseLabel = { shortlist: '후보 탐색', eval: '정밀 계산·장착 검증', whatif: '개선안(What-if) 시뮬레이션' };
+    let R2;
+    try {
+      R2 = await window.PGDRecommendV2.run(design, {
+        ratio: spec.ratio, OD: spec.OD, H: spec.H, hollow: spec.hollow, mods: spec.mods, betas: spec.betas,
+        modes: spec.modes, relaxInteger, ratioTolPct: relaxInteger ? Math.max(1, spec.ratioTolPct || 1) : 0,
+      }, { E, C: window.PGDChecks, PG: PGD3D, bearings: window.PGDBearings?.crossRoller }, {
+        signal: ac.signal,
+        onProgress: ev => setProg(`${phaseLabel[ev.phase] || ev.phase}… ${ev.done}/${ev.total} (${ev.pct}%)`, ev.pct),
+      });
+    } catch (e) {
+      if (recAbort === ac) recAbort = null;
+      go_.disabled = false; if (cancel_) cancel_.hidden = true;
+      if (revision === recRevision) out.innerHTML = e.aborted || e.name === 'AbortError'
+        ? '<p class="note">추천 계산을 취소했습니다.</p>'
+        : `<p class="bad">계산 실패: ${esc(e.message)}</p>`;
+      return;
+    }
+    if (recAbort === ac) recAbort = null;
+    go_.disabled = false; if (cancel_) cancel_.hidden = true;
+    if (revision !== recRevision || recDesign !== JSON.stringify(D)) return;
+
+    const recs = R2.recommendations || [];
+    REC = recs;
+    const cov = R2.coverage || { foundCount: 0, targetMin: 3, failReasons: [], relaxations: [] };
+    const typeName = { one: '1단', shared: '2단 링 공유', sep: '2단 링 분리' };
+    const mLab = { pass: '<span class="good">충족</span>', input: '<span class="note">확인 필요</span>', fail: '<span class="bad">미달</span>' };
+    const fmtVal = v => v && typeof v === 'object' ? (v.status === 'unloaded' ? '무부하' : v.status === 'endurance_inf' ? '무한수명' : '—') : fmt(v, 2);
+
+    const b = R2.bearing, bl = R2.bearingLimits, bs = R2.bearingStiffness;
+    const brgBanner = b ? `<p class="note"><b>출력 베어링:</b> ${esc(b.maker + ' ' + b.model)} (d${b.d}×D${b.D}×B${b.B} · dp ${fmt(bl.dp, 1)} mm) · <b>대용 한계토크(Q1-A M0):</b> ${fmt(bl.T_lim, 1)} N·m → 정격(1/3) <b>${fmt(bl.T_rated, 1)}</b> · 피크(2×) <b>${fmt(bl.T_peak, 1)}</b> N·m · <b>강성 Km:</b> ${bs?.Km ? fmt(bs.Km, 1) + ' N·m/arcmin' : '미수렴'} <small>(${esc(bs?.method || '')})</small></p>` : '';
+    const covBanner = `<p class="note"><b>탐색 결과:</b> ${cov.satisfied ? `<span class="good">완전 충족 ${cov.foundCount}안 확보 (≥${cov.targetMin}안 달성)</span>` : `<span class="bad">완전 충족 ${cov.foundCount}안 (목표 ≥${cov.targetMin}안 미만)</span>`} · 탐색 ${R2.searched.toLocaleString()} → 정밀평가 ${R2.evaluated} · ${R2.ms} ms${cov.failReasons.length ? `<br>주요 제한: ${esc(cov.failReasons.slice(0, 3).join(' · '))}` : ''}${cov.relaxations.length ? `<br>완화 제안: ${esc(cov.relaxations.join(' · '))}` : ''}</p>`;
+
+    if (!recs.length) {
+      out.innerHTML = brgBanner + '<p class="bad">조건을 만족하는 기어 조합을 찾지 못했습니다.</p>' + covBanner;
+      return;
+    }
+    const required = Math.max(design.req.Trated, bl?.T_rated || 0);
+    const scale = Math.max(required, ...recs.map(r => Number.isFinite(r.cap) ? r.cap : 0));
+    const capBar = r => `<b class="${r.cap < required ? 'bad' : 'good'}">${fmt(r.cap, 1)}</b><span class="pg-bar pg-candidate limit ${r.cap < required ? 'bad' : 'good'}" aria-hidden="true"><i style="width:${100 * r.cap / Math.max(scale, 1e-6)}%"></i><em style="left:${100 * required / Math.max(scale, 1e-6)}%"></em></span>`;
+    const stgTxt = r => r.stages.map(s => `${r.stages.length > 1 ? `${s.stage}단 ` : ''}m${s.m} · S${s.s}/P${s.p}/R${s.R}×${s.n} · b${fmt(s.b, 1)} · ${s.grade}급(${s.mat})`).join('<br>');
+    const evDetails = r => {
+      const evRows = (r.evidence || []).filter(e => e.status !== 'ok').map(e => `<li>${esc(e.label)}: 요구 ${esc(fmtVal(e.req))} vs 계산 ${esc(fmtVal(e.calc))} ${esc(e.unit || '')} (${e.status === 'over' ? '오버' : e.status === 'pending' ? '확인필요' : '미달'}${e.deltaPct != null ? ` ${e.deltaPct > 0 ? '+' : ''}${fmt(e.deltaPct, 1)}%` : ''})</li>`).join('');
+      const wfRows = (r.whatIf || []).filter(w => w.applied).map(w => `<tr><td class="l">${esc(w.action)}</td><td>${w.feasible ? '<span class="good">충족</span>' : `<span class="bad">미달 ${w.failCount}</span>`}</td><td>${fmt(w.cap, 1)} (${w.deltaCap >= 0 ? '+' : ''}${fmt(w.deltaCap, 1)})</td><td>${fmt(w.massG, 0)}g (${w.deltaMassG >= 0 ? '+' : ''}${fmt(w.deltaMassG, 0)})</td><td>${mLab[w.mountStatus] || w.mountStatus}</td></tr>`).join('');
+      if (!evRows && !wfRows) return '<span class="good">전 항목 충족</span>';
+      return `<details><summary>${r.fullyFeasible ? '여유/오버 확인' : `미달 ${r.failCount} · 개선안`}</summary>${evRows ? `<ul class="note" style="margin:4px 0;padding-left:16px">${evRows}</ul>` : ''}${wfRows ? `<table><tr><th class="l">개선 조치</th><th>판정</th><th>토크 N·m</th><th>질량</th><th>장착</th></tr>${wfRows}</table>` : ''}</details>`;
+    };
+
+    out.innerHTML = brgBanner + covBanner +
+      `<div class="scroll"><table><tr><th>순위</th><th class="l">대표 역할</th><th>구성 · β</th><th>감속비</th><th class="l">제원 (모듈 · 잇수 · 유성 · 치폭 · 등급)</th><th>질량 · 1단 관성</th><th>허용 토크<br><small>N·m · 출력</small></th><th>장착<br><small>2-8</small></th><th class="l">근거 · What-if</th><th>외경 × 높이</th><th></th></tr>
+      ${recs.map((r, k) => `<tr class="${k === 0 && r.fullyFeasible ? 'gov' : ''}"><td>${r.rank}</td><td class="l">${esc(r.role)}</td><td>${typeName[r.type]}<br><small class="note">β ${r.beta}°</small></td><td><b>${fmt(r.ratio, 3)}</b></td><td class="l">${stgTxt(r)}</td><td>${fmt(r.mass * 1000, 0)} g<br><small class="note">J ${fmt(r.dynamics.J_eq * 1e6, 2)} g·m²</small></td><td>${capBar(r)}<br><small class="note">밸런스 ${fmt(r.balance * 100, 0)}%</small></td><td>${mLab[r.mountStatus] || r.mountStatus}</td><td class="l">${evDetails(r)}</td><td>Ø${fmt(r.OD, 1)} × ${fmt(r.H, 1)}</td><td><button class="btn" type="button" data-rec="${k}">적용</button></td></tr>`).join('')}</table></div>`;
+    out.querySelectorAll('[data-rec]').forEach(btn => btn.onclick = () => { const r = REC[+btn.dataset.rec]; D = JSON.parse(JSON.stringify(r.D)); $('#dname').value = D.name; $('#recDlg').close(); changed(); });
+    return;
+  }
+
+  // ---- 기존 탐색(v1) 경로 유지 (D007 기능 제거 금지 준수)
   let RS;
-  try { RS = await PGDRecommend.run(design, spec, E, PGD3D.layout, (i, n) => { if (revision === recRevision) out.innerHTML = `<p class="note">정밀 계산 중… ${i} / ${n}</p>`; }); }
-  catch (e) { if (revision === recRevision) out.innerHTML = `<p class="bad">계산 실패: ${esc(e.message)}</p>`; go_.disabled = false; return; }
-  go_.disabled = false;
+  try { RS = await PGDRecommend.run(design, spec, E, PGD3D.layout, (i, n) => setProg(`정밀 계산 중… ${i} / ${n}`, Math.round(100 * i / Math.max(1, n)))); }
+  catch (e) { if (recAbort === ac) recAbort = null; if (revision === recRevision) out.innerHTML = `<p class="bad">계산 실패: ${esc(e.message)}</p>`; go_.disabled = false; if (cancel_) cancel_.hidden = true; return; }
+  if (recAbort === ac) recAbort = null;
+  go_.disabled = false; if (cancel_) cancel_.hidden = true;
   if (revision !== recRevision || recDesign !== JSON.stringify(D)) return;
   REC = RS.res;
   const ok = REC.filter(r => r.ok), bad = REC.filter(r => !r.ok), c = RS.counts;
@@ -2036,7 +2113,7 @@ $('#recGo').onclick = async () => {
   const stg = r => r.stages.map((t, i) => `${r.stages.length > 1 ? `${i + 1}단 ` : ''}m${t.m} · S${t.s}/P${t.p}/R${t.R} ×${t.n} · b ${fmt(r.b[i], 1)} · i ${recFrac(t)}${shiftLine(t)}`).join('<br>');
   const caps = r => r.stageCap.map((cc, i) => `${r.stages.length > 1 ? `${i + 1}단 ` : ''}<b>${fmt(cc.out, 1)}</b>${r.stages.length > 1 ? ` <small class="note">(캐리어 ${fmt(cc.own, 1)})</small>` : ''}`).join('<br>');
   out.innerHTML = `<div class="scroll"><table><tr><th>순위</th><th>구성</th><th>실제 감속비<br><small>목표 대비</small></th><th class="l">모듈 · 잇수 · 유성 개수 · 치폭 · 단 감속비 · 전위</th><th>1단 썬 PCD<br><small>mm</small></th><th>단별 허용 토크<br><small>N·m · 출력축 환산</small></th><th>감속기 허용 토크<br><small>N·m · 출력</small></th><th class="l">지배 부위</th><th>외경 × 높이</th><th></th></tr>
-    ${ok.map((r, k) => `<tr class="${k === 0 ? 'gov' : ''}"><td>${k + 1}</td><td>${typeName[r.type]}</td><td>${recRatioHTML(r, spec)}</td><td class="l">${stg(r)}</td><td>${fmt(r.stages[0].s * r.stages[0].m / Math.cos(spec.beta * Math.PI / 180), 3)}</td><td>${caps(r)}</td><td>${candidateTorque(r)}${r.fails ? `<br><small class="bad">미충족 ${r.fails}</small>` : ''}</td><td class="l note">${esc(r.gov)}</td><td>Ø${fmt(r.OD, 1)} × ${fmt(r.H, 1)}</td><td><button class="btn" type="button" data-rec="${REC.indexOf(r)}">적용</button></td></tr>`).join('')}</table></div>
+    ${ok.map((r, k) => `<tr class="${k === 0 ? 'gov' : ''}"><td>${k + 1}</td><td>${typeName[r.type]}</td><td>${recRatioHTML(r, spec)}</td><td class="l">${stg(r)}</td><td>${fmt(r.stages[0].s * r.stages[0].m / Math.cos((r.beta ?? spec.beta) * Math.PI / 180), 3)}</td><td>${caps(r)}</td><td>${candidateTorque(r)}${r.fails ? `<br><small class="bad">미충족 ${r.fails}</small>` : ''}</td><td class="l note">${esc(r.gov)}</td><td>Ø${fmt(r.OD, 1)} × ${fmt(r.H, 1)}</td><td><button class="btn" type="button" data-rec="${REC.indexOf(r)}">적용</button></td></tr>`).join('')}</table></div>
     <p class="note">요구 조건: 정격 ${required} N·m · 수명 ${design.req.lifeH} h · ${design.req.rpm} rpm · SH ${design.req.SH} · SF ${design.req.SF} · ${BASIS()}. 막대는 동일한 축척이며 세로선은 요구 정격입니다. 미충족 수에는 계산 불가 항목이 포함될 수 있습니다.</p>${sum}`;
   out.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => { const r = REC[+b.dataset.rec]; D = JSON.parse(JSON.stringify(r.D)); $('#dname').value = D.name; $('#recDlg').close(); changed(); });
 };

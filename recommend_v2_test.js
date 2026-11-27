@@ -226,7 +226,36 @@ async function main() {
     console.log(`8) AbortSignal cancel (${cancelDelay}ms < 50ms) & clean re-run: PASS`);
   }
 
-  console.log('recommend_v2_test: ALL 8 SUITES PASSED');
+  // 9) R-T8 Q2-A 차단 결함 회귀 + noRegression(동수 교체·pass→input 금지) + THK Km 선도 판독 + 무부하/무한수명 실출력 구분
+  {
+    // Q2-A 차단: CRBT205A(M0=1290*25.5/2000=16.45) 또는 CRBT305A(M0=1970*35.5/2000=34.97, T_peak=23.31)로
+    // 요구 피크 31 / 비상 37 N·m 입력 시 베어링 대용한계 미달 → 절대 fullyFeasible=true 반환 금지!
+    const baseQ2 = makeBase({
+      Trated: 8, Tpeak: 31, Temerg: 37, rpm: 1500, lifeH: 5000, ratio: 4, Dmax: 45, Lmax: 30,
+      ext: { Fr: 0, Fa: 0, M: 0 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
+    }, 1, false);
+    const resQ2 = await V2.run(baseQ2, { ratio: 4, OD: 45, H: 30, bearing: 'IKO CRBT305A', lockBearing: true, mods: [0.5, 0.6], betas: [0, 12], modes: { one: true, shared: false, sep: false } }, ENV);
+    assert.equal(resQ2.coverage.foundCount, 0, 'Q2-A 베어링 대용 피크/비상 미달 시 foundCount=0 필수');
+    assert.ok(resQ2.recommendations.every(r => !r.fullyFeasible && r.failKeys.has('brg:T_peak') && r.failKeys.has('brg:T_emerg')), 'brg:T_peak/T_emerg 미달 기록 필수');
+    // 무부하 외력(ext=0) 시 ob_s0는 'unloaded'로 직렬화 확인
+    const obEv = resQ2.recommendations[0]?.evidence?.find(e => e.id === 'ob_s0');
+    assert.deepEqual(obEv?.calc, { status: 'unloaded', value: null }, '무부하 출력 베어링 s0는 unloaded 직렬화');
+
+    // noRegression 단위 검증: 동수 다른 항목 교체 금지 + pass→input 악화 금지
+    assert.equal(V2.noRegression({ ok: true, mountStatus: 'pass', failCount: 1, failKeys: new Set(['verdict:SH']) }, { ok: true, mountStatus: 'pass', failCount: 1, failKeys: new Set(['mount:2-8']) }), false, '미달 동수 타항목 교체 금지');
+    assert.equal(V2.noRegression({ ok: true, mountStatus: 'pass', failCount: 0, failKeys: new Set() }, { ok: true, mountStatus: 'input', failCount: 0, failKeys: new Set() }), false, '장착 pass→input 악화 금지');
+    assert.equal(V2.noRegression({ ok: true, mountStatus: 'pass', failCount: 1, failKeys: new Set(['verdict:SH']) }, { ok: true, mountStatus: 'pass', failCount: 0, failKeys: new Set() }), true, '기존 미달 해소 허용');
+
+    // THK RA5008 / RB5013 T8-B 공식 선도 Km 판독 통합 검증
+    const ra50 = ENV.bearings.find(b => b.model === 'RA5008');
+    const stRa = V2.bearingStiffness(ra50, E);
+    assert.equal(stRa.method, 'chart-secant+rollerModel');
+    assert.equal(stRa.Km, 43.6);
+    assert.ok(stRa.KmModel > 0 && stRa.chartReading?.Km === 43.6);
+    console.log('9) Q2-A blocking regression + noRegression invariants + THK chart Km + unloaded output: PASS');
+  }
+
+  console.log('recommend_v2_test: ALL 9 SUITES PASSED');
 }
 
 main().catch(e => { console.error(e); process.exit(1); });

@@ -84,19 +84,25 @@
 
   function bearingStiffness(b, E) {
     const rg = estimateRollerGeom(b);
+    const chartNote = Number.isFinite(b.kmChart) && b.kmChart > 0 ? {
+      Km: q4(b.kmChart),
+      method: b.kmMeta?.method || 'chart-secant',
+      clearance: b.kmMeta?.clearance ?? 0,
+      source: b.kmMeta?.source || 'THK 515-1E A18-19 Fig. 4–5 도표 판독 (베어링 단품, 방사 클리어런스 0, 할선, 비보증)',
+    } : null;
     if (Number.isFinite(b.Km) && b.Km > 0) {
       return {
         status: 'ok', method: 'catalog',
         Kr: Number.isFinite(b.Kr) ? q4(b.Kr) : null,
         Ka: Number.isFinite(b.Ka) ? q4(b.Ka) : null,
-        Km: q4(b.Km), KmTangent: null,
+        Km: q4(b.Km), KmTangent: null, chartReading: chartNote,
         conditions: { loadPoint: 'center', preloadUm: 0, contactAngleDeg: 45, material: 'steel/steel (catalog)' },
         units: { Kr: 'N/µm', Ka: 'N/µm', Km: 'N·m/arcmin' },
         source: b.source || '제조사 카탈로그',
       };
     }
     if (!E || typeof E.rollerModel !== 'function') {
-      return { status: 'unconverged', method: 'rollerModel', Kr: null, Ka: null, Km: null, KmTangent: null, source: 'rollerModel 미제공' };
+      return { status: chartNote ? 'chart_only' : 'unconverged', method: chartNote ? 'chart-secant' : 'rollerModel', Kr: null, Ka: null, Km: chartNote ? chartNote.Km : null, KmTangent: null, chartReading: chartNote, source: chartNote ? chartNote.source : 'rollerModel 미제공' };
     }
     const baseOb = { dp: rg.dp, Dw: rg.Dw, Lw: rg.Lw, Z: rg.Z, preload: 0 };
     const probeD = (Fr, Fa, M) => ({ outBearing: baseOb, req: { ext: { Fr, Fa, M } } });
@@ -110,7 +116,7 @@
       rMom = E.rollerModel(probeD(0, 0, mProbe), 1);
       rMom2 = E.rollerModel(probeD(0, 0, mProbe * 1.05), 1);
     } catch (e) {
-      return { status: 'unconverged', method: 'rollerModel', Kr: null, Ka: null, Km: null, KmTangent: null, error: e.message };
+      return { status: 'unconverged', method: 'rollerModel', Kr: null, Ka: null, Km: null, KmTangent: null, chartReading: chartNote, error: e.message };
     }
     const okNum = x => Number.isFinite(x) && x > 1e-9;
     const Kr = okNum(rRad?.dr) ? fProbe / rRad.dr : null;
@@ -119,18 +125,21 @@
     const dTilt = (rMom2?.tiltArcmin ?? NaN) - (rMom?.tiltArcmin ?? NaN);
     const KmTangent = okNum(dTilt) ? (mProbe * 0.05) / dTilt : null;
     if (Kr == null || Ka == null || Km == null) {
-      return { status: 'unconverged', method: 'rollerModel-secant', Kr, Ka, Km, KmTangent, source: 'Palmgren 선접촉 수렴 실패' };
+      return { status: 'unconverged', method: 'rollerModel-secant', Kr, Ka, Km, KmTangent, chartReading: chartNote, source: 'Palmgren 선접촉 수렴 실패' };
     }
     return {
-      status: 'ok', method: 'rollerModel-secant',
-      Kr: q4(Kr), Ka: q4(Ka), Km: q4(Km), KmTangent: KmTangent != null ? q4(KmTangent) : null,
+      status: 'ok', method: chartNote ? 'chart-secant+rollerModel' : 'rollerModel-secant',
+      Kr: q4(Kr), Ka: q4(Ka), Km: chartNote ? chartNote.Km : q4(Km), KmModel: q4(Km), KmTangent: KmTangent != null ? q4(KmTangent) : null,
+      chartReading: chartNote,
       conditions: {
         loadPoint: 'center', preloadUm: 0, contactAngleDeg: 45,
         material: 'steel/steel (E=206 GPa, ν=0.3)',
         rollerEst: { Dw: rg.Dw, Lw: rg.Lw, Z: rg.Z },
       },
       units: { Kr: 'N/µm', Ka: 'N/µm', Km: 'N·m/arcmin' },
-      source: 'Palmgren 선접촉 모델(engine.js rollerModel · 프리로드 0 µm 및 롤러 치수 가정값; 공식 Km DB 보강 예정)',
+      source: chartNote
+        ? `${chartNote.source} · Kr/Ka·KmModel은 Palmgren 선접촉 모델(프리로드 0 µm·롤러 치수 가정값)`
+        : 'Palmgren 선접촉 모델(engine.js rollerModel · 프리로드 0 µm 및 롤러 치수 가정값; 공식 Km 미공개 계열)',
     };
   }
 
@@ -171,6 +180,7 @@
     return {
       dp, r_pw: dp / 2, s0Req, M0, T_lim, T_rated, T_peak, T_emerg,
       hasExt, s0Ext, L10hExt, extOk, meetsReqTorque,
+      requestTarget: { Trated: reqTr, Tpeak: reqTp, Temerg: reqTe },
       requestDelta: {
         TratedDiff: reqTr > 0 ? T_rated - reqTr : null,
         TpeakDiff: reqTp > 0 ? T_peak - reqTp : null,
@@ -921,6 +931,19 @@
         addFail(`verdict:${v.k}`, v.k, v.target, v.value, v.unit || '', 'min', RULE.src.sfsh);
       }
     }
+    // Q2-A: 베어링 대용 한계토크(T_rated=M0/3, T_peak=2·M0/3, T_emerg=M0)가 의뢰서 요구 토크 미달 시 필수 미달 처리 (R-T8 결함 수정)
+    if (cand.lim && cand.lim.requestTarget) {
+      const rt = cand.lim.requestTarget;
+      if (rt.Trated > 0 && cand.lim.T_rated + 1e-9 < rt.Trated) {
+        addFail('brg:T_rated', '베어링 대용 정격토크(M0/3)', rt.Trated, cand.lim.T_rated, 'N·m', 'min', RULE.src.torqueProxy);
+      }
+      if (rt.Tpeak > 0 && cand.lim.T_peak + 1e-9 < rt.Tpeak) {
+        addFail('brg:T_peak', '베어링 대용 피크토크(2·M0/3)', rt.Tpeak, cand.lim.T_peak, 'N·m', 'min', RULE.src.torqueProxy);
+      }
+      if (rt.Temerg > 0 && cand.lim.T_emerg + 1e-9 < rt.Temerg) {
+        addFail('brg:T_emerg', '베어링 대용 한계토크(M0)', rt.Temerg, cand.lim.T_emerg, 'N·m', 'min', RULE.src.torqueProxy);
+      }
+    }
     if (spec.OD > 0 && OD > spec.OD + 0.05) {
       addFail('env:OD', '최대 외경', spec.OD, OD, 'mm', 'max', '요구 외형 제약');
     }
@@ -1185,10 +1208,20 @@
     const capStatus = r.cap < Tbrg ? 'under' : (r.cap > Tbrg * RULE.overRatio ? 'over' : 'ok');
     push('cap_bearing', '감속기 허용토크 vs 베어링 기준 정격(T_lim/3)', 'min', Tbrg, r.cap, 'N·m', capStatus, RULE.src.torqueProxy);
 
-    // Q2-A: 의뢰서 요구 정격 대비 차이 표기
+    // Q2-A: 베어링 대용 토크(T_rated/T_peak/T_lim) vs 의뢰서 요구 정격/피크/비상 차이 표기
     if (baseReq?.Trated > 0) {
       const reqSt = r.cap < baseReq.Trated ? 'under' : (r.cap > baseReq.Trated * RULE.overRatio ? 'over' : 'ok');
       push('cap_request', '감속기 허용토크 vs 의뢰서 정격', 'min', baseReq.Trated, r.cap, 'N·m', reqSt, 'D009 Q2-A 의뢰서 대조');
+      const btR = r.bearingLimits.T_rated;
+      push('brg_Trated', '베어링 대용 정격(M0/3) vs 의뢰서 정격', 'min', baseReq.Trated, btR, 'N·m', btR + 1e-9 < baseReq.Trated ? 'under' : (btR > baseReq.Trated * RULE.overRatio ? 'over' : 'ok'), RULE.src.torqueProxy);
+    }
+    if (baseReq?.Tpeak > 0) {
+      const btP = r.bearingLimits.T_peak;
+      push('brg_Tpeak', '베어링 대용 피크(2·M0/3) vs 의뢰서 피크', 'min', baseReq.Tpeak, btP, 'N·m', btP + 1e-9 < baseReq.Tpeak ? 'under' : (btP > baseReq.Tpeak * RULE.overRatio ? 'over' : 'ok'), RULE.src.torqueProxy);
+    }
+    if (baseReq?.Temerg > 0) {
+      const btE = r.bearingLimits.T_emerg;
+      push('brg_Temerg', '베어링 대용 한계(M0) vs 의뢰서 비상', 'min', baseReq.Temerg, btE, 'N·m', btE + 1e-9 < baseReq.Temerg ? 'under' : (btE > baseReq.Temerg * RULE.overRatio ? 'over' : 'ok'), RULE.src.torqueProxy);
     }
 
     const rows = r.R.rated?.rows || [];
@@ -1673,6 +1706,7 @@
     stageOptionsV2,
     computeStage1Dynamics,
     evaluateDesign,
+    noRegression,
     verifyInvariants,
     toDeterministicSnapshot,
     serializeMetric,
