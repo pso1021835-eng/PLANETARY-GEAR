@@ -65,3 +65,4 @@ jobs:
           node tests/request-flow-browser.cjs
           node tests/recommend-v2-browser.cjs
           node tests/storage-browser.cjs
+          node tests/ui-a11y-browser.cjs
