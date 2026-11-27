@@ -855,7 +855,7 @@ const VIEWS = {
   // 1페이지 요약 리포트 · 기어 제원표 · 2D 도면 정합 (D007 정의서 v1)
   report() {
     if (!window.PGDReport) return head('1페이지 리포트', '리포트 모듈을 불러오지 못했습니다.');
-    const snap = PGDReport.buildSnapshot(D, R, { PGD3D: window.PGD3D, PGDDraw: window.PGDDraw, PGDStorage: window.PGDStorage });
+    const snap = PGDReport.buildSnapshot(D, R, { PGD: E, PGDChecks: window.PGDChecks, PGD3D: window.PGD3D, PGDDraw: window.PGDDraw, PGDStorage: window.PGDStorage });
     return PGDReport.renderHTML(snap, { D, R, PGDDraw: window.PGDDraw });
   },
   // 설계 파일 DB: IndexedDB 무제한 저장 + 개정(Rev)·확정 잠금 + 백업 파일 복원 + 나란히 비교
@@ -1394,7 +1394,7 @@ const AFTER = {
   },
   report(m) {
     if (!window.PGDReport) return;
-    const snap = PGDReport.buildSnapshot(D, R, { PGD3D: window.PGD3D, PGDDraw: window.PGDDraw, PGDStorage: window.PGDStorage });
+    const snap = PGDReport.buildSnapshot(D, R, { PGD: E, PGDChecks: window.PGDChecks, PGD3D: window.PGD3D, PGDDraw: window.PGDDraw, PGDStorage: window.PGDStorage });
     const pBtn = m.querySelector('#repPrint');
     if (pBtn) pBtn.onclick = () => window.print();
     const dlBtn = m.querySelector('#repHtmlDl');

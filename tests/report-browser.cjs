@@ -85,10 +85,52 @@ function serve() {
     assert.equal(check.gearRowCount, check.expectedGears, '기어 제원표 행 수 일치');
     assert.ok(check.drawSvgCount >= 3, '2D 부품 SVG 도면 렌더링 확인');
 
-    // 4) 독립 리포트 HTML 다운로드 동작 확인
+    // 4) R-T10 차단 1 검증: 확정 잠금(Rev 1) 후 편집 중(미저장) 값 변경해도 리포트는 확정본 수치 유지 + 안내 표시
+    const lockedReqVal = check.liveReq;
+    await page.evaluate(() => {
+      const { D } = PGDApp.state();
+      D.req.Trated = 99.5;
+      PGDApp.go('report');
+    });
+    await page.waitForSelector('[data-rep-draft-note]');
+    const afterEditReq = (await page.textContent('[data-rep-req]')).trim();
+    assert.equal(afterEditReq, lockedReqVal, '미저장 편집(99.5)이 확정 잠금본 리포트에 혼용되지 않음');
+
+    // 5) R-T10 차단 2 검증: A4 인쇄 시 요약(rep-head + rep-page1) 1페이지 이내 + 제원표/도면 다음 장 분리
+    await page.emulateMedia({ media: 'print' });
+    const printLayout = await page.evaluate(() => {
+      const head = document.querySelector('.rep-head').getBoundingClientRect();
+      const p1 = document.querySelector('.rep-page1').getBoundingClientRect();
+      const p2 = document.querySelector('.rep-page2').getBoundingClientRect();
+      const a4PrintablePx = Math.floor((297 - 16) * 96 / 25.4); // A4 297mm - 16mm margins ≈ 1062px
+      return {
+        page1Height: Math.round(p1.bottom - head.top),
+        a4PrintablePx,
+        p1BreakAfter: getComputedStyle(document.querySelector('.rep-page1')).breakAfter,
+        p2BreakBefore: getComputedStyle(document.querySelector('.rep-page2')).breakBefore,
+        assumpCount: document.querySelectorAll('.rep-assump-item').length,
+        hasHold: !!document.querySelector('.rep-hold, .rep-pass'),
+      };
+    });
+    assert.ok(printLayout.page1Height <= printLayout.a4PrintablePx, `A4 요약 1장 초과: ${printLayout.page1Height}px > ${printLayout.a4PrintablePx}px`);
+    assert.ok(printLayout.assumpCount > 0 && printLayout.hasHold, '1페이지 내 보류사유·가정값 유지');
+    await page.emulateMedia({ media: 'screen' });
+
+    // 6) 독립 리포트 HTML 다운로드 + 독립 HTML A4 1페이지 검증
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#repHtmlDl')]);
     const htmlStr = fs.readFileSync(await dl.path(), 'utf8');
     assert.ok(htmlStr.includes('<!DOCTYPE html>') && htmlStr.includes(check.liveRatio) && htmlStr.includes('<svg'));
+
+    const p2 = await ctx.newPage();
+    await p2.setContent(htmlStr, { waitUntil: 'load' });
+    await p2.emulateMedia({ media: 'print' });
+    const standaloneH = await p2.evaluate(() => {
+      const head = document.querySelector('.rep-head').getBoundingClientRect();
+      const p1 = document.querySelector('.rep-page1').getBoundingClientRect();
+      return Math.round(p1.bottom - head.top);
+    });
+    assert.ok(standaloneH <= printLayout.a4PrintablePx, `독립 HTML A4 요약 1장 초과: ${standaloneH}px > ${printLayout.a4PrintablePx}px`);
+    await p2.close();
 
     // 선택적 스크린샷 저장 (PGD_REPORT_SHOT 설정 시)
     if (process.env.PGD_REPORT_SHOT) {
@@ -97,7 +139,7 @@ function serve() {
 
     await ctx.close();
     assert.equal(errors.length, 0, `pageerror 발생: ${errors.join(' | ')}`);
-    console.log('report-browser: PASS (100% snapshot-to-DOM match, Rev 1 locked, 2D drawing sync, HTML export, errors=0)');
+    console.log(`report-browser: PASS (locked-immutable, A4 1-page ${printLayout.page1Height}px/${standaloneH}px <= ${printLayout.a4PrintablePx}px, 2D sync, HTML export, errors=0)`);
   } finally {
     await browser.close();
     server.close();

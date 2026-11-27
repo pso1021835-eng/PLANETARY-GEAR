@@ -149,61 +149,92 @@
     return { ok: mismatches.length === 0 && checkedCount > 0, checkedCount, mismatches, parts };
   }
 
+  function canonicalDesignKey(d) {
+    if (!d) return '';
+    const pick = {
+      name: d.name, config: d.config, req: d.req, loads: d.loads,
+      stages: d.stages, materials: d.materials, outBearing: d.outBearing,
+      lube: d.lube, perf: d.perf, geom: d.geom, options: d.options,
+    };
+    return JSON.stringify(pick);
+  }
+
   function buildSnapshot(D, R, opts = {}) {
+    const E = opts.PGD || root.PGD;
+    const C = opts.PGDChecks || root.PGDChecks;
     const PGD3D = opts.PGD3D || root.PGD3D;
     const PGDDraw = opts.PGDDraw || root.PGDDraw;
     const storage = opts.PGDStorage || root.PGDStorage;
     const caseId = D?.meta?.caseId || null;
     const stored = (caseId && storage && typeof storage.getById === 'function') ? storage.getById(caseId) : null;
 
+    // 차단 1 대응: 확정 잠금본은 편집 중인 미저장 D/R을 절대 혼용하지 않고, 저장된 확정본(stored.D)을 재계산해 100% 일치시킴
+    let srcD = D, srcR = R, hasUnsavedDraftDiff = false;
+    if (stored && stored.locked && stored.D && E && typeof E.analyze === 'function') {
+      hasUnsavedDraftDiff = canonicalDesignKey(stored.D) !== canonicalDesignKey(D);
+      srcD = JSON.parse(JSON.stringify(stored.D));
+      if (srcD.config?.sharedRing && srcD.config.stages > 1 && srcD.stages?.[1]) {
+        E.syncSharedRing(srcD);
+        const b = srcD.stages[1], stage = E.sharedStage(srcD.stages[0], b);
+        for (const key of ['p', 'm', 'beta', 'alpha']) b[key] = stage[key];
+        if (stage.sharedRing.auto && Number.isFinite(stage.sharedRing.xpFit)) b.xp = +stage.sharedRing.xpFit.toFixed(4);
+      }
+      if (typeof E.syncDutyTorque === 'function') E.syncDutyTorque(srcD);
+      if (C) { C.ensure(srcD); C.applyNeedles(srcD); }
+      srcR = E.analyze(srcD);
+    }
+
     const meta = {
-      name: D?.name || '이름 없음',
-      config: configLabel(D),
+      name: srcD?.name || '이름 없음',
+      config: configLabel(srcD),
       caseId,
-      familyId: stored?.familyId || D?.meta?.familyId || null,
-      rev: stored?.rev || D?.meta?.rev || 1,
+      familyId: stored?.familyId || srcD?.meta?.familyId || null,
+      rev: stored?.rev || srcD?.meta?.rev || 1,
       locked: !!stored?.locked,
       lockedAt: stored?.lockedAt || null,
+      hasUnsavedDraftDiff,
       calcVersion: CALC_VERSION,
-      basis: R?.ctx?.basis === 'ideal' ? '이론 (오차 0, 옵션)' : 'ISO 6336:2019 (KISSsoft 방식)',
+      basis: srcR?.ctx?.basis === 'ideal' ? '이론 (오차 0, 옵션)' : 'ISO 6336:2019 (KISSsoft 방식)',
       generatedAt: opts.now || new Date().toISOString(),
     };
 
-    if (!R || R.errors?.length) {
+    if (!srcR || srcR.errors?.length) {
       return {
         schema: 'pgd-report/1',
         meta,
         status: 'error',
         statusLabel: '계산 불가 (보류)',
-        errors: R?.errors || ['해석 결과 없음'],
+        errors: srcR?.errors || ['해석 결과 없음'],
         kpi: null,
         verdict: [],
-        holdReasons: (R?.errors || ['해석 결과 없음']).map(e => ({ kind: 'error', text: e })),
+        holdReasons: (srcR?.errors || ['해석 결과 없음']).map(e => ({ kind: 'error', text: e })),
         assumptions: [],
         gearSpec: [],
         drawingCheck: { ok: false, checkedCount: 0, mismatches: [], parts: [] },
+        _srcD: srcD,
+        _srcR: srcR,
       };
     }
 
     let OD = NaN, Ltot = NaN, massG = NaN;
     if (PGD3D) {
       try {
-        const L = PGD3D.layout(R, D);
+        const L = PGD3D.layout(srcR, srcD);
         OD = 2 * Math.max(L.housR, L.flangeR);
         Ltot = L.zFlange[1] - L.zIn;
       } catch (_) { }
       try {
-        const plist = PGD3D.partsList(R, D);
+        const plist = PGD3D.partsList(srcR, srcD);
         massG = plist.reduce((s, p) => s + (p.mass || 0) * (p.qty || 1), 0) * 1000;
       } catch (_) { }
     }
 
-    const Trated = D.req?.Trated;
-    const reducerCap = R.reducerCap;
+    const Trated = srcD.req?.Trated;
+    const reducerCap = srcR.reducerCap;
     const marginNm = fin(reducerCap) && fin(Trated) ? reducerCap - Trated : NaN;
     const marginPct = fin(reducerCap) && fin(Trated) && Trated > 0 ? ((reducerCap / Trated) - 1) * 100 : NaN;
 
-    const verdict = (R.verdict || []).map(v => {
+    const verdict = (srcR.verdict || []).map(v => {
       const isNa = !!(v.na || typeof v.ok !== 'boolean' || Number.isNaN(v.value));
       const state = isNa ? 'na' : v.ok ? 'pass' : 'fail';
       return {
@@ -229,12 +260,12 @@
       ...unavailable.map(v => ({ kind: 'na', id: v.id, text: `${v.label}: ${v.note || '계산 불가'}` })),
     ];
 
-    const assumptions = (R.register || [])
+    const assumptions = (srcR.register || [])
       .filter(r => r.src === '가정')
       .map(r => ({ group: r.group, item: r.item, value: String(r.value ?? ''), basis: r.basis || '' }));
 
-    const gearSpec = buildGearSpec(D, R);
-    const drawingCheck = verifyDrawingConsistency(D, R, gearSpec, PGD3D, PGDDraw);
+    const gearSpec = buildGearSpec(srcD, srcR);
+    const drawingCheck = verifyDrawingConsistency(srcD, srcR, gearSpec, PGD3D, PGDDraw);
     if (!drawingCheck.ok && drawingCheck.mismatches.length) {
       holdReasons.push({ kind: 'draw', id: 'drawing', text: `2D 도면↔제원표 불일치 ${drawingCheck.mismatches.length}건` });
     }
@@ -251,39 +282,44 @@
       statusLabel,
       errors: [],
       kpi: {
-        ratio: R.ratio,
+        ratio: srcR.ratio,
         OD,
         L: Ltot,
         massG,
         Trated,
-        Tpeak: D.req?.Tpeak,
-        Temerg: D.req?.Temerg,
-        rpm: D.req?.rpm,
-        lifeH: D.req?.lifeH,
+        Tpeak: srcD.req?.Tpeak,
+        Temerg: srcD.req?.Temerg,
+        rpm: srcD.req?.rpm,
+        lifeH: srcD.req?.lifeH,
         reducerCap,
-        capacityLife: R.capacityLife,
-        staticCap: R.staticCap,
+        capacityLife: srcR.capacityLife,
+        staticCap: srcR.staticCap,
         marginNm,
         marginPct,
-        governing: R.reducerGov || '—',
-        effPct: fin(R.eff?.total) ? R.eff.total * 100 : NaN,
-        backlashArcmin: R.backlash?.stages?.some(x => x.mode === 'asn') ? R.backlash.range?.[1] : R.backlash?.arcmin,
-        outBearing: D.outBearing?.name || '—',
+        governing: srcR.reducerGov || '—',
+        effPct: fin(srcR.eff?.total) ? srcR.eff.total * 100 : NaN,
+        backlashArcmin: srcR.backlash?.stages?.some(x => x.mode === 'asn') ? srcR.backlash.range?.[1] : srcR.backlash?.arcmin,
+        outBearing: srcD.outBearing?.name || '—',
       },
       verdict,
       holdReasons,
       assumptions,
       gearSpec,
       drawingCheck,
+      _srcD: srcD,
+      _srcR: srcR,
     };
   }
 
   function renderHTML(snap, opts = {}) {
-    const D = opts.D, R = opts.R, PGDDraw = opts.PGDDraw || root.PGDDraw;
+    const D = snap._srcD || opts.D, R = snap._srcR || opts.R, PGDDraw = opts.PGDDraw || root.PGDDraw;
     const m = snap.meta;
     const lockTag = m.locked
       ? `<span class="tag 모델" data-rep-lock>Rev ${m.rev} · 확정 잠금</span>`
       : `<span class="tag" data-rep-lock>Rev ${m.rev} · 작업 중</span>`;
+    const draftNotice = m.hasUnsavedDraftDiff
+      ? `<div class="rep-draft-note" data-rep-draft-note>현재 화면에 미저장 편집 내용이 있습니다. 이 리포트는 <b>확정 잠금본(Rev ${m.rev})</b> 수치와 도면으로 작성되었습니다.</div>`
+      : '';
 
     if (snap.status === 'error') {
       return `<div class="rep-wrap"><div class="card rep-banner bad"><h2>${esc(m.name)}</h2><p class="bad"><b>${esc(snap.statusLabel)}</b></p><ul>${snap.errors.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div></div>`;
@@ -307,8 +343,8 @@
       return `<tr class="${v.state === 'fail' ? 'bad' : ''}" data-rep-v="${esc(v.id)}"><td class="l">${esc(v.label)}${approxTag}</td><td>${esc(v.valueText)}</td><td>${esc(v.targetText)}</td><td>${badge}</td><td class="l note">${esc(v.note)}</td></tr>`;
     }).join('');
 
-    const assumptionRows = snap.assumptions.map(a =>
-      `<tr><td class="l"><span class="tag 가정">가정</span> ${esc(a.group)}</td><td class="l"><b>${esc(a.item)}</b></td><td class="l">${esc(a.value)}</td><td class="l note">${esc(a.basis)}</td></tr>`
+    const assumptionItems = snap.assumptions.map(a =>
+      `<div class="rep-assump-item"><span class="tag 가정">가정</span> <b>${esc(a.item)}</b>: <span>${esc(a.value)}</span> <small class="note">(${esc(a.group)}${a.basis ? ' · ' + esc(a.basis) : ''})</small></div>`
     ).join('');
 
     const gearRows = snap.gearSpec.map(g => {
@@ -339,6 +375,7 @@
       </div>
 
       <section class="card rep-page1">
+        ${draftNotice}
         <div class="rep-status-row">
           <div><span class="note">종합 판정</span><div class="rep-status ${snap.status === 'pass' ? 'good' : 'bad'}" data-rep-status>${esc(snap.statusLabel)}</div></div>
           <div class="rep-draw-badge"><span class="note">2D 도면 ↔ 제원표 정합</span><div class="${drawCls}" data-rep-drawchk><b>${esc(drawTxt)}</b></div></div>
@@ -353,16 +390,15 @@
         </div>
 
         <h3>항목별 합불 판정 (정격 · 피크 · 정지 · 비상 · 베어링 · 핀)</h3>
-        <div class="scroll"><table class="rep-tbl">
+        <div class="scroll"><table class="rep-tbl rep-verdict-tbl">
           <tr><th class="l">항목</th><th>계산값</th><th>기준</th><th>판정</th><th class="l">비고</th></tr>
           ${verdictRows}
         </table></div>
 
         <h3>가정값 목록 (${snap.assumptions.length}건 · 확정 전 확인 대상)</h3>
-        <div class="scroll"><table class="rep-tbl">
-          <tr><th class="l">구분</th><th class="l">항목</th><th class="l">적용값</th><th class="l">근거 · 확인 필요 사항</th></tr>
-          ${assumptionRows || '<tr><td colspan="4" class="l note">등록된 가정값이 없습니다.</td></tr>'}
-        </table></div>
+        <div class="rep-assump-grid" data-rep-assumptions>
+          ${assumptionItems || '<p class="note">등록된 가정값이 없습니다.</p>'}
+        </div>
       </section>
 
       <section class="card rep-page2">
@@ -381,25 +417,34 @@
   }
 
   function buildStandaloneHTML(snap, D, R) {
-    const body = renderHTML(snap, { D, R });
+    const body = renderHTML(snap, { D: snap._srcD || D, R: snap._srcR || R });
     return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>${esc(snap.meta.name)} — 유성감속기 설계 리포트</title>
 <style>
-body{margin:16px;font:13px/1.5 "Pretendard","Malgun Gothic",system-ui,sans-serif;color:#111;background:#fff}
+@page{size:A4 portrait;margin:8mm 9mm}
+*{box-sizing:border-box}
+body{margin:0;padding:8px;font:10.5px/1.3 "Pretendard","Malgun Gothic",system-ui,sans-serif;color:#111;background:#fff}
 .no-print{display:none!important}
-.card{border:1px solid #ccc;border-radius:6px;padding:12px 14px;margin:0 0 14px;background:#fff}
-h2{margin:4px 0;font-size:20px}h3{margin:12px 0 6px;font-size:14px}h4{margin:8px 0 4px;font-size:13px}
-.note{color:#555;font-size:11.5px}.good{color:#1b6b3a}.bad{color:#b42318}
-.tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid #bbb;color:#444}
+.rep-head{display:flex;justify-content:space-between;align-items:flex-start;margin:0 0 6px}
+.rep-eyebrow{margin:0 0 2px;font-size:9.5px}.rep-meta{margin:2px 0 0;display:flex;gap:6px;align-items:center}
+h2{margin:0;font-size:15px;line-height:1.2}h3{margin:7px 0 3px;font-size:11px;border-bottom:1px solid #ddd;padding-bottom:2px}h4{margin:6px 0 3px;font-size:11px}
+.card{border:1px solid #ccc;border-radius:4px;padding:7px 9px;margin:0 0 8px;background:#fff}
+.note{color:#555;font-size:9.5px}.good{color:#1b6b3a}.bad{color:#b42318}
+.tag{display:inline-block;font-size:8.5px;padding:0 5px;border-radius:999px;border:1px solid #bbb;color:#444}
 .tag.가정{border-color:#b42318;color:#b42318}.tag.규격{border-color:#1d5fbf;color:#1d5fbf}.tag.모델{border-color:#1b6b3a;color:#1b6b3a}
-.rep-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}.rep-kpi{border:1px solid #ddd;border-radius:6px;padding:8px}
-.rep-kpi b{display:block;font-size:15px;margin:2px 0}
-.rep-status-row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}.rep-status{font-size:16px;font-weight:700}
-.rep-hold{background:#fff3f1;border:1px solid #e0a095;border-radius:6px;padding:8px 10px;margin:8px 0;font-size:12px}.rep-hold ul{margin:4px 0 0;padding-left:18px}
-.rep-pass{background:#eef8f1;border:1px solid #9cc7b0;border-radius:6px;padding:8px 10px;margin:8px 0;font-size:12px}
-table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums}th,td{padding:4px 6px;border-bottom:1px solid #ddd;text-align:right}
+.rep-draft-note{background:#fff8e6;border:1px solid #e0b860;border-radius:4px;padding:4px 7px;margin:0 0 5px;font-size:9.5px}
+.rep-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:5px 0 6px}.rep-kpi{border:1px solid #ddd;border-radius:4px;padding:5px 6px}
+.rep-kpi b{display:block;font-size:12px;margin:1px 0}.rep-kpi small{font-size:8.5px}
+.rep-status-row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}.rep-status{font-size:13px;font-weight:700}
+.rep-hold{background:#fff3f1;border:1px solid #e0a095;border-radius:4px;padding:4px 7px;margin:0 0 5px;font-size:9.5px}.rep-hold ul{margin:2px 0 0;padding-left:15px}
+.rep-pass{background:#eef8f1;border:1px solid #9cc7b0;border-radius:4px;padding:4px 7px;margin:0 0 5px;font-size:9.5px}
+table{width:100%;border-collapse:collapse;font-size:9.5px;font-variant-numeric:tabular-nums}th,td{padding:2px 4px;border-bottom:1px solid #e2e2e2;text-align:right;vertical-align:top}
 th.l,td.l{text-align:left}tr.bad td{color:#b42318}
-.rep-page2,.rep-page3{page-break-before:always}
-.rep-dw-grid{display:grid;grid-template-columns:1fr;gap:12px}
+.rep-verdict-tbl td.note{max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rep-assump-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px;font-size:8.8px;line-height:1.25}
+.rep-assump-item{padding:1.5px 0;border-bottom:1px dotted #e5e5e5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rep-page1{break-after:page;page-break-after:always}
+.rep-page2,.rep-page3{break-before:page;page-break-before:always}
+.rep-dw-grid{display:grid;grid-template-columns:1fr;gap:10px}
 .dw-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.dw-v{margin:0;background:#f7f7f4;border:1px solid #d9d9d4;padding:4px}
 .dw-svg{width:100%;height:auto;display:block;font:10px sans-serif}
 .dw-svg .ol{fill:none;stroke:#1f2328;stroke-width:1.1}.dw-svg .th{fill:none;stroke:#1f2328;stroke-width:.6}.dw-svg .cl,.dw-svg .axis{fill:none;stroke:#8a3b2e;stroke-width:.6;stroke-dasharray:9 2 2 2}

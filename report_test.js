@@ -80,14 +80,29 @@ async function main() {
   S._resetForTest();
   await S.init();
 
-  // Suite 1: 1단 (HDS 기본) + 저장소 확정 잠금 연동 확인
+  // Suite 1: 1단 (HDS 기본) + 저장소 확정 잠금 연동 + 미저장 편집 혼용 차단 검증 (R-T10 차단 1)
   const d1 = E.defaultDesign();
+  d1.req.Trated = 9;
   const saved = await S.saveCase({ schema: 'pgd-case/1', name: d1.name, D: d1 });
   await S.setLocked(saved.record.id, true);
   d1.meta = { caseId: saved.record.id, familyId: saved.record.familyId, rev: saved.record.rev };
   const s1 = checkCase('1단(확정잠금)', d1, '1단 유성');
   assert.equal(s1.meta.locked, true, '저장소 확정 잠금 상태 리포트 반영');
+  assert.equal(s1.meta.hasUnsavedDraftDiff, false);
   assert.equal(s1.meta.rev, 1);
+
+  // 확정 잠금본(9 N·m)을 편집 중(10 N·m)이어도 리포트는 확정본 수치(9 N·m)만 표시하고 미저장 변경 안내 표시
+  const editedD1 = JSON.parse(JSON.stringify(d1));
+  editedD1.req.Trated = 10;
+  const editedR1 = E.analyze(editedD1);
+  const s1Locked = REP.buildSnapshot(editedD1, editedR1, { PGD: E, PGD3D: globalThis.PGD3D, PGDDraw: globalThis.PGDDraw, PGDStorage: S });
+  assert.equal(s1Locked.meta.locked, true);
+  assert.equal(s1Locked.meta.hasUnsavedDraftDiff, true, '미저장 편집 감지');
+  assert.equal(s1Locked.kpi.Trated, 9, '확정 잠금본 수치(9 N·m) 유지, 편집본(10 N·m) 혼용 금지');
+  assert.equal(s1Locked.kpi.reducerCap, s1.kpi.reducerCap, '확정 잠금본 허용토크 일치');
+  const lockedHtml = REP.renderHTML(s1Locked, { D: editedD1, R: editedR1, PGDDraw: globalThis.PGDDraw });
+  assert.ok(lockedHtml.includes('data-rep-draft-note'), '미저장 변경 안내 배너 포함');
+  assert.ok(lockedHtml.includes('>9.0<'), 'HTML에 확정본 9.0 표시');
 
   // Suite 2: 2단 링 공유 (RH065 템플릿)
   const d2 = E.templateDesign();
