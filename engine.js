@@ -1033,26 +1033,26 @@
   }
   // sun concentric support bearing: 기본(미선택)은 기존 고정 가정 20 N/µm · 유격 0 유지(compat 0-diff).
   // 형번 선택 시 Palmgren (1959) / Harris & Kotzalas Vol.1 Eq.(7.31) 깊은홈 볼 반경 강성 + ISO 5753-1:2009 표 1 반경 내부틈새(Cr/2) 산출.
-  // d, D, B, C, C0: ISO 15 / SKF·NSK 표준 카탈로그 치수(mm, N). Dw, Z: 동급 표준 추정값(가정 병기).
+  // 출처 구분(TEAM_RULES §3-1): d·D·B는 ISO 15 표준 치수, 6802 C/C0는 NSK 공개 카탈로그(2280/1260 N), 그 외 C/C0 및 전 품번 Dw·Z·Fr 하한(max(0.05·C0, Fmean))은 가정값 명시.
   const SUN_BEARINGS = [
-    { model: '6800', series: '6800', d: 10, D: 19, B: 5, C: 1720, C0: 840, Dw: 2.381, Z: 10 },
-    { model: '6801', series: '6800', d: 12, D: 21, B: 5, C: 1920, C0: 1040, Dw: 2.381, Z: 11 },
-    { model: '6802', series: '6800', d: 15, D: 24, B: 5, C: 2080, C0: 1250, Dw: 2.381, Z: 13 },
-    { model: '6803', series: '6800', d: 17, D: 26, B: 5, C: 2230, C0: 1460, Dw: 2.381, Z: 14 },
-    { model: '6804', series: '6800', d: 20, D: 32, B: 7, C: 4000, C0: 2470, Dw: 3.175, Z: 13 },
-    { model: '6805', series: '6800', d: 25, D: 37, B: 7, C: 4300, C0: 2950, Dw: 3.175, Z: 15 },
-    { model: '6806', series: '6800', d: 30, D: 42, B: 7, C: 4550, C0: 3400, Dw: 3.175, Z: 17 },
-    { model: '6900', series: '6900', d: 10, D: 22, B: 6, C: 2700, C0: 1270, Dw: 3.175, Z: 9 },
-    { model: '6901', series: '6900', d: 12, D: 24, B: 6, C: 2890, C0: 1460, Dw: 3.175, Z: 10 },
-    { model: '6902', series: '6900', d: 15, D: 28, B: 7, C: 4350, C0: 2250, Dw: 3.969, Z: 10 },
-    { model: '6903', series: '6900', d: 17, D: 30, B: 7, C: 4600, C0: 2550, Dw: 3.969, Z: 11 },
-    { model: '6904', series: '6900', d: 20, D: 37, B: 9, C: 6350, C0: 3650, Dw: 4.762, Z: 11 },
-    { model: '6905', series: '6900', d: 25, D: 42, B: 9, C: 7000, C0: 4550, Dw: 4.762, Z: 12 },
-    { model: '6000', series: '6000', d: 10, D: 26, B: 8, C: 4550, C0: 1960, Dw: 4.762, Z: 7 },
-    { model: '6001', series: '6000', d: 12, D: 28, B: 8, C: 5100, C0: 2380, Dw: 4.762, Z: 8 },
-    { model: '6002', series: '6000', d: 15, D: 32, B: 9, C: 5600, C0: 2840, Dw: 4.762, Z: 9 },
-    { model: '6003', series: '6000', d: 17, D: 35, B: 10, C: 6000, C0: 3250, Dw: 4.762, Z: 10 },
-    { model: '6004', series: '6000', d: 20, D: 42, B: 12, C: 9400, C0: 5000, Dw: 6.350, Z: 9 },
+    { model: '6800', series: '6800', d: 10, D: 19, B: 5, C: 1720, C0: 840, Dw: 2.381, Z: 10, c0Src: '가정값 (동급 추정)' },
+    { model: '6801', series: '6800', d: 12, D: 21, B: 5, C: 1920, C0: 1040, Dw: 2.381, Z: 11, c0Src: '가정값 (동급 추정)' },
+    { model: '6802', series: '6800', d: 15, D: 24, B: 5, C: 2280, C0: 1260, Dw: 2.381, Z: 13, c0Src: 'NSK 공개 카탈로그 (6802)' },
+    { model: '6803', series: '6800', d: 17, D: 26, B: 5, C: 2230, C0: 1460, Dw: 2.381, Z: 14, c0Src: '가정값 (동급 추정)' },
+    { model: '6804', series: '6800', d: 20, D: 32, B: 7, C: 4000, C0: 2470, Dw: 3.175, Z: 13, c0Src: '가정값 (동급 추정)' },
+    { model: '6805', series: '6800', d: 25, D: 37, B: 7, C: 4300, C0: 2950, Dw: 3.175, Z: 15, c0Src: '가정값 (동급 추정)' },
+    { model: '6806', series: '6800', d: 30, D: 42, B: 7, C: 4550, C0: 3400, Dw: 3.175, Z: 17, c0Src: '가정값 (동급 추정)' },
+    { model: '6900', series: '6900', d: 10, D: 22, B: 6, C: 2700, C0: 1270, Dw: 3.175, Z: 9, c0Src: '가정값 (동급 추정)' },
+    { model: '6901', series: '6900', d: 12, D: 24, B: 6, C: 2890, C0: 1460, Dw: 3.175, Z: 10, c0Src: '가정값 (동급 추정)' },
+    { model: '6902', series: '6900', d: 15, D: 28, B: 7, C: 4350, C0: 2250, Dw: 3.969, Z: 10, c0Src: '가정값 (동급 추정)' },
+    { model: '6903', series: '6900', d: 17, D: 30, B: 7, C: 4600, C0: 2550, Dw: 3.969, Z: 11, c0Src: '가정값 (동급 추정)' },
+    { model: '6904', series: '6900', d: 20, D: 37, B: 9, C: 6350, C0: 3650, Dw: 4.762, Z: 11, c0Src: '가정값 (동급 추정)' },
+    { model: '6905', series: '6900', d: 25, D: 42, B: 9, C: 7000, C0: 4550, Dw: 4.762, Z: 12, c0Src: '가정값 (동급 추정)' },
+    { model: '6000', series: '6000', d: 10, D: 26, B: 8, C: 4550, C0: 1960, Dw: 4.762, Z: 7, c0Src: '가정값 (동급 추정)' },
+    { model: '6001', series: '6000', d: 12, D: 28, B: 8, C: 5100, C0: 2380, Dw: 4.762, Z: 8, c0Src: '가정값 (동급 추정)' },
+    { model: '6002', series: '6000', d: 15, D: 32, B: 9, C: 5600, C0: 2840, Dw: 4.762, Z: 9, c0Src: '가정값 (동급 추정)' },
+    { model: '6003', series: '6000', d: 17, D: 35, B: 10, C: 6000, C0: 3250, Dw: 4.762, Z: 10, c0Src: '가정값 (동급 추정)' },
+    { model: '6004', series: '6000', d: 20, D: 42, B: 12, C: 9400, C0: 5000, Dw: 6.350, Z: 9, c0Src: '가정값 (동급 추정)' },
   ];
   // ISO 5753-1:2009 Table 1: radial internal clearance Cr [min, max] (µm) for cylindrical-bore deep groove ball bearings
   const ISO5753_CR = [
@@ -1077,13 +1077,15 @@
     if (!cat) return { ...SUN_SUPPORT };
     const clr = sunBearingClearance(cat.d, sb.clearance || 'CN');
     // Palmgren (1959) / Harris Vol.1 Eq.(7.31): δr(mm) = 4.36e-4 · Qmax^(2/3) / Dw^(1/3), Qmax = 5·Fr/Z
+    // 가정: 반경 하중 대용 Fr = max(0.05·C0, Fmean) (치합 평균접선력 Fmean 대용 및 C0×0.05 하한)
     const Fr = Math.max(0.05 * cat.C0, fin(Fmean) && Fmean > 0 ? Fmean : 0);
     const Qmax = 5 * Fr / cat.Z;
     const deltaUm = 4.36e-4 * Math.pow(Qmax, 2 / 3) / Math.pow(cat.Dw, 1 / 3) * 1000;
     const k = Fr / Math.max(deltaUm, 1e-6); // N/µm (할선 반경 강성)
     return {
       k, play: clr.play, crRange: [clr.min, clr.max], model: cat.model, clearance: clr.cls,
-      src: 'Palmgren/Harris + ISO 5753-1:2009 (Dw·Z 추정)',
+      c0Src: cat.c0Src, FrRef: Fr,
+      src: `Palmgren/Harris + ISO 5753-1:2009 (${cat.c0Src} · Dw·Z 및 Fr=max(0.05·C0, Fmean) 가정)`,
     };
   }
 
@@ -1477,10 +1479,15 @@
     const so = o.rated.stages;
     so.forEach(s => add('하중', `${s.i + 1}단 Kγ`, s.Kg.toFixed(3), s.KgSrc, s.KgNote));
     const hasSunBrg = ctx.stages.some(s => !!sunSupportK(D, s.i).model);
+    const kgUsesModel = D.loads?.kgMode === 'model' && ctx.basis !== 'ideal';
     add('하중', '썬 동심 지지 베어링',
-      ctx.stages.map(s => { const k = sunSupportK(D, s.i); return k.model ? `${k.model} ${k.clearance}: ${k.k.toFixed(1)} N/µm · 반경유격 ${k.play.toFixed(1)} µm (Cr ${k.crRange[0]}~${k.crRange[1]} µm)` : `${k.k.toFixed(1)} N/µm · 유격 ${k.play} µm (미선택 가정)`; }).join(' / '),
-      hasSunBrg ? '모델' : '가정',
-      hasSunBrg ? 'Palmgren (1959) / Harris Vol.1 Eq.(7.31) 볼 반경 강성 + ISO 5753-1:2009 표 1 내부틈새 (Dw·Z 동급 추정)' : '썬 지지 베어링 미선택 → 고정 가정 20 N/µm · 유격 0');
+      ctx.stages.map(s => { const k = sunSupportK(D, s.i); return k.model ? `${k.model} ${k.clearance}: ${k.k.toFixed(1)} N/µm · 반경유격 ${k.play.toFixed(1)} µm (Cr ${k.crRange[0]}~${k.crRange[1]} µm)${kgUsesModel ? '' : ` [미적용: Kγ=${D.loads?.kgMode}]`}` : `${k.k.toFixed(1)} N/µm · 유격 ${k.play} µm (미선택 가정)`; }).join(' / '),
+      hasSunBrg && kgUsesModel ? '가정' : '가정',
+      hasSunBrg
+        ? (kgUsesModel
+          ? 'Palmgren(1959)/Harris Vol.1 Eq.(7.31) + ISO 5753-1:2009 표 1 · 가정: Dw·Z 동급 추정, 반경하중 Fr=max(0.05·C0, Fmean) 대용(6802 외 C0 추정)'
+          : `현재 Kγ 계산 방식(${D.loads?.kgMode})으로 인해 Kγ 힘평형에 미적용 — 2-7 또는 5-6에서 힘평형 모델(model) 선택 시 반영`)
+        : '썬 지지 베어링 미선택 → 고정 가정 20 N/µm · 유격 0');
     if (ctx.basis === 'iso') add('하중', 'KHβ 치폭 오차', 'Fβx = |1.33·B1·fsh − B2·fHβ5| (ISO 6336-1:2019 방법 C)', '규격', 'fHβ5 = 5급 잇줄 기울기 공차, B1·B2 = 리드 수정별 · KISSsoft와 같은 방식 · Kv·KHα는 정밀도 등급 공차');
     else if (ctx.basis === 'ideal') add('하중', '오차·공차', '0 (이론 계산)', '이론', '피치·치형·잇줄 오차, 유성 위치 오차, 캐리어 평행도 = 0 · 공차는 시편 시뮬레이션(11-1)에서만 무작위로 반영');
     else add('하중', 'fma (잇줄 오차)', D.loads.fmaMode === 'worst' ? '최악합 (식 64)' : '제곱합 (식 66)', '규격', 'ISO 1328 공차 + 캐리어 핀 구멍 평행도 ' + D.loads.carrierParallel + ' µm');

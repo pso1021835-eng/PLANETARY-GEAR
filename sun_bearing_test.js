@@ -58,7 +58,19 @@ const r4CN = runCase(4, '6802', 'CN', 15);
 const r6CN = runCase(6, '6802', 'CN', 15);
 assert.ok(r4CN.Kg > rCN.Kg && r6CN.Kg >= r4CN.Kg - 1e-3, `n 증가 시 Kγ 상승: n=3(${rCN.Kg.toFixed(3)}) < n=4(${r4CN.Kg.toFixed(3)}) ≤ n=6(${r6CN.Kg.toFixed(3)})`);
 
-// 5) register(가정 대장) 기록 확인
-assert.ok(rCN.R.register.some(r => r.item === '썬 동심 지지 베어링' && r.value.includes('6802 CN') && r.src === '모델'));
+// 5) register(가정 대장) 출처·가정 명시 및 비활성 모드(fixed/agma) 미적용 표시 검증 (R-T14 차단 1·2)
+const cat6802 = E.SUN_BEARINGS.find(b => b.model === '6802');
+assert.equal(cat6802.C, 2280, 'NSK 6802 정격 C=2280 N');
+assert.equal(cat6802.C0, 1260, 'NSK 6802 정격 C0=1260 N');
+const regModel = rCN.R.register.find(r => r.item === '썬 동심 지지 베어링');
+assert.ok(regModel && regModel.value.includes('6802 CN') && !regModel.value.includes('미적용'));
+assert.match(regModel.basis, /0\.05·C0.*Fmean/, 'Fr 하한 및 Fmean 대용 가정 명시');
 
-console.log(`sun_bearing_test: PASS (6802 k=${k6802Lo.k.toFixed(1)} N/µm, n=3 Kγ 0=${r0.Kg.toFixed(3)}/C2=${rC2.Kg.toFixed(3)}/CN=${rCN.Kg.toFixed(3)}/C3=${rC3.Kg.toFixed(3)}/C4=${rC4.Kg.toFixed(3)}, n=4=${r4CN.Kg.toFixed(3)}, n=6=${r6CN.Kg.toFixed(3)})`);
+const dFixed = E.defaultDesign();
+dFixed.loads.kgMode = 'fixed';
+dFixed.stages[0].sunBearing = { model: '6802', clearance: 'C4' };
+const rFixed = E.analyze(dFixed);
+const regFixed = rFixed.register.find(r => r.item === '썬 동심 지지 베어링');
+assert.ok(regFixed && regFixed.value.includes('미적용: Kγ=fixed'), 'fixed 모드에서는 미적용 상태 명시');
+
+console.log(`sun_bearing_test: PASS (6802 NSK C0=1260 k=${k6802Lo.k.toFixed(1)} N/µm, n=3 Kγ 0=${r0.Kg.toFixed(3)}/C2=${rC2.Kg.toFixed(3)}/CN=${rCN.Kg.toFixed(3)}/C3=${rC3.Kg.toFixed(3)}/C4=${rC4.Kg.toFixed(3)}, n=4=${r4CN.Kg.toFixed(3)}, n=6=${r6CN.Kg.toFixed(3)})`);
