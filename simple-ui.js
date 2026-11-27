@@ -32,7 +32,7 @@
     const T = Math.max(0.5, +S.input.Trated || 20);
     D.req.Trated = T;
     D.req.Tpeak = T * 2;
-    D.req.Temerg = T * 3;
+    D.req.Temerg = T * 2;
     D.req.ratio = Math.max(2, +S.input.ratio || 16);
     D.req.Dmax = Math.max(20, +S.input.OD || 90);
     D.req.Lmax = Math.max(15, +S.input.H || 55);
@@ -62,7 +62,7 @@
     const T = Math.max(0.5, +S.input.Trated || 20);
     D.req.Trated = T;
     D.req.Tpeak = T * 2;
-    D.req.Temerg = T * 3;
+    D.req.Temerg = T * 2;
     D.name = `추천안 · ${roleOf(item, S.pick)} (i=${item.ratio.toFixed(1)})`;
     return D;
   }
@@ -177,7 +177,7 @@
     };
     if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
       try {
-        const w = new Worker('recommend-worker.js?v=t8fix-1');
+        const w = new Worker('recommend-worker.js?v=rated-2');
         S.worker = w;
         w.onmessage = ({ data }) => {
           if (data.progress) {

@@ -21,6 +21,7 @@ function migrateLoaded(d) {
   const diff = E.syncSharedRing(d);
   LOADNOTES = diff.length ? [`불러온 파일의 공용 링: 2단에 1단과 다른 값이 있어 1단 값을 채택했습니다 — ${diff.map(x => `${x.label} ${JSON.stringify(x.was ?? '빈칸')} → ${JSON.stringify(x.now ?? '빈칸')}`).join(' · ')}`] : [];
   if (window.PGDChecks) LOADNOTES.push(...PGDChecks.migrateNeedles(d));
+  if (window.PGDBearingFirst?.migrateLegacyLimit(d)) LOADNOTES.push('이전 베어링 기준안의 토크를 정격 M0/3 · 피크 2M0/3으로 보정했습니다. M0는 베어링 상한입니다.');
   return d;
 }
 function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.schema === 'pgd/1') { s.config.floatingSun = false; return migrateLoaded(s); } } catch (e) { } return E.defaultDesign(); }
@@ -2138,7 +2139,7 @@ function runRecV2(design, spec, opt) {
   const { signal, onProgress } = opt;
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(signal.reason); return; }
-    const worker = new Worker('recommend-worker.js?v=t8fix-1');
+    const worker = new Worker('recommend-worker.js?v=rated-2');
     const finish = (callback, value) => {
       signal.removeEventListener('abort', abort);
       worker.terminate();
@@ -2232,7 +2233,7 @@ $('#recGo').onclick = async () => {
       : '';
     const bearingDetails = r => {
       const { bearing: b, bearingLimits: bl, bearingStiffness: bs } = r;
-      return `<b>${esc(b.maker + ' ' + b.model)}</b><br><small class="note">d${b.d}×D${b.D}×B${b.B} · dp ${fmt(bl.dp, 1)} mm<br>대용 한계 M0 ${fmt(bl.T_lim, 1)} · 정격 ${fmt(bl.T_rated, 1)} · 피크 ${fmt(bl.T_peak, 1)} N·m<br>Km ${bs?.Km ? fmt(bs.Km, 1) + ' N·m/arcmin' : '계산 불가'} · ${esc(bs?.method || '')}</small>`;
+      return `<b>${esc(b.maker + ' ' + b.model)}</b><br><small class="note">d${b.d}×D${b.D}×B${b.B} · dp ${fmt(bl.dp, 1)} mm<br>대용 한계 M0 ${fmt(bl.T_lim, 1)} · 정격 ${fmt(bl.T_rated, 1)} · 피크 ${fmt(bl.T_peak, 1)} N·m<br>Km ${bs?.Km ? fmt(bs.Km, 1) + ' N·m/arcmin' : '계산 불가'} · ${esc(bs?.method || '')}<br>치 파손 한계 토크 ${fmt(r.rootCapacity, 1)} N·m (베어링 한계 대비 ${fmt(r.rootCapacity / bl.T_lim, 2)}배)<br>한계 치근 SF ${fmt(r.rootAtLimit.SF, 2)} · 치면 SH ${fmt(r.rootAtLimit.SH, 2)} (참고)</small>`;
     };
     const covBanner = `<p class="note"><b>탐색 결과:</b> ${cov.satisfied ? `<span class="good">완전 충족 ${cov.foundCount}안 확보 (≥${cov.targetMin}안 달성)</span>` : `<span class="bad">완전 충족 ${cov.foundCount}안 (목표 ≥${cov.targetMin}안 미만)</span>`} · 탐색 ${R2.searched.toLocaleString()} → 정밀평가 ${R2.evaluated} · ${R2.ms} ms${cov.failReasons.length ? `<br>주요 제한: ${esc(cov.failReasons.slice(0, 3).join(' · '))}` : ''}${cov.relaxations.length ? `<br>완화 제안: ${esc(cov.relaxations.join(' · '))}` : ''}</p>`;
 

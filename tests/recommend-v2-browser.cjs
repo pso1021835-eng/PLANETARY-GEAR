@@ -87,6 +87,7 @@ function serve() {
     assert.ok(rowCount >= 3, `최소 3안 기대, 실제 ${rowCount}안`);
     for (const { bearing, limit } of rows) {
       assert.match(bearing, /(?:THK|IKO) .+대용 한계.+피크.+Km /);
+      assert.match(bearing, /치 파손 한계 토크 [\d.]+ N·m \(베어링 한계 대비 [\d.]+배\)/);
       assert.match(limit, /정격 기준 [\d.]+ N·m/);
     }
 
