@@ -852,6 +852,12 @@ const partLabel = r => `${r.stage}단 ${r.mesh} · ${r.partName}`;
 const VIEWS = {
   // 설계 의뢰 → 자동 설계 (최종 목적 흐름, request-ui.js)
   req() { return window.PGDRequestUI ? PGDRequestUI.html() : head('설계 의뢰', '모듈을 불러오지 못했습니다.'); },
+  // 1페이지 요약 리포트 · 기어 제원표 · 2D 도면 정합 (D007 정의서 v1)
+  report() {
+    if (!window.PGDReport) return head('1페이지 리포트', '리포트 모듈을 불러오지 못했습니다.');
+    const snap = PGDReport.buildSnapshot(D, R, { PGD3D: window.PGD3D, PGDDraw: window.PGDDraw, PGDStorage: window.PGDStorage });
+    return PGDReport.renderHTML(snap, { D, R, PGDDraw: window.PGDDraw });
+  },
   // 설계 파일 DB: IndexedDB 무제한 저장 + 개정(Rev)·확정 잠금 + 백업 파일 복원 + 나란히 비교
   db() {
     const mine = dbMine(), q = (DBQ || '').trim().toLowerCase();
@@ -1385,6 +1391,30 @@ const AFTER = {
         catch (e) { console.error(e); host.innerHTML = `<p class="note" style="padding:12px">3D 생성 오류: ${esc(e.message)}</p>`; }
       }
     });
+  },
+  report(m) {
+    if (!window.PGDReport) return;
+    const snap = PGDReport.buildSnapshot(D, R, { PGD3D: window.PGD3D, PGDDraw: window.PGDDraw, PGDStorage: window.PGDStorage });
+    const pBtn = m.querySelector('#repPrint');
+    if (pBtn) pBtn.onclick = () => window.print();
+    const dlBtn = m.querySelector('#repHtmlDl');
+    if (dlBtn) dlBtn.onclick = () => {
+      const html = PGDReport.buildStandaloneHTML(snap, D, R);
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `planetary-gear-report-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}.html`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    const cpBtn = m.querySelector('#repJsonCopy');
+    if (cpBtn) cpBtn.onclick = () => {
+      const txt = JSON.stringify(snap, null, 2);
+      dlg('리포트 스냅샷 JSON (pgd-report/1)', txt, '확정본 계산 결과와 100% 일치하는 리포트 스냅샷입니다.', '복사', async () => {
+        try { await navigator.clipboard.writeText(txt); return '복사했습니다.'; } catch (_) { return '복사 실패: 직접 선택해 복사하세요.'; }
+      });
+    };
   },
   db(m) {
     const q = m.querySelector('#dbQ'); if (q) q.oninput = () => { DBQ = q.value; const pos = q.selectionStart; render(true); const n = $('#dbQ'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } };
@@ -2217,7 +2247,7 @@ function dlg(title, text, note, okLabel, onOk) {
   $('#dlgOk').onclick = async e => { e.preventDefault(); const msg = await onOk(); if (msg) $('#dlgNote').textContent = msg; };
   $('#dlg').showModal();
 }
-const validView = h => STEPS.some(s => s[0] === h) || h === 'core' || h === 'studio' || h === 'db' || h === 'req' || (h.startsWith('cg-') && !!window.PGDGroups?.G[h.slice(3)]) || !!VIEW_ITEM[h] || (h.startsWith('st-') && STAGE_KEYS.includes(h.slice(3))) || (h.startsWith('it-') && !!IT()[h.slice(3)]);
+const validView = h => STEPS.some(s => s[0] === h) || h === 'core' || h === 'studio' || h === 'db' || h === 'req' || h === 'report' || (h.startsWith('cg-') && !!window.PGDGroups?.G[h.slice(3)]) || !!VIEW_ITEM[h] || (h.startsWith('st-') && STAGE_KEYS.includes(h.slice(3))) || (h.startsWith('it-') && !!IT()[h.slice(3)]);
 window.addEventListener('hashchange', () => { const [h, a] = location.hash.slice(1).split('/'); if (validView(h) && h !== view) go(h, a); });
 { const [h0, a0] = location.hash.slice(1).split('/'); if (validView(h0)) { view = VIEW_ITEM[h0] ? 'it-' + VIEW_ITEM[h0] : h0.startsWith('st-') && a0 && IT()[a0] ? 'it-' + a0 : h0; if (view.startsWith('it-')) LASTITEM = view.slice(3); } }
 $('#vchip').onclick = () => document.body.classList.toggle('vopen');
@@ -2271,7 +2301,7 @@ function dbRender() {
   $('#dbList').innerHTML = DBLIB.map((x, i) => row('lib:' + i, x.name, '기본')).join('') + mine.slice(0, 5).map(x => row('id:' + x.id, x.name, `Rev ${x.rev || 1}${x.locked ? ' · 잠금' : ''}${x.summary?.reducerCap ? ' · ' + (+x.summary.reducerCap).toFixed(0) + ' N·m' : ''}`)).join('') || '<span class="note">없음</span>';
   $('#dbList').querySelectorAll('[data-db]').forEach(b => b.onclick = e => { e.stopPropagation(); dbOpen(b.dataset.db); });
 }
-if (window.PGDStorage) window.PGDStorage.init().then(() => { dbRender(); if (view === 'db') render(true); });
+if (window.PGDStorage) window.PGDStorage.init().then(() => { dbRender(); if (view === 'db' || view === 'report') render(true); });
 fetch('designs/index.json?v=std-4').then(r => r.json()).catch(() => [{ name: 'HDS 예제', builtin: 'defaultDesign' }, { name: 'RH065 템플릿', builtin: 'templateDesign' }])
   .then(l => { DBLIB = l; dbRender(); return dbLoadLib(l); }).then(() => { if (view === 'db') render(true); });
 // 케이스 레코드 (pgd-case/1): 나중에 모아서 참고·학습에 쓰도록 요구 조건 · 설계 제원 · 결과 요약을 같은 형식으로 남긴다.
@@ -2288,6 +2318,7 @@ function caseRecord(D = PGDApp.state().D, R = PGDApp.state().R) {
       verdictFail: R.verdict.filter(v => !v.ok).map(v => v.k), band: (() => { try { return E.basisBand(D); } catch (e) { return null; } })() } : { errors: R?.errors || [] },
     D: JSON.parse(JSON.stringify(D)) };
 }
+$('#bReport').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = true; go('report'); };
 $('#dbPage').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = true; go('db'); };
 $('#dbSave').onclick = async e => { e.stopPropagation(); const res = await dbSaveRecord(caseRecord()); if (res.ok && res.record) { D.meta = Object.assign({}, D.meta, { caseId: res.record.id, familyId: res.record.familyId, rev: res.record.rev }); save(); DBMSG = `저장 완료: "${res.record.name}" (Rev ${res.record.rev})`; } dbRender(); if (view === 'db') render(true); };
 $('#dbExport').onclick = e => { e.stopPropagation(); const payload = window.PGDStorage ? window.PGDStorage.exportBackup() : { schema: 'pgd-backup/1', count: dbMine().length, cases: dbMine() }; const txt = JSON.stringify(payload, null, 1); dlg('설계 DB 내보내기', txt, `케이스 ${payload.count}건 (pgd-backup/1: 개정·확정 잠금·전체 설계 포함). 복사하거나 "백업 파일 저장"으로 보관하세요.`, '복사', async () => { try { await navigator.clipboard.writeText(txt); return '복사했습니다.'; } catch (err) { return '복사 실패: 직접 선택해 복사하세요.'; } }); };
