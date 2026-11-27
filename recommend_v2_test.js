@@ -1,0 +1,232 @@
+// D009 추천 알고리즘 v2 종합 테스트 (28단계 + Q1-A~Q6-A + R-T3 4건 + R-T7 결정성·취소·경계계약)
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const E = require('./engine.js');
+globalThis.PGD = E;
+globalThis.PGDBearings = require('./bearings.js');
+globalThis.PGDCarrier = require('./carrier-geometry.js');
+require('./viewer3d.js');
+require('./checks.js');
+const V2 = require('./recommend-v2.js');
+
+const ENV = { E, C: globalThis.PGDChecks, PG: globalThis.PGD3D, bearings: globalThis.PGDBearings.crossRoller };
+
+function makeBase(req, stages = 2, sharedRing = false) {
+  const base = E.templateDesign();
+  Object.assign(base.req, req);
+  base.config = { stages, sharedRing, floatingSun: false };
+  base.loads = { basis: 'iso', KA: 1.0, kgMode: 'model', kgFixed: 1.1, posError: 5, fmaMode: 'rss', carrierParallel: 10, extraFsh: [0, 0], reverse: true };
+  base.lube = { type: 'grease', base: 'mineral', nu40: 320, nu100: 25, temp: 70, rho: 0.88, alphaP: 2, starvation: 0.7, XL: 1, XW: 1, fzg: 12, rzFlank: 1, rzRoot: 6 };
+  const eh = { family: 'Eh', surfaceHRC: 60, coreHRC: 32, depth: 0.15 };
+  const nv = { family: 'NV', surfaceHRC: 60, coreHRC: 30, depth: 0.15 };
+  base.materials = [eh, eh, nv, eh, eh, nv];
+  base.stages.forEach(s => { s.grade = 6; s.mod = { crown: 0, tip: 0, verified: 'none' }; });
+  return base;
+}
+
+async function main() {
+  // 1) 베어링 강성(Q4-C) & 토크 한계(Q1-A, Q2-A) & Infinity 직렬화 구분
+  {
+    const iko = ENV.bearings.find(b => b.model === 'CRBHV5013A');
+    const thk = ENV.bearings.find(b => b.model === 'RB5013');
+    assert.ok(iko && thk);
+    const st = V2.bearingStiffness(iko, E);
+    assert.equal(st.status, 'ok');
+    assert.ok(st.Kr > 0 && st.Ka > 0 && st.Km > 0 && st.KmTangent > 0, '베어링 강성 Kr/Ka/Km 양수');
+    assert.equal(st.units.Km, 'N·m/arcmin');
+    const stBad = V2.bearingStiffness(iko, {});
+    assert.equal(stBad.status, 'unconverged');
+
+    const limIko = V2.evaluateBearingLimits(iko, { Trated: 50, Tpeak: 100, Temerg: 150, rpm: 2000, lifeH: 5000, ratio: 16, s0: 1.0, ext: { Fr: 0, Fa: 0, M: 0 } });
+    const limThk = V2.evaluateBearingLimits(thk, { Trated: 50, Tpeak: 100, Temerg: 150, rpm: 2000, lifeH: 5000, ratio: 16, s0: 1.0, ext: { Fr: 0, Fa: 0, M: 0 } });
+    assert.ok(Math.abs(limIko.T_lim - iko.C0 * ((iko.d + iko.D) / 2) / 2000) < 1e-6);
+    assert.ok(Math.abs(limIko.T_rated - limIko.T_lim / 3) < 1e-9);
+    assert.ok(Math.abs(limIko.T_peak - 2 * limIko.T_rated) < 1e-9);
+    assert.match(limIko.formulaSource, /IKO/);
+    assert.match(limThk.formulaSource, /THK 515-1E/);
+
+    assert.deepEqual(V2.serializeMetric(Infinity, 'load_zero'), { status: 'unloaded', value: null });
+    assert.deepEqual(V2.serializeMetric(Infinity, 'endurance'), { status: 'endurance_inf', value: null });
+    assert.deepEqual(V2.serializeMetric(Infinity, 'unbounded'), { status: 'unbounded', value: null });
+    console.log('1) Bearing stiffness, torque limits (Q1-A/Q4-C), Infinity serialization: PASS');
+  }
+
+  // 2) 정상 대표 시나리오: ≥3안 보장 + 3축 대표안(Q5-A) + Q6-A 링공유/분리 병행 + 불변량
+  let detBase, detSpec, refSnap;
+  {
+    detBase = makeBase({
+      Trated: 20, Tpeak: 40, Temerg: 60, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
+      ext: { Fr: 80, Fa: 30, M: 10 },
+      duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
+    }, 2, false);
+    detSpec = { ratio: 16, OD: 90, H: 55, hollow: null, mods: [0.5, 0.6, 0.7, 0.8], betas: [0, 12] };
+    const events = [];
+    const t0 = Date.now();
+    const res = await V2.run(detBase, detSpec, ENV, {
+      onProgress: ev => events.push({ ...ev, elapsed: Date.now() - t0 }),
+    });
+    assert.ok(events.length > 0 && events[0].phase === 'shortlist', 'shortlist 진행률 이벤트 발행');
+    assert.ok(events[0].elapsed <= 50, `첫 shortlist 진행률 ≤50ms 기대, 실제 ${events[0].elapsed}ms`);
+    assert.equal(res.status, 'ok', `정상 케이스 ok 기대, 실제 ${res.status} (found=${res.coverage.foundCount}, reasons=${res.coverage.failReasons.join('; ')})`);
+    assert.ok(res.coverage.foundCount >= 3 && res.coverage.satisfied, `≥3안 보장 기대, 실제 ${res.coverage.foundCount}`);
+    const feas = res.recommendations.filter(r => r.fullyFeasible);
+    assert.ok(feas.length >= 3, `추천안 중 완전 충족 ≥3개 기대, 실제 ${feas.length}`);
+
+    const keys = new Set();
+    for (const r of feas) {
+      assert.equal(r.mountStatus, 'pass', '완전 충족안은 장착 pass 필수');
+      assert.equal(r.failCount, 0);
+      assert.ok(!keys.has(r.gearKey), '서로 다른 기어 조합');
+      keys.add(r.gearKey);
+      for (const s of r.stages) {
+        assert.equal(s.R % s.s, 0, `단별 정수비 R%S=0 위반: ${s.R}/${s.s}`);
+        assert.equal((s.s + s.R) % s.n, 0, '등간격 조립 조건');
+      }
+      // 1단 유성 절대 자전비 검증
+      const s0 = r.stages[0];
+      const i1 = 1 + s0.R / s0.s;
+      const wPExpect = 1 / i1 - (s0.s / s0.p) * (1 - 1 / i1);
+      assert.ok(Math.abs(r.dynamics.wP - wPExpect) < 1e-9, '유성 절대 자전비 공식 일치');
+      assert.ok(r.dynamics.J_eq > 0 && Number.isFinite(r.dynamics.J_eq), '1단 환산 관성 양수');
+      // BOM 질량 동기화 검증
+      const mRecalc = ENV.PG.partsList(r.R, r.D).reduce((s, p) => s + (p.mass || 0) * (p.qty || 1), 0);
+      assert.ok(Math.abs(mRecalc - r.mass) < 1e-6, 'BOM 질량 일치');
+    }
+    refSnap = JSON.stringify(V2.toDeterministicSnapshot(res));
+    console.log(`2) Normal i=16 (≥3 feasible): PASS (found=${res.coverage.foundCount}, top=${res.recommendations.length}, ${res.ms}ms, roles=${res.recommendations.slice(0,3).map(r=>r.role).join(' | ')})`);
+  }
+
+  // 3) 결정성 검증: 동일 입력 10회 반복 + 청크 크기 변형 + 베어링 카탈로그 역순 셔플 → 100% 바이트 일치
+  {
+    for (let i = 0; i < 10; i++) {
+      const r = await V2.run(detBase, detSpec, ENV, { chunkSize: i % 2 === 0 ? 17 : 500 });
+      const snap = JSON.stringify(V2.toDeterministicSnapshot(r));
+      assert.equal(snap, refSnap, `결정성 위반 (반복 ${i + 1}회차)`);
+    }
+    const revEnv = { ...ENV, bearings: [...ENV.bearings].reverse() };
+    const rRev = await V2.run(detBase, detSpec, revEnv, { chunkSize: 31 });
+    assert.equal(JSON.stringify(V2.toDeterministicSnapshot(rRev)), refSnap, '베어링 입력 순서 변형 시 결정성 위반');
+    console.log('3) Determinism (10x repeat + chunkSize variance + reversed catalog): PASS (100% byte-identical)');
+  }
+
+  // 4) GC-01 (i=22.5): 엄격 정수비 해 없음 → Q3-A 완화 분기 동작 + 기존 GC-01 장착 input 분리 확인
+  {
+    const base1 = makeBase({
+      Trated: 45, Tpeak: 111, Temerg: 150, rpm: 3000, lifeH: 5000, ratio: 22.5, Dmax: 76, Lmax: 40,
+      ext: { Fr: 98.11, Fa: 25.54, M: 15.36 },
+      duty: [{ torque: 100, time: 20, rpm: 0, mode: 'rated' }, { torque: 70, time: 30, rpm: 0, mode: 'rated' }, { torque: 40, time: 30, rpm: 0, mode: 'rated' }, { torque: 80, time: 20, rpm: 0, mode: 'stop' }],
+    }, 2, true);
+    const strictRes = await V2.run(base1, { ratio: 22.5, OD: 76, H: 40, mods: [0.5, 0.6, 0.7, 0.8], betas: [0, 12], modes: { shared: true, sep: true } }, ENV);
+    assert.equal(strictRes.status, 'none');
+    assert.equal(strictRes.coverage.foundCount, 0);
+    assert.ok(strictRes.coverage.failReasons.some(s => /정수비/.test(s)), 'GC-01 엄격 모드 정수비 불가 사유 명시');
+    assert.ok(strictRes.coverage.relaxations.some(s => /±1%/.test(s)), 'GC-01 완화안 제시');
+
+    // Q3-A 사용자 완화 선택 시 (단별 정수비 해제 + ±1%)
+    const relaxRes = await V2.run(base1, { ratio: 22.5, OD: 76, H: 40, mods: [0.5, 0.6, 0.7, 0.8], betas: [0, 12], relaxInteger: true, ratioTolPct: 1, modes: { shared: true, sep: true } }, ENV);
+    assert.ok(relaxRes.recommendations.length > 0, 'GC-01 완화 모드 후보 도출');
+    assert.ok(relaxRes.recommendations.every(r => Math.abs(r.ratio - 22.5) / 22.5 <= 0.01 + 1e-6), 'GC-01 완화 ±1% 범위 준수');
+    console.log(`4) GC-01 strict(none) & Q3-A relaxed(±1%): PASS (strict=0, relaxed=${relaxRes.recommendations.length}, feasible=${relaxRes.coverage.foundCount}, ${relaxRes.ms}ms)`);
+  }
+
+  // 5) GC-02 (i=20, 2단 분리 정수비 4×5) 성능 ≤5초 & What-if 재판정
+  {
+    const base2 = makeBase({
+      Trated: 28, Tpeak: 70, Temerg: 95, rpm: 3500, lifeH: 8000, ratio: 20, Dmax: 62, Lmax: 32,
+      ext: { Fr: 88.40, Fa: 92.40, M: 21.00 },
+      duty: [{ torque: 100, time: 20, rpm: 0, mode: 'rated' }, { torque: 60, time: 35, rpm: 0, mode: 'rated' }, { torque: 30, time: 30, rpm: 0, mode: 'rated' }, { torque: 70, time: 15, rpm: 0, mode: 'stop' }],
+    }, 2, false);
+    const res2 = await V2.run(base2, { ratio: 20, OD: 62, H: 32, mods: [0.4, 0.5, 0.6, 0.7], betas: [0, 12] }, ENV);
+    assert.ok(res2.ms <= 5000, `GC-02 실행시간 ≤5000ms 목표, 실제 ${res2.ms}ms`);
+    assert.ok(res2.recommendations.length > 0, 'GC-02 정수비(4×5 등) 후보 도출');
+    for (const r of res2.recommendations) {
+      for (const s of r.stages) assert.equal(s.R % s.s, 0, 'GC-02 단별 정수비 준수');
+      if (!r.fullyFeasible && r.rank <= 3) {
+        assert.ok(r.whatIf.length === 6, '미달 대표안 What-if 6개 조치 생성');
+        for (const w of r.whatIf) {
+          if (w.applied) assert.ok(Number.isFinite(w.cap) && Number.isFinite(w.massG) && typeof w.mountStatus === 'string', 'What-if 실제 재판정');
+        }
+      }
+    }
+    console.log(`5) GC-02 (i=20 integer 4x5 + What-if + ≤5s): PASS (found=${res2.coverage.foundCount}, top=${res2.recommendations.length}, ${res2.ms}ms)`);
+  }
+
+  // 6) GC-03 (i=6, 1단 QDD 정수비) & 기존 GC-01/02/03 JSON 장착 상태(input/fail) 판별 회귀
+  {
+    const base3 = makeBase({
+      Trated: 12, Tpeak: 25, Temerg: 35, rpm: 1800, lifeH: 5000, ratio: 6, Dmax: 52, Lmax: 22,
+      ext: { Fr: 90.72, Fa: 44.16, M: 6.00 },
+      duty: [{ torque: 100, time: 15, rpm: 0, mode: 'rated' }, { torque: 60, time: 35, rpm: 0, mode: 'rated' }, { torque: 30, time: 35, rpm: 0, mode: 'rated' }, { torque: 50, time: 15, rpm: 0, mode: 'stop' }],
+    }, 1, false);
+    const res3 = await V2.run(base3, { ratio: 6, OD: 52, H: 22, mods: [0.4, 0.5, 0.6, 0.7, 0.8], betas: [0, 12], modes: { one: true, shared: false, sep: false } }, ENV);
+    assert.ok(res3.recommendations.length > 0, 'GC-03 1단 정수비 후보 도출');
+    for (const r of res3.recommendations) {
+      assert.equal(r.stages[0].R % r.stages[0].s, 0);
+      const mRecalc = ENV.PG.partsList(r.R, r.D).reduce((s, p) => s + (p.mass || 0) * (p.qty || 1), 0);
+      assert.ok(Math.abs(mRecalc - r.mass) < 1e-6, 'GC-03 최종 BOM 질량 동기화');
+    }
+
+    // 장착 미확정(input) 및 장착 미달(fail)이 완전 충족에서 제외되는지 기존 T1 골든케이스 JSON으로 검증 (파일 존재 시)
+    const gcDir = path.resolve(__dirname, '../../work/T1-골든케이스');
+    if (fs.existsSync(path.join(gcDir, 'gc01-h2x-typeA-shared-ring.json'))) {
+      for (const [fn, expMount] of [
+        ['gc01-h2x-typeA-shared-ring.json', 'input'],
+        ['gc02-h2x-typeB-split-ring.json', 'fail'],
+        ['gc03-h2x-typeC-single-stage.json', 'fail'],
+      ]) {
+        const j = JSON.parse(fs.readFileSync(path.join(gcDir, fn), 'utf8'));
+        const D = j.D;
+        const b = ENV.bearings.find(x => `${x.maker} ${x.model}` === D.outBearing?.name) || ENV.bearings[0];
+        const lim = V2.evaluateBearingLimits(b, D.req);
+        const ev = V2.evaluateDesign(D, { OD: D.req.Dmax, H: D.req.Lmax, hollow: null }, { bearing: b, lim, type: D.config.stages === 1 ? 'one' : (D.config.sharedRing ? 'shared' : 'sep'), beta: D.stages[0].beta }, D.stages.map(s => s.b), { strictInteger: false }, ENV);
+        assert.ok(ev.ok);
+        assert.equal(ev.mountStatus, expMount, `${fn} 장착 상태 ${expMount} 기대, 실제 ${ev.mountStatus}`);
+        assert.equal(ev.fullyFeasible, false, `${fn} 장착 ${expMount}는 완전 충족 불가`);
+      }
+    }
+    console.log(`6) GC-03 (i=6 integer + BOM mass + legacy GC mounting input/fail): PASS (top=${res3.recommendations.length}, ${res3.ms}ms)`);
+  }
+
+  // 7) 중공 3상태(필수/중실/경량자동) & 중공 불가 경계 계약
+  {
+    const baseH = makeBase({ Trated: 15, Tpeak: 30, Temerg: 45, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55, ext: { Fr: 0, Fa: 0, M: 0 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }] });
+    const rSolid = await V2.run(baseH, { ratio: 16, OD: 90, H: 55, hollow: 0, mods: [0.5, 0.6, 0.8], betas: [0, 12] }, ENV);
+    assert.ok(rSolid.recommendations.length > 0 && rSolid.recommendations[0].stages.every(s => s.sunBore === 0), '중실 요청 시 sunBore === 0');
+
+    const rHollow = await V2.run(baseH, { ratio: 16, OD: 90, H: 55, hollow: 8, mods: [0.5, 0.6, 0.8], betas: [0, 12] }, ENV);
+    assert.ok(rHollow.recommendations.length > 0 && rHollow.recommendations[0].stages.every(s => s.sunBore === 8), '필수 중공 시 sunBore === 8');
+
+    const rBadHollow = await V2.run(baseH, { ratio: 16, OD: 60, H: 40, hollow: 55, mods: [0.5, 0.6], betas: [0, 12] }, ENV);
+    assert.equal(rBadHollow.status, 'none');
+    assert.equal(rBadHollow.coverage.foundCount, 0);
+    assert.ok(rBadHollow.coverage.relaxations.length > 0, '중공 불가 시 완화안 제시');
+    console.log('7) Hollow 3-states (solid/required/auto) & impossible hollow contract: PASS');
+  }
+
+  // 8) 실행 중 AbortSignal 취소(<50ms) 및 재실행 정상 복구
+  {
+    const ac = new AbortController();
+    let abortAt = 0, aborted = false;
+    try {
+      await V2.run(detBase, detSpec, ENV, {
+        signal: ac.signal,
+        onProgress: () => { if (!ac.signal.aborted) { abortAt = Date.now(); ac.abort(); } },
+      });
+    } catch (e) {
+      aborted = e.aborted === true || e.name === 'AbortError';
+    }
+    const cancelDelay = Date.now() - abortAt;
+    assert.ok(aborted, 'AbortSignal 즉시 취소 동작');
+    assert.ok(cancelDelay < 50, `취소 지연 <50ms 목표, 실제 ${cancelDelay}ms`);
+    // 취소 직후 재실행 정상 일치
+    const after = await V2.run(detBase, detSpec, ENV);
+    assert.equal(JSON.stringify(V2.toDeterministicSnapshot(after)), refSnap, '취소 후 재실행 결정성 일치');
+    console.log(`8) AbortSignal cancel (${cancelDelay}ms < 50ms) & clean re-run: PASS`);
+  }
+
+  console.log('recommend_v2_test: ALL 8 SUITES PASSED');
+}
+
+main().catch(e => { console.error(e); process.exit(1); });
