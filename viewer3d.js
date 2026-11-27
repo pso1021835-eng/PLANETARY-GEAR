@@ -4,6 +4,14 @@
 (function () {
   'use strict';
   const T = () => window.THREE;
+  // three.js 판본 호환 (r128 ↔ r155+): r155부터 광원이 물리 단위 → 같은 밝기는 세기×π,
+  // r152부터 색 관리·출력 색공간 이름이 바뀜. 화면을 r128과 같게 유지하려고 아래 세 곳만 판본별로 분기한다.
+  const MODERN = () => +(T().REVISION) >= 155;
+  const LI = v => MODERN() ? v * Math.PI : v;
+  const colorOut = (TH, r) => { if (TH.SRGBColorSpace && 'outputColorSpace' in r) r.outputColorSpace = TH.SRGBColorSpace; else r.outputEncoding = TH.sRGBEncoding; };
+  const texSRGB = (TH, tx) => { if (TH.SRGBColorSpace && 'colorSpace' in tx) tx.colorSpace = TH.SRGBColorSpace; else tx.encoding = TH.sRGBEncoding; return tx; };
+  // r152+ 기본 색 관리는 16진 색을 sRGB로 보고 선형 변환한다. r128의 색감을 유지하려면 끈다.
+  if (window.THREE?.ColorManagement && MODERN()) window.THREE.ColorManagement.enabled = false;
   const STEEL = 7.85e-6, ALU = 2.7e-6;
   const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -414,7 +422,7 @@
     const renderer = new TH.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false });
     const DPR = mobile ? 1 : Math.min(1.5, window.devicePixelRatio || 1); renderer.setPixelRatio(DPR);
     renderer.setSize(W0, H0);
-    renderer.outputEncoding = TH.sRGBEncoding; renderer.toneMapping = TH.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0; renderer.setClearColor(0x000000, 0);
+    colorOut(TH, renderer); renderer.toneMapping = TH.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0; renderer.setClearColor(0x000000, 0);
     renderer.shadowMap.enabled = full && !mobile; renderer.shadowMap.type = TH.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
     renderer.localClippingEnabled = true;
     host.prepend(renderer.domElement);
@@ -431,11 +439,11 @@
     paintBg();
     scene.environment = makeEnv(renderer);
     const camera = new TH.PerspectiveCamera(30, W0 / H0, 1, 6000);
-    const hemi = new TH.HemisphereLight(0xfffaf2, 0x6d6a64, .45); scene.add(hemi);
-    const key = new TH.DirectionalLight(0xfff6ec, 2.2); key.castShadow = renderer.shadowMap.enabled;
+    const hemi = new TH.HemisphereLight(0xfffaf2, 0x6d6a64, LI(.45)); scene.add(hemi);
+    const key = new TH.DirectionalLight(0xfff6ec, LI(2.2)); key.castShadow = renderer.shadowMap.enabled;
     key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -.0004; key.shadow.radius = 9; scene.add(key); scene.add(key.target);
-    const fill = new TH.DirectionalLight(0xe6ecf5, .55); scene.add(fill);
-    const rim = new TH.DirectionalLight(0xffffff, .8); scene.add(rim);
+    const fill = new TH.DirectionalLight(0xe6ecf5, LI(.55)); scene.add(fill);
+    const rim = new TH.DirectionalLight(0xffffff, LI(.8)); scene.add(rim);
 
     const L = layout(R, D);
     const root = new TH.Group(); scene.add(root);
@@ -615,7 +623,7 @@
     ground.rotation.x = -Math.PI / 2; ground.position.y = -maxR * 1.35 - 2; ground.receiveShadow = true; ground.visible = renderer.shadowMap.enabled; scene.add(ground);
     // soft contact shadow (works without shadow maps, e.g. on phones): radial gradient texture under the model
     const blobTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), gr = g.createRadialGradient(128, 128, 0, 128, 128, 128);
-      gr.addColorStop(0, 'rgba(214,160,90,.26)'); gr.addColorStop(.5, 'rgba(214,160,90,.09)'); gr.addColorStop(1, 'rgba(214,160,90,0)'); g.fillStyle = gr; g.fillRect(0, 0, 256, 256); const tx = new TH.CanvasTexture(c); tx.encoding = TH.sRGBEncoding; return tx; })();
+      gr.addColorStop(0, 'rgba(214,160,90,.26)'); gr.addColorStop(.5, 'rgba(214,160,90,.09)'); gr.addColorStop(1, 'rgba(214,160,90,0)'); g.fillStyle = gr; g.fillRect(0, 0, 256, 256); return texSRGB(TH, new TH.CanvasTexture(c)); })();
     const blob = new TH.Mesh(new TH.PlaneGeometry(1, 1), new TH.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, toneMapped: false }));
     blob.rotation.x = -Math.PI / 2; blob.position.y = ground.position.y + .05; blob.scale.set(maxR * 7, len * 2.4 + maxR * 4, 1); blob.renderOrder = -1; scene.add(blob);
     // floor grid: fine amber lines fading with distance, a lit patch under the model
@@ -643,9 +651,9 @@
     const goal = { target: view.target.clone(), az: view.az, el: view.el, dist: view.dist };
     const placeLights = () => {
       const a = (prefs.lightAz || 35) * Math.PI / 180, I = prefs.light ?? 1;
-      key.position.set(S0 * 2 * Math.cos(a), S0 * 2.6, S0 * 2 * Math.sin(a) + S0); key.intensity = 2.2 * I;
+      key.position.set(S0 * 2 * Math.cos(a), S0 * 2.6, S0 * 2 * Math.sin(a) + S0); key.intensity = LI(2.2 * I);
       key.shadow.camera.left = key.shadow.camera.bottom = -S0 * 1.4; key.shadow.camera.right = key.shadow.camera.top = S0 * 1.4; key.shadow.camera.near = 1; key.shadow.camera.far = S0 * 10; key.shadow.camera.updateProjectionMatrix();
-      fill.position.set(-S0 * 2, S0, S0); fill.intensity = .45 * I; rim.position.set(0, S0, -S0 * 3); rim.intensity = .8 * I; hemi.intensity = .25 * I;
+      fill.position.set(-S0 * 2, S0, S0); fill.intensity = LI(.45 * I); rim.position.set(0, S0, -S0 * 3); rim.intensity = LI(.8 * I); hemi.intensity = LI(.25 * I);
       mats.forEach(m => m.envMapIntensity = (m.userData.base.envMapIntensity ?? 1.1) * (.5 + .5 * I));
     };
     placeLights();
@@ -999,13 +1007,13 @@
     const W0 = host.clientWidth || 640, H0 = host.clientHeight || 420;
     const renderer = new TH.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1)); renderer.setSize(W0, H0);
-    renderer.outputEncoding = TH.sRGBEncoding; renderer.toneMapping = TH.ACESFilmicToneMapping; renderer.setClearColor(0x000000, 0);
+    colorOut(TH, renderer); renderer.toneMapping = TH.ACESFilmicToneMapping; renderer.setClearColor(0x000000, 0);
     renderer.localClippingEnabled = true;
     host.prepend(renderer.domElement);
     const scene = new TH.Scene(); scene.environment = makeEnv(renderer);
-    scene.add(new TH.HemisphereLight(0xfffaf2, 0x5d5a54, .55));
-    const key = new TH.DirectionalLight(0xfff3e4, 2.1); key.position.set(70, 90, 140); scene.add(key);
-    const rim = new TH.DirectionalLight(0xd6a05a, .9); rim.position.set(-90, -40, -80); scene.add(rim);
+    scene.add(new TH.HemisphereLight(0xfffaf2, 0x5d5a54, LI(.55)));
+    const key = new TH.DirectionalLight(0xfff3e4, LI(2.1)); key.position.set(70, 90, 140); scene.add(key);
+    const rim = new TH.DirectionalLight(0xd6a05a, LI(.9)); rim.position.set(-90, -40, -80); scene.add(rim);
     const camera = new TH.PerspectiveCamera(28, W0 / H0, .5, 5000);
     const clip = new TH.Plane(new TH.Vector3(0, -1, 0), 0);
     let section = !!opt.section;
