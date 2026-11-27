@@ -1140,6 +1140,138 @@
     });
     return { stages: st, total };
   }
+
+  // Reverse power flow with the ring held. In the carrier frame the ring drives
+  // P→S. Willis gives ωs/ωc=1+k, and |Tr/Ts|=k/η0 (Actuators 15(7), 396, eq. 16).
+  function backdriveMeshEfficiency(k, eta0) {
+    if (!(k > 0 && eta0 >= 0 && eta0 <= 1)) return null;
+    return eta0 * (1 + k) / (eta0 + k);
+  }
+
+  // Rotations are viewed along +z. SP pushes the planet outward and PR inward.
+  // Equal and opposite mesh forces on the sun give the equivalent support reaction.
+  function backdrivePlanetForces(stg, stage, direction, support) {
+    const { st, geo } = stg, n = st.n;
+    const sum = stage.planetLoads?.reduce((a, b) => a + b, 0);
+    const worst = Math.min(n, Math.max(1, stage.Kg));
+    const loads = sum > 0
+      ? stage.planetLoads.map(f => f / sum * n * stage.Ft)
+      : Array.from({ length: n }, (_, j) => stage.Ft * (j === 0 ? worst : (n - worst) / (n - 1)));
+    const vect = (Fr, Ft, Fa, c, s) => [Fr * c - Ft * s, Fr * s + Ft * c, Fa];
+    const add = (a, b) => a.map((x, i) => x + b[i]);
+    const neg = a => a.map(x => -x);
+    const thrustSign = Math.sign(st.beta) * direction;
+    const planets = loads.map((load, j) => {
+      const angle = j * 2 * Math.PI / n, c = Math.cos(angle), s = Math.sin(angle);
+      const [sp, pr] = geo.meshes.map((m, i) => {
+        const Ft = load * Math.cos(m.aw) / Math.cos(m.at);
+        const Fr = Ft * Math.tan(m.aw);
+        const Fa = Ft * Math.tan(m.bb) / Math.cos(m.aw);
+        const signedFa = (i ? -1 : 1) * thrustSign * Fa;
+        return { Ft, Fr, Fa: signedFa, Fn: Math.hypot(Ft, Fr, signedFa),
+          xyz: vect(i ? -Fr : Fr, direction * Ft, signedFa, c, s) };
+      });
+      const planetForce = add(sp.xyz, pr.xyz);
+      const sun = neg(sp.xyz);
+      const r = geo.parts[0].d / 2 * Math.cos(geo.at) / Math.cos(geo.meshes[0].aw);
+      return { planet: j + 1, angle: angle * 180 / Math.PI, sp, pr, pin: neg(planetForce),
+        pinN: Math.hypot(...planetForce), sun, ring: neg(pr.xyz), sunMoment: [r * s * sun[2], -r * c * sun[2]] };
+    });
+    const sunReaction = neg(planets.reduce((a, p) => add(a, p.sun), [0, 0, 0]));
+    let supportReactions = null;
+    const span = support?.span, offset = support?.offset;
+    if (pos(span) && Number.isFinite(offset)) {
+      const [Mx, My] = planets.reduce((a, p) => add(a, p.sunMoment), [0, 0]);
+      const [x, y, z] = sunReaction;
+      const bx = (offset * x - My) / span, by = (offset * y + Mx) / span;
+      const locating = support.locating;
+      supportReactions = { a: [x - bx, y - by, locating === 'a' ? z : locating === 'b' ? 0 : null],
+        b: [bx, by, locating === 'b' ? z : locating === 'a' ? 0 : null], span, offset, locating };
+    }
+    return { planets, sunReaction, supportReactions, sharingAssumed: !(sum > 0) };
+  }
+
+  function backdrive(D, options = {}) {
+    const p = D.backdrive || {}, ctx = options.ctx || prepare(D);
+    if (ctx.errors?.length || !ctx.stages?.length) return { errors: ctx.errors || ['기어 제원 확인 필요'] };
+    const ob = D.outBearing || {}, s0Req = pos(D.req?.s0) ? D.req.s0 : 1;
+    const limitBearing = pos(ob.C0) && pos(ob.dp) && ob.type === 'roller' ? ob.C0 * ob.dp / (2000 * s0Req) : null;
+    // Rating comparison uses nominal torsion. Shock Fr/Fa/M are carried on a separate support path.
+    const pureD = { ...D, req: { ...D.req, ext: { Fr: 0, Fa: 0, M: 0 } } };
+    const pureCtx = { ...ctx, D: pureD };
+    const limitTooth = capacity(pureCtx, { rpm: 0, static: true }, { SH: 0, SF: 1 });
+    const maxShock = limitBearing == null ? null : Math.min(limitBearing, limitTooth);
+    const torque = p.torque ?? maxShock, rpmOut = p.rpmOut ?? Math.abs(D.req.rpm / ctx.ratio);
+    const errors = [];
+    if (!(Number.isFinite(torque) && torque > 0)) errors.push('충격 토크를 양수로 입력하세요. 자동값은 베어링·치 파손 한계가 필요합니다.');
+    if (!(Number.isFinite(rpmOut) && rpmOut >= 0)) errors.push('출력축 회전수는 0 이상의 수를 입력하세요.');
+    for (const k of ['bearingNm', 'sealNm', 'bearingF0', 'startBearingNm', 'startSealNm', 'inputHoldNm']) {
+      if (p[k] != null && !(Number.isFinite(p[k]) && p[k] >= 0)) errors.push(`${k}: 0 이상의 수를 입력하세요.`);
+    }
+    const ext = Object.fromEntries(['Fr', 'Fa', 'M'].map(key => [key, p.ext?.[key] ?? D.req.ext?.[key]]));
+    const validExt = validateExt(ext);
+    if (errors.length) return { errors, limitBearing, limitTooth, maxShock };
+
+    const shockD = { ...D, req: { ...D.req, Trated: torque, ext } };
+    const shockCtx = { ...ctx, D: shockD };
+    const direction = p.flank === 'drive' ? 1 : -1;
+    const stat = evaluate(shockCtx, { Tout: direction * torque, rpm: 0, static: true });
+    const running = rpmOut > 0 ? evaluate(shockCtx, { Tout: direction * torque, rpm: rpmOut * ctx.ratio, cycles: () => 1e8 }) : null;
+    const bearing = { ...ext, name: ob.name, errors: validExt.why, s0Required: s0Req };
+    if (validExt.ok && limitBearing != null) {
+      bearing.P0 = ext.Fr + 0.44 * ext.Fa + 2000 * ext.M / ob.dp;
+      bearing.s0 = bearing.P0 ? ob.C0 / bearing.P0 : Infinity;
+      bearing.ok = bearing.s0 >= s0Req;
+      const roll = stat.stages.at(-1).obr;
+      if (roll) { bearing.rollerQmax = roll.Qmax; bearing.rollerS0 = roll.s0; bearing.tiltArcmin = roll.tiltArcmin; }
+    }
+    const staticTargets = { SH: D.req.SHstat, SF: 1 };
+    const stages = ctx.stages.map(stg => {
+      const i = stg.i, so = stat.stages[i], rows = stat.rows.filter(r => r.stage === i + 1);
+      const root = rows.reduce((a, b) => b.SF < a.SF ? b : a);
+      const contact = rows.reduce((a, b) => b.SH < a.SH ? b : a);
+      const data = backdrivePlanetForces(stg, so, direction, p.support?.[i]);
+      let etaMesh = null, etaBack = null;
+      if (running) {
+        const loss = stg.geo.meshes.map((m, j) => {
+          const mu = lubeMesh(shockCtx, shockD, running.stages[i], stg, j).mu;
+          const Hv = Math.PI * Math.abs(1 / m.a.z + m.sign / m.c.z) * (1 - m.ea + m.e1 ** 2 + m.e2 ** 2) / Math.cos(m.bb);
+          return clamp(1 - mu * Hv, 0, 1);
+        });
+        etaMesh = { ringToPlanet: loss[1], planetToSun: loss[0] };
+        etaBack = backdriveMeshEfficiency(Math.abs(stg.geo.parts[2].z) / stg.geo.parts[0].z, loss[0] * loss[1]);
+      }
+      return { stage: i + 1, ratio: stg.geo.ratio, carrierTorque: so.Tout, sunTorque: so.Tin,
+        ringReactionTorque: so.Tout - so.Tin, Kg: so.Kg, KgSource: so.KgSrc, maxPinTangential: so.pinForce,
+        pinStress: so.pin.sigma, carrierStress: so.car.sigma, ...data, SF: root.SF, SH: contact.SH,
+        rootAt: `${root.mesh} ${root.partName}`, contactAt: `${contact.mesh} ${contact.partName}`,
+        rootOK: root.SF >= staticTargets.SF, contactOK: contact.SH >= staticTargets.SH, etaMesh, etaBack };
+    }).reverse();
+
+    const etaMesh = running && stages.every(s => Number.isFinite(s.etaBack))
+      ? stages.reduce((eta, s) => eta * s.etaBack, 1) : null;
+    const nu = viscosityAt(D.lube, D.lube.temp);
+    const nuN = nu * rpmOut;
+    // Schaeffler TPI 176 p.38. f0 is model-specific; dm is assumed to be dp when bore/OD are absent.
+    const dm = pos(ob.d) && pos(ob.D) ? (ob.d + ob.D) / 2 : ob.dp;
+    const bearingNm = p.bearingNm ?? (running && p.bearingF0 != null && pos(dm) && pos(nu)
+      ? p.bearingF0 * (nuN >= 2000 ? nuN ** (2 / 3) : 160) * dm ** 3 * 1e-10 : null);
+    const sealNm = p.sealNm ?? null;
+    const etaBack = etaMesh != null && bearingNm != null && sealNm != null
+      ? etaMesh * Math.max(0, 1 - (bearingNm + sealNm) / torque) : null;
+    const gearboxStart = p.startBearingNm != null && p.startSealNm != null ? p.startBearingNm + p.startSealNm : null;
+    const motorHold = p.inputHoldNm ?? 0; // 가정: 모터 개방
+    const startTorque = gearboxStart == null ? null : motorHold === 0 ? gearboxStart
+      : etaMesh > 0 ? gearboxStart + motorHold * ctx.ratio / etaMesh : null;
+    const meshLock = etaMesh == null ? null : etaMesh <= 0;
+    const omegaOut = rpmOut * Math.PI / 30;
+    return { errors, torque, automatic: p.torque == null, rpmOut, flank: stat.flank, limitBearing, limitTooth,
+      maxShock, withinLimit: maxShock == null ? null : torque <= maxShock, bearing, stages, staticTargets,
+      etaMesh, etaBack, bearingNm, bearingNmSource: p.bearingNm != null ? '입력' : bearingNm != null ? 'Schaeffler f₀ 식 (출력 베어링만)' : null,
+      sealNm, nu, lossPower: bearingNm == null || sealNm == null ? null : omegaOut * (bearingNm + sealNm),
+      deliveredInputTorque: etaBack == null ? null : torque / ctx.ratio * etaBack,
+      startTorque, motorHold, meshLock, starts: meshLock === true ? false : startTorque == null ? null : torque > startTorque };
+  }
   // ------------------------------------------------------------ tooth thickness → measurement and backlash
   // Asn = [upper e, lower i] normal tooth thickness allowances (mm, ≤ 0). Internal: ours x > 0 = thinner tooth.
   const asnOf = (st, k) => { const a = (st.asn || [])[k] || []; return [+a[0] || 0, +a[1] || 0]; };
@@ -1549,4 +1681,6 @@
   const api = { basisBand, shiftMap, shiftCandidates, shiftScore, lubrication, rollerModel, carrierModel, sunSupportK, viscosityAt, CASES, applyCase, outputBearing, carrierPin, sensitivity, analyze, prepare, evaluate, capacity, monteCarlo, geometry, ringTeeth, ringShiftOffset, matchRingShift, sharedStage, sharedRingOf, syncSharedRing, planetShiftFor, centresFor, tolerances, material, FAMILY, hrc2hv, hv2hrc, curve, ZN, YN, defaultDesign, templateDesign, cyclesFor, spectrumDamage, bearingLife, staticCheck, dutyMode, dutyLevels, dutyTorque, setDutyUnit, syncDutyTorque, migrateDuty, validateExt, NAMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.PGD = api;
+  api.backdrive = backdrive;
+  api.backdriveMeshEfficiency = backdriveMeshEfficiency;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -872,6 +872,35 @@ const VIEWS = {
     const snap = PGDReport.buildSnapshot(D, R, { PGD: E, PGDChecks: window.PGDChecks, PGD3D: window.PGD3D, PGDDraw: window.PGDDraw, PGDStorage: window.PGDStorage });
     return PGDReport.renderHTML(snap, { D, R, PGDDraw: window.PGDDraw });
   },
+  backdrive() {
+    const b = E.backdrive(D, R?.ctx ? { ctx: R.ctx } : {});
+    const input = (key, label, placeholder = '미확정') => num(`backdrive.${key}`, label, { min: 0, placeholder });
+    return head('역구동 · 외부 충격', '출력축에서 모터 쪽으로 전달되는 하중과 역구동 조건') +
+      `<div class="card"><h3>충격 입력</h3><div class="grid">
+        ${input('torque', '충격 토크 (N·m)', '자동: 베어링·치 파손 한계 중 작은 값')}
+        ${sel('backdrive.flank', '하중 치면', [['null', '코스트 (기본)'], ['drive', '드라이브']])}
+        ${input('rpmOut', '효율 계산용 출력축 속도 (rpm)', '정격 출력축 속도')}
+        ${input('ext.Fr', '충격 반경력 Fr (N)', '요구사양 Fr')}
+        ${input('ext.Fa', '충격 축력 Fa (N)', '요구사양 Fa')}
+        ${input('ext.M', '충격 기울임 M (N·m)', '요구사양 M')}
+      </div></div>
+      <details class="card"><summary>운전 마찰 및 역구동 시작 조건</summary><div class="grid">
+        ${input('bearingNm', '운전 베어링 마찰 합계 (출력 환산 N·m)')}
+        ${input('bearingF0', '출력 베어링 f₀ (형번·윤활 자료값)')}
+        ${input('sealNm', '운전 씰 마찰 합계 (출력 환산 N·m)')}
+        ${input('startBearingNm', '기동 베어링 마찰 합계 (출력 환산 N·m)')}
+        ${input('startSealNm', '기동 씰 마찰 합계 (출력 환산 N·m)')}
+        ${input('inputHoldNm', '모터 저항 토크 (입력축 N·m)', '0 (모터 개방 가정값)')}
+      </div><p class="note">측정된 베어링 운전값을 우선합니다. f₀ 식은 출력 베어링 한 개에 적용합니다. 씰이 없으면 0을 입력하세요.</p></details>
+      <details class="card"><summary>썬 동심 베어링 지지 위치</summary>
+        ${(R?.ctx?.stages || []).map(({ i }) => `<h4>${i + 1}단</h4><div class="grid">
+          ${input(`support.${i}.span`, 'A–B 지지 간격 (mm)')}
+          ${num(`backdrive.support.${i}.offset`, 'A에서 썬 치폭 중심까지 거리 (mm, B 방향 양수)', { placeholder: '미확정' })}
+          ${sel(`backdrive.support.${i}.locating`, '축방향 고정측', [['null', '미확정'], ['a', 'A'], ['b', 'B']])}
+        </div>`).join('')}
+      </details>
+      <section class="card" id="backdriveResult"><h3>계산 결과</h3>${PGDReport.renderBackdrive(b)}</section>`;
+  },
   // 설계 파일 DB: IndexedDB 무제한 저장 + 개정(Rev)·확정 잠금 + 백업 파일 복원 + 나란히 비교
   db() {
     const mine = dbMine(), q = (DBQ || '').trim().toLowerCase();
@@ -2298,7 +2327,7 @@ function dlg(title, text, note, okLabel, onOk) {
   $('#dlgOk').onclick = async e => { e.preventDefault(); const msg = await onOk(); if (msg) $('#dlgNote').textContent = msg; };
   $('#dlg').showModal();
 }
-const validView = h => STEPS.some(s => s[0] === h) || h === 'design' || h === 'core' || h === 'studio' || h === 'db' || h === 'req' || h === 'report' || (h.startsWith('cg-') && !!window.PGDGroups?.G[h.slice(3)]) || !!VIEW_ITEM[h] || (h.startsWith('st-') && STAGE_KEYS.includes(h.slice(3))) || (h.startsWith('it-') && !!IT()[h.slice(3)]);
+const validView = h => STEPS.some(s => s[0] === h) || ['design', 'core', 'studio', 'db', 'req', 'report', 'backdrive'].includes(h) || (h.startsWith('cg-') && !!window.PGDGroups?.G[h.slice(3)]) || !!VIEW_ITEM[h] || (h.startsWith('st-') && STAGE_KEYS.includes(h.slice(3))) || (h.startsWith('it-') && !!IT()[h.slice(3)]);
 window.addEventListener('hashchange', () => { const [h, a] = location.hash.slice(1).split('/'); if (validView(h) && h !== view) go(h, a); });
 { const [h0, a0] = location.hash.slice(1).split('/'); if (validView(h0)) { view = VIEW_ITEM[h0] ? 'it-' + VIEW_ITEM[h0] : h0.startsWith('st-') && a0 && IT()[a0] ? 'it-' + a0 : h0; if (view.startsWith('it-')) LASTITEM = view.slice(3); } }
 $('#vchip').onclick = () => document.body.classList.toggle('vopen');
@@ -2378,6 +2407,7 @@ if (bExpertEl) bExpertEl.onchange = () => {
   else renderRail();
 };
 $('#bReport').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = true; go('report'); };
+$('#bBackdrive').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = true; go('backdrive'); };
 $('#dbPage').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = true; go('db'); };
 $('#dbSave').onclick = async e => { e.stopPropagation(); const res = await dbSaveRecord(caseRecord()); if (res.ok && res.record) { D.meta = Object.assign({}, D.meta, { caseId: res.record.id, familyId: res.record.familyId, rev: res.record.rev }); save(); DBMSG = `저장 완료: "${res.record.name}" (Rev ${res.record.rev})`; } dbRender(); if (view === 'db') render(true); };
 $('#dbExport').onclick = e => { e.stopPropagation(); const payload = window.PGDStorage ? window.PGDStorage.exportBackup() : { schema: 'pgd-backup/1', count: dbMine().length, cases: dbMine() }; const txt = JSON.stringify(payload, null, 1); dlg('설계 DB 내보내기', txt, `케이스 ${payload.count}건 (pgd-backup/1: 개정·확정 잠금·전체 설계 포함). 복사하거나 "백업 파일 저장"으로 보관하세요.`, '복사', async () => { try { await navigator.clipboard.writeText(txt); return '복사했습니다.'; } catch (err) { return '복사 실패: 직접 선택해 복사하세요.'; } }); };

@@ -55,6 +55,8 @@ jobs:
         run: node report_test.js
       - name: 유성 베어링 · 핀 독립 검증
         run: node bearing_pin_verify_test.js
+      - name: 역구동 하중 경로 및 효율
+        run: node backdrive_test.js
       - name: 문법 검사
         run: for f in *.js; do node --check "$f" || exit 1; done
 

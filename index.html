@@ -593,6 +593,7 @@ body.expert-mode .exp-toggle{border-color:var(--acc);color:var(--ink);background
   <div id="moreMenu" class="moremenu" hidden>
    <button class="btn" id="bRecommend">추천 제원 생성</button>
    <button class="btn" id="bReport">1페이지 리포트 · 제원표 · 2D</button>
+   <button class="btn expert-only" id="bBackdrive">역구동 · 외부 충격</button>
    <button class="btn" id="bExample">예제로 초기화</button>
    <button class="btn" id="bExport">설계 JSON 복사</button>
    <button class="btn" id="bImport">JSON 불러오기</button>
@@ -666,7 +667,7 @@ body.expert-mode .exp-toggle{border-color:var(--acc);color:var(--ink);background
 <script src="vendor/three/three.min.js"></script>
 <script src="carrier-geometry.js?v=pr28-1"></script>
 <script src="bearings.js?v=brg-2"></script>
-<script src="engine.js?v=bom1-1"></script>
+<script src="engine.js?v=backdrive-1"></script>
 <script src="viewer3d.js?v=bom1-1"></script>
 <script src="recommend.js?v=bf-1"></script>
 <script src="recommend-v2.js?v=rated-2"></script>
@@ -682,8 +683,8 @@ body.expert-mode .exp-toggle{border-color:var(--acc);color:var(--ink);background
 <script src="bearing-first.js?v=rated-2"></script>
 <script src="request-ui.js?v=rated-2"></script>
 <script src="storage.js?v=t9-1"></script>
-<script src="report.js?v=t10-1"></script>
+<script src="report.js?v=backdrive-1"></script>
 <script src="simple-ui.js?v=t13-2"></script>
-<script defer src="app.js?v=t13-rated-1"></script>
+<script defer src="app.js?v=backdrive-1"></script>
 </body>
 </html>

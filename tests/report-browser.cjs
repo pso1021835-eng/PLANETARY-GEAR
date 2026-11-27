@@ -120,6 +120,8 @@ function serve() {
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#repHtmlDl')]);
     const htmlStr = fs.readFileSync(await dl.path(), 'utf8');
     assert.ok(htmlStr.includes('<!DOCTYPE html>') && htmlStr.includes(check.liveRatio) && htmlStr.includes('<svg'));
+    assert.match(htmlStr, /역구동 · 외부 충격/);
+    assert.match(htmlStr, /치 파손 한계 토크/);
 
     const p2 = await ctx.newPage();
     await p2.setContent(htmlStr, { waitUntil: 'load' });
@@ -136,6 +138,19 @@ function serve() {
     if (process.env.PGD_REPORT_SHOT) {
       await page.screenshot({ path: process.env.PGD_REPORT_SHOT, fullPage: true });
     }
+
+    await page.locator('#bExpert').check();
+    await page.click('#bMore');
+    await page.click('#bBackdrive');
+    await page.locator('#backdriveResult').waitFor();
+    const shock = page.locator('[data-p="backdrive.torque"]');
+    await shock.fill('25');
+    await shock.press('Tab');
+    await page.locator('#backdriveResult', { hasText: '출력축 충격 25.00 N·m' }).waitFor();
+    await page.evaluate(() => PGDApp.go('report'));
+    const locked = page.locator('[data-rep-backdrive]');
+    await locked.waitFor();
+    assert.doesNotMatch(await locked.textContent(), /출력축 충격 25\.00 N·m/, '잠금본 리포트에 편집 충격값 혼용 금지');
 
     await ctx.close();
     assert.equal(errors.length, 0, `pageerror 발생: ${errors.join(' | ')}`);
