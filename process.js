@@ -131,14 +131,12 @@
       ['12-6', '검토·승인', 'man', 'overview'],
     ], gate: ['출시 승인', () => null] },
   ];
-  const DFM = { n: 'D', name: '가공·원가 (병행)', views: ['out'], items: [
+  const DFM = { n: 'D', name: '가공성 (DFM 병행)', views: ['out'], items: [
     ['D1', '가공 방식 후보 (2단계와)', 'none', 's2'],
     ['D2', '공구·공정 제약 (3·4단계와)', 'none', 's3'],
     ['D3', '공차 배분 (4·6단계와)', 'in', 's7', (R, D) => `유성 위치오차 ${D.loads.posError} µm · 정밀도 ${D.stages.map(s => s.grade).join('/')}급`],
     ['D4', '가공 가능 검사 (6·8단계와)', 'none', 'shous'],
-    ['D5', '원가 추정 (10단계와)', 'none', 'overview'],
-    ['D6', '원가 절감 대안 (11단계와)', 'none', 'overview'],
-  ], gate: ['원가 목표 충족', () => null] };
+  ], gate: ['가공성 기준 충족', () => null] };
 
   const KIND = { in: '입력', calc: '계산', man: '판단', none: '미구현' };
   const safe = (fn, ...a) => { if (!fn) return null; try { const v = fn(...a); return v === undefined || (typeof v === 'number' && !Number.isFinite(v)) ? null : v; } catch (e) { return null; } };

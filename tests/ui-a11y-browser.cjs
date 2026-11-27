@@ -39,7 +39,7 @@ function serve() {
     page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
     await page.route('**/three.min.js', r => r.fulfill({ path: three, contentType: 'text/javascript' }));
 
-    const views = ['overview', 'req', 'db', 'core', 'studio', 'map'];
+    const views = ['design', 'overview', 'req', 'db', 'core', 'studio', 'map'];
     const allFails = [];
 
     for (const h of views) {

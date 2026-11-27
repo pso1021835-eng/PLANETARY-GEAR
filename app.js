@@ -7,8 +7,10 @@ const fmtN0 = x => Number.isFinite(x) ? Math.round(x).toLocaleString('ko-KR') : 
 const fmtH = h => !Number.isFinite(h) ? (h === Infinity ? '∞' : '—') : h >= 1e6 ? (h / 1e6).toFixed(1) + 'M' : h >= 1e4 ? (h / 1e3).toFixed(0) + 'k' : h.toFixed(0);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const KEY = 'pgd-design-v1';
+const EXPERT_KEY = 'pgd-expert-v1';
+let EXPERT = (() => { try { return localStorage.getItem(EXPERT_KEY) === '1'; } catch (_) { return false; } })();
 let LOADNOTES = [];
-let D = load(), R = null, MC = null, SENS = null, view = 'map', GOOD = null;
+let D = load(), R = null, MC = null, SENS = null, view = 'design', GOOD = null;
 const analysisJobs = window.createAnalysisJobs(E, () => new Worker('worker.js?v=ring-duty-1'));
 
 function fillMissing(dst, src) { for (const k in src) { if (dst[k] === undefined || dst[k] === null && src[k] !== null && typeof src[k] === 'object') dst[k] = JSON.parse(JSON.stringify(src[k])); else if (Array.isArray(src[k]) && Array.isArray(dst[k])) { dst[k].forEach((v, i) => { if (v && typeof v === 'object' && src[k][i] && typeof src[k][i] === 'object' && !Array.isArray(v)) fillMissing(v, src[k][i]); }); } else if (src[k] && typeof src[k] === 'object' && dst[k] && typeof dst[k] === 'object') fillMissing(dst[k], src[k]); } return dst; }
@@ -580,7 +582,11 @@ function renderRail() {
   const E2 = procNav(), c = ictx(), cur = view.startsWith('st-') ? view.slice(3) : view.startsWith('it-') ? itemStage(view.slice(3)) : null, curItem = view.startsWith('it-') ? view.slice(3) : null;
   const tab = (id, t, on) => `<button data-v="${id}" aria-current="${on}">${t}</button>`;
   const coreOn = view === 'core' || view.startsWith('cg-');
-  $('#tabs').innerHTML = tab('req', '설계 의뢰', view === 'req') + tab('db', '설계 DB', view === 'db') + tab('map', '설계 지도', view === 'map') + tab('core', '핵심 검토', coreOn) + tab('it-' + LASTITEM, '전체 항목', !!cur) + tab('studio', '부품 편집', view === 'studio') + tab('overview', '3D · 종합판정', view === 'overview') + tab('proc', '체크리스트', view === 'proc');
+  document.body.classList.toggle('expert-mode', EXPERT);
+  const expChk = $('#bExpert'); if (expChk) expChk.checked = EXPERT;
+  $('#tabs').innerHTML = EXPERT
+    ? tab('design', '설계', view === 'design') + tab('req', '설계 의뢰', view === 'req') + tab('db', '설계 DB', view === 'db') + tab('map', '설계 지도', view === 'map') + tab('core', '핵심 검토', coreOn) + tab('it-' + LASTITEM, '전체 항목', !!cur) + tab('studio', '부품 편집', view === 'studio') + tab('overview', '3D · 종합판정', view === 'overview') + tab('proc', '체크리스트', view === 'proc') + tab('report', '리포트', view === 'report')
+    : tab('design', '설계', view === 'design') + tab('report', '결과 · 리포트', view === 'report') + tab('db', '내 설계', view === 'db');
   $('#tabs').querySelectorAll('button').forEach(b => b.onclick = () => go(b.dataset.v));
   // 모바일: 현재 탭이 가로 스크롤 밖에 있으면 보이게
   const curTab = $('#tabs').querySelector('[aria-current=true]'); if (curTab && $('#tabs').scrollWidth > $('#tabs').clientWidth) curTab.scrollIntoView({ block: 'nearest', inline: 'center' });
@@ -799,8 +805,6 @@ function extraHTML(id, ck) {
   if (id === '3-6' && ck.req) return tbl(['단', '현재 m', '필요 m', '지배', '규격'], ck.req.filter(Boolean).map((q, i) => [`${i + 1}단`, q.m, fmt(q.mr, 3), q.mode, `<b class="${q.m >= q.mr ? 'good' : 'bad'}">${q.std}</b>`]));
   if (id === '7-2' && ck.res) return tbl(['단', 'Dw×Lw', 'Z (최대)', 'C / C0 N', '경도 보정', '유성 보어', '유성 림'], ck.res.map((r, i) => r ? [`${i + 1}단`, `${r.Dw}×${fmt(r.Lw, 1)}`, `${r.Z} (${r.Zmax})`, `${fmt(r.C, 0)} / ${fmt(r.C0, 0)}`, `×${fmt(r.fH, 2)}`, `Ø${fmt(r.bore, 2)}`, `<b class="${r.rimOk ? 'good' : 'bad'}">${fmt(r.rim, 2)}</b>`] : [`${i + 1}단`, '기성', '', '', '', '', '']));
   if (id === 'D4' && ck.th) return tbl(['부위', '두께 mm', '최소 mm', ''], ck.th.map(([n, v, mn]) => [n, fmt(v, 2), fmt(mn, 2), v >= mn - 1e-3 ? '<b class="good">✓</b>' : '<b class="bad">✗</b>']));
-  if (id === 'D5' && ck.cost) return tbl(['부품', '소재', '가공', '열처리', '합계 원'], ck.cost.items.map(x => [esc(x.name), Math.round(x.material).toLocaleString('ko-KR'), Math.round(x.mach).toLocaleString('ko-KR'), Math.round(x.heat).toLocaleString('ko-KR'), `<b>${Math.round(x.total).toLocaleString('ko-KR')}</b>`])) + '<p class="note">가공 시간·셋업·열처리 단가는 가정값입니다. 견적 단가로 바꾸면 순위와 합계가 바로 갱신됩니다.</p>';
-  if (id === 'D6' && ck.sug) return ck.sug.length ? `<ul class="sug">${ck.sug.map(s => `<li>${esc(s.t)} <span class="x">약 ${s.v.toLocaleString('ko-KR')} 원/대 절감</span></li>`).join('')}</ul><p class="note">절감안을 적용하면 강도·공차가 바뀔 수 있으니 해당 단계로 돌아가 재검토하세요.</p>` : '';
   if (id === '12-2') return `<div class="row"><button class="btn" data-copy="sw">솔리드웍스 전역변수 복사</button><button class="btn" data-copy="cq">CadQuery 스크립트 복사</button><span class="x" id="copyMsg"></span></div><details><summary class="x">미리보기</summary><pre class="code">${esc(swVars())}</pre></details>`;
   if (id === '12-4') return datasheetHTML();
   if (id === '12-5') return `<ul class="sug">${Object.entries({ 'C1–S2': D.struct.c1s2, 'S1–모터축': D.struct.s1motor, 'C1 지지': D.struct.c1Support, '출력 베어링 위치': D.struct.obPos }).map(([k, v]) => `<li>${k}: <b>${esc(v)}</b></li>`).join('')}<li>가정 대장 ${R.register?.length || 0}개 — <a href="#reg">가정 대장 화면</a></li></ul>`;
@@ -810,7 +814,7 @@ function datasheetHTML() {
   const X = procExtra(), ck = X.CK || {}, v = k => R.verdict.find(x => (x.id || x.k) === k);
   const rows = [['감속비', `${fmt(R.ratio, 3)} : 1`], [`정격 토크 (${BASIS()})`, `${fmt(R.reducerCap, 2)} N·m`], ['시편 예측 P50', MC ? `${fmt(MC.capacity.p50, 1)} N·m` : '가상 검증 실행 후'], ['피크 정적 안전율', fmtV(v('피크 토크 정적 안전율'))],
     ['효율 (정격)', fmtV(v('효율 (정격, 추정)'))], ['출력 최대 백래시 · 조립 판정', `${fmt(R.backlash.range[1],2)} arcmin · ${R.backlash.ok ? '충족' : '미달'}`], ['비틀림 강성', `${fmt(R.stiffness?.NmPerArcmin, 1)} N·m/arcmin`], ['출력 베어링 L10', fmtV(v('출력 베어링 L10'))],
-    ['외경 × 길이', ck['1-6'] ? `Ø${fmt(ck['1-6'].Dout, 1)} × ${fmt(ck['1-6'].Lt, 1)} mm` : '—'], ['중량', X.mass ? `${fmt(X.mass, 0)} g` : '—'], ['정격 운전 온도', ck['10-6'] ? `${fmt(ck['10-6'].T, 1)} °C` : '—'], ['추정 원가', ck.D5?.cost ? `${Math.round(ck.D5.cost.total).toLocaleString('ko-KR')} 원/대` : '—']];
+    ['외경 × 길이', ck['1-6'] ? `Ø${fmt(ck['1-6'].Dout, 1)} × ${fmt(ck['1-6'].Lt, 1)} mm` : '—'], ['중량', X.mass ? `${fmt(X.mass, 0)} g` : '—'], ['정격 운전 온도', ck['10-6'] ? `${fmt(ck['10-6'].T, 1)} °C` : '—']];
   return `<table class="ptbl ds">${rows.map(([k, x]) => `<tr><th>${k}</th><td>${x}</td></tr>`).join('')}</table>`;
 }
 function swVars() {
@@ -857,6 +861,8 @@ const tag = s => `<span class="tag ${s}">${s}</span>`;
 const partLabel = r => `${r.stage}단 ${r.mesh} · ${r.partName}`;
 
 const VIEWS = {
+  // T13 시안 A: 간소화 첫 화면 (입력 5칸 → 추천 3안 → 3D + 판정 요약 + 리포트/저장)
+  design() { return window.PGDSimpleUI ? PGDSimpleUI.html() : head('설계', '간소화 화면 모듈을 불러오지 못했습니다.'); },
   // 설계 의뢰 → 자동 설계 (최종 목적 흐름, request-ui.js)
   req() { return window.PGDRequestUI ? PGDRequestUI.html() : head('설계 의뢰', '모듈을 불러오지 못했습니다.'); },
   // 1페이지 요약 리포트 · 기어 제원표 · 2D 도면 정합 (D007 정의서 v1)
@@ -908,30 +914,6 @@ const VIEWS = {
       ${cmpCard}
       <div class="card scroll"><table class="dbt"><tr><th>비교</th><th class="l">이름 · 개정</th><th>구성</th><th>감속비</th><th>외경 × 길이 mm</th><th>요구 정격</th><th>허용 정격</th><th>기어 용량 N·m<br><small>오차 0 / ISO</small></th><th class="l">지배 부위</th><th>판정</th><th></th></tr>${my}${lib}</table>
       ${!my && !lib ? '<p class="note">케이스가 없습니다.</p>' : ''}</div>`;
-  },
-  overviewOld() {
-    if (!R || R.errors?.length) return head('종합 판정', '입력에 오류가 있어 계산하지 못했습니다.') + errBox();
-    const tgt = D.req.Trated, cap = R.capacityLife;
-    const maxV = Math.max(tgt, cap, MC ? MC.capacity.p90 : 0, R.capacityInf) * 1.15 || 1;
-    const pct = v => clampPct(v / maxV * 100);
-    const gov = R.govRated;
-    return head('종합 판정', '실측값 없이, 규격식·물리 모델·명시된 가정만으로 계산합니다. 왼쪽 단계 순서대로 입력을 확정하고, 오른쪽 판정에서 미달 항목을 확인하세요.') +
-      `<div class="card"><h3>정격 출력토크 · 목표 수명 ${D.req.lifeH} h, ${D.req.rpm} rpm 일정 운전</h3>
-       <div class="range" aria-hidden="true">
-        ${MC ? `<div class="bar" style="left:${pct(MC.capacity.p10)}%;width:${pct(MC.capacity.p90) - pct(MC.capacity.p10)}%"></div><div class="mid" style="left:${pct(MC.capacity.p50)}%"></div>` : ''}
-        <div class="iso" style="left:${pct(cap)}%"></div><div class="tgt" style="left:${pct(tgt)}%"></div></div>
-       <div class="legend"><span><i style="background:var(--ink)"></i>${BASIS()} ${fmt(cap, 1)} N·m</span><span><i style="background:var(--brick)"></i>목표 ${tgt} N·m</span>${MC ? `<span><i style="background:var(--accent2)"></i>시편 예측 P10–P90 ${fmt(MC.capacity.p10, 1)}–${fmt(MC.capacity.p90, 1)}, 중앙 ${fmt(MC.capacity.p50, 1)} N·m</span>` : '<span>시편 예측: 14단계에서 실행</span>'}</div>
-       ${D.loads?.basis === 'ideal' ? `<p class="note">이론 판정은 오차 0인 완전한 부품·조립(Kγ = 1, 잇줄 오차 0, 탄성 변형만), 피로강도 99 % 신뢰도, 목표 안전율 SH ${D.req.SH} · SF ${D.req.SF} 기준의 상한입니다. 시편 예측은 공차 안의 무작위 오차를 받은 시편 N개의 분포입니다(11-1).</p>` : `<p class="note">ISO 6336:2019 판정은 KISSsoft와 같은 방법(KHβ 방법 C·fHβ5, 정밀도 등급 공차 기반 Kv·KHα, 치두께 공차를 넣은 치근 형상), 피로강도 99 % 신뢰도, 목표 안전율 SH ${D.req.SH} · SF ${D.req.SF} 기준입니다. 시편 예측은 공차·하중분배·재료 산포를 무작위로 뽑아 중앙값 강도로 계산한 분포입니다.</p>`}</div>
-      <div class="two">
-       <div class="card"><h3>지배 부위</h3><p class="big" style="font-size:24px">${gov ? esc(partLabel(gov.row)) + ' ' + gov.mode : '—'}</p>
-        <table><tr><th>항목</th><th>값</th></tr>
-        <tr><td>무한 수명(10¹⁰회) 한계</td><td>${fmt(R.capacityInf)} N·m</td></tr>
-        <tr><td>정적 한계 (피크)</td><td>${fmt(R.staticCap)} N·m</td></tr>
-        <tr><td>출력 베어링 L10</td><td>${fmtH(R.outBearing.L10h)} h</td></tr>
-        <tr><td>유성 베어링 한계 (목표 수명)</td><td>${R.bearingCap.map(v => fmt(v, 1)).join(' / ')} N·m</td></tr>
-        <tr><td>스펙트럼 수명 (기어 최소)</td><td>${fmtH(R.spectrum.minLife)} h</td></tr></table></div>
-       <div class="card"><h3>먼저 손댈 것</h3>${advice()}</div></div>
-      ${R.warns.length ? `<div class="card"><h3>주의</h3><ul class="warns">${R.warns.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}`;
   },
   overview() { return overviewView(); },
   proc() { return procView(); },
@@ -1401,6 +1383,29 @@ const AFTER = {
       }
     });
   },
+  design(m) {
+    if (!window.PGDSimpleUI) return;
+    PGDSimpleUI.bind(m, {
+      env: () => ({ E, C: window.PGDChecks, PG: window.PGD3D }),
+      render: () => render(true),
+      go: v => go(v),
+      applySilent: d => {
+        d = JSON.parse(JSON.stringify(d));
+        d.schema = 'pgd/1'; d.config.floatingSun = false;
+        D = migrateLoaded(d);
+        $('#dname').value = D.name || '';
+        save(); compute(); renderVerdict();
+      },
+      saveCurrent: async () => {
+        const res = await dbSaveRecord(caseRecord());
+        if (res.ok && res.record) {
+          D.meta = Object.assign({}, D.meta, { caseId: res.record.id, familyId: res.record.familyId, rev: res.record.rev });
+          save(); dbRender();
+        }
+        return res;
+      },
+    });
+  },
   report(m) {
     if (!window.PGDReport) return;
     const snap = PGDReport.buildSnapshot(D, R, { PGD: E, PGDChecks: window.PGDChecks, PGD3D: window.PGD3D, PGDDraw: window.PGDDraw, PGDStorage: window.PGDStorage });
@@ -1845,7 +1850,7 @@ function overviewView() {
 </div></div>
             <div data-cad-panel="drawing">${drawingHTML(OVSTATE.sel)}</div>
             <div data-cad-panel="results"><div class="ov-sum">${issues.length ? `<div class="card"><h3>기준 미달·주의 ${issues.length}곳</h3><ol class="iss">${issues.map((g, k) => `<li class="${g.sev}"><button data-iss="${k}">${esc(g.title)}</button></li>`).join('')}</ol></div>` : '<div class="card"><h3 class="good">모든 항목이 기준을 만족합니다</h3></div>'}
-    ${VIEWS.overviewOld().replace(/^<h2>.*?<\/h2><p class="lead">.*?<\/p>/s, '')}${componentsHTML()}</div></div>
+    ${W.limits()}<div class="card"><h3>먼저 손댈 것</h3>${advice()}</div>${R.warns.length ? `<div class="card"><h3>주의</h3><ul class="warns">${R.warns.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}${componentsHTML()}</div></div>
           </div></aside></section></div>
     <footer class="cad-status"><span>감속비 <b>${fmt(R.ratio,2)} : 1</b></span><span>허용 정격 <b>${fmt(R.reducerCap,2)} N·m</b></span>${Number.isFinite(bearingLimitNm(D)) ? `<span>한계(베어링) <b>${fmt(bearingLimitNm(D),1)} N·m</b></span>` : ''}<span class="note">드래그 회전 · Shift+드래그 이동 · 휠 확대 · 우클릭 보기 설정</span></footer>
   </section>`;
@@ -2292,7 +2297,7 @@ function dlg(title, text, note, okLabel, onOk) {
   $('#dlgOk').onclick = async e => { e.preventDefault(); const msg = await onOk(); if (msg) $('#dlgNote').textContent = msg; };
   $('#dlg').showModal();
 }
-const validView = h => STEPS.some(s => s[0] === h) || h === 'core' || h === 'studio' || h === 'db' || h === 'req' || h === 'report' || (h.startsWith('cg-') && !!window.PGDGroups?.G[h.slice(3)]) || !!VIEW_ITEM[h] || (h.startsWith('st-') && STAGE_KEYS.includes(h.slice(3))) || (h.startsWith('it-') && !!IT()[h.slice(3)]);
+const validView = h => STEPS.some(s => s[0] === h) || h === 'design' || h === 'core' || h === 'studio' || h === 'db' || h === 'req' || h === 'report' || (h.startsWith('cg-') && !!window.PGDGroups?.G[h.slice(3)]) || !!VIEW_ITEM[h] || (h.startsWith('st-') && STAGE_KEYS.includes(h.slice(3))) || (h.startsWith('it-') && !!IT()[h.slice(3)]);
 window.addEventListener('hashchange', () => { const [h, a] = location.hash.slice(1).split('/'); if (validView(h) && h !== view) go(h, a); });
 { const [h0, a0] = location.hash.slice(1).split('/'); if (validView(h0)) { view = VIEW_ITEM[h0] ? 'it-' + VIEW_ITEM[h0] : h0.startsWith('st-') && a0 && IT()[a0] ? 'it-' + a0 : h0; if (view.startsWith('it-')) LASTITEM = view.slice(3); } }
 $('#vchip').onclick = () => document.body.classList.toggle('vopen');
@@ -2363,6 +2368,14 @@ function caseRecord(D = PGDApp.state().D, R = PGDApp.state().R) {
       verdictFail: R.verdict.filter(v => !v.ok).map(v => v.k), band: (() => { try { return E.basisBand(D); } catch (e) { return null; } })() } : { errors: R?.errors || [] },
     D: JSON.parse(JSON.stringify(D)) };
 }
+const bExpertEl = $('#bExpert');
+if (bExpertEl) bExpertEl.onchange = () => {
+  EXPERT = !!bExpertEl.checked;
+  try { localStorage.setItem(EXPERT_KEY, EXPERT ? '1' : '0'); } catch (_) { }
+  document.body.classList.toggle('expert-mode', EXPERT);
+  if (!EXPERT && !['design', 'report', 'db'].includes(view)) go('design');
+  else renderRail();
+};
 $('#bReport').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = true; go('report'); };
 $('#dbPage').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = true; go('db'); };
 $('#dbSave').onclick = async e => { e.stopPropagation(); const res = await dbSaveRecord(caseRecord()); if (res.ok && res.record) { D.meta = Object.assign({}, D.meta, { caseId: res.record.id, familyId: res.record.familyId, rev: res.record.rev }); save(); DBMSG = `저장 완료: "${res.record.name}" (Rev ${res.record.rev})`; } dbRender(); if (view === 'db') render(true); };

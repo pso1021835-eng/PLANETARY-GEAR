@@ -1,0 +1,254 @@
+/* T13 간소화 첫 화면 — 시안 A (단계 집중형, globalThis.PGDSimpleUI)
+   1단계 요구 조건 입력 5칸 + [추천 제원 찾기] → 2단계 추천 3안 카드(허용 정격·여유율·질량·신호등) → 3단계 3D + 판정 요약 + [리포트]/[저장]
+   용어 원칙: 정격 토크 = 기어 설계 기준(허용 정격 / 요구 정격), 한계 토크 = 출력 베어링 상한(정격×3 별도 표기), 여유율 = 요구 정격 대비 통일. */
+(function (root) {
+  'use strict';
+
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const fin = x => Number.isFinite(x);
+
+  const S = {
+    input: { Trated: 20, ratio: 16, OD: 90, H: 55, hollow: '' },
+    recs: [],
+    pick: 0,
+    busy: false,
+    prog: '',
+    msg: '',
+    worker: null,
+    view3d: null,
+    initialized: false,
+  };
+
+  function dispose3D() {
+    if (S.view3d) { try { S.view3d.dispose(); } catch (_) { } S.view3d = null; }
+  }
+
+  function buildBaseDesign(E) {
+    const D = E.defaultDesign();
+    D.config.stages = 2;
+    D.config.sharedRing = false;
+    D.stages = [JSON.parse(JSON.stringify(D.stages[0])), JSON.parse(JSON.stringify(D.stages[0]))];
+    D.materials = [...D.materials.slice(0, 3), ...D.materials.slice(0, 3)];
+    const T = Math.max(0.5, +S.input.Trated || 20);
+    D.req.Trated = T;
+    D.req.Tpeak = T * 2;
+    D.req.Temerg = T * 3;
+    D.req.ratio = Math.max(2, +S.input.ratio || 16);
+    D.req.Dmax = Math.max(20, +S.input.OD || 90);
+    D.req.Lmax = Math.max(15, +S.input.H || 55);
+    D.req.lifeH = 5000;
+    D.req.rpm = 2000;
+    D.req.ext = { Fr: 80, Fa: 30, M: 10 };
+    D.req.duty = [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }];
+    return D;
+  }
+
+  const capOf = r => r.cap ?? r.reducerCap ?? 0;
+  const massGOf = r => Math.round((r.mass ?? 0) * 1000);
+  const roleOf = (r, i) => r.role || ['표준 균형 (n=3 우선)', '저관성·고효율·경량', '고토크·고강성'][i] || `추천 ${i + 1}안`;
+  const failOf = r => r.fullyFeasible ? 0 : (r.failCount ?? 1);
+  const modeOf = r => ({ one: '1단', shared: '2단 공유', sep: '2단 분리' }[r.type] || '');
+  const brgLimitOf = r => {
+    if (fin(r.bearingLimits?.T_lim)) return r.bearingLimits.T_lim;
+    const b = r.D?.outBearing;
+    if (b?.C0 > 0 && b?.dp > 0) return b.C0 * b.dp / 2000;
+    return capOf(r) * 3;
+  };
+  // 여유율은 "사용자 요구 정격 대비" 하나로 통일
+  const marginPctOf = (r, reqTrated) => reqTrated > 0 ? ((capOf(r) / reqTrated) - 1) * 100 : 0;
+
+  function applyReqToDesign(item) {
+    const D = JSON.parse(JSON.stringify(item.D));
+    const T = Math.max(0.5, +S.input.Trated || 20);
+    D.req.Trated = T;
+    D.req.Tpeak = T * 2;
+    D.req.Temerg = T * 3;
+    D.name = `추천안 · ${roleOf(item, S.pick)} (i=${item.ratio.toFixed(1)})`;
+    return D;
+  }
+
+  function html() {
+    const inp = S.input;
+    const reqT = Math.max(0.5, +inp.Trated || 20);
+    const cardsHTML = S.recs.length ? S.recs.map((r, i) => {
+      const cap = capOf(r), fails = failOf(r), m = marginPctOf(r, reqT), bl = brgLimitOf(r);
+      const cls = fails === 0 ? 'ok' : fails <= 1 ? 'warn' : 'bad';
+      const lbl = fails === 0 ? '충족' : `미달 ${fails}건`;
+      return `<article class="sp-opt ${i === S.pick ? 'sel' : ''}" data-sp-pick="${i}" tabindex="0" role="button" aria-pressed="${i === S.pick}">
+        <div class="sp-opt-top"><span class="sp-role">${esc(roleOf(r, i))}</span><span class="sp-light ${cls}"><i></i>${esc(lbl)}</span></div>
+        <div class="sp-big">${cap.toFixed(1)} <small>N·m (허용 정격)</small></div>
+        <div class="sp-meta">
+          <div>여유율 (요구 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
+          <div>한계(베어링)<b>${bl.toFixed(1)} N·m</b></div>
+          <div>질량<b>${massGOf(r)} g</b></div>
+          <div>외경×길이 · 구성<b>Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}</b></div>
+        </div>
+      </article>`;
+    }).join('') : `<div class="sp-empty note">${S.busy ? esc(S.prog || '추천 제원을 계산하고 있습니다…') : '요구 조건 5항목을 입력하고 [추천 제원 찾기]를 누르면 최적 3안이 표시됩니다.'}</div>`;
+
+    const sel = S.recs[S.pick];
+    let sumHTML = '<p class="note">위에서 추천안을 선택하면 3D 형상과 판정 요약이 표시됩니다.</p>';
+    if (sel) {
+      const cap = capOf(sel), fails = failOf(sel), ok = fails === 0, m = marginPctOf(sel, reqT), bl = brgLimitOf(sel);
+      sumHTML = `
+        <div>
+          <div class="sp-sum-head">
+            <b>${esc(roleOf(sel, S.pick))}</b>
+            <span class="sp-light ${ok ? 'ok' : 'bad'}"><i></i>${ok ? '전 항목 충족' : `미달 ${fails}건`}</span>
+          </div>
+          <div class="sp-kpis">
+            <div class="sp-kpi"><span>허용 정격 / 요구 정격</span><b>${cap.toFixed(1)} / ${reqT.toFixed(1)} N·m</b></div>
+            <div class="sp-kpi"><span>여유율 (요구 정격 대비)</span><b class="${m >= 0 ? 'good' : 'bad'}" data-sp-sum-margin>${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
+            <div class="sp-kpi"><span>한계 토크 (베어링 상한)</span><b data-sp-sum-blim>${bl.toFixed(1)} N·m</b></div>
+            <div class="sp-kpi"><span>감속비 · 외형 · 질량</span><b>${sel.ratio.toFixed(2)}:1 · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · ${massGOf(sel)}g</b></div>
+          </div>
+          <p class="sp-gov note">지배 부품: <b>${esc(sel.gov || '—')}</b> · 출력 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')}</b></p>
+          ${S.msg ? `<p class="note good" id="spMsg">${esc(S.msg)}</p>` : ''}
+        </div>
+        <div class="sp-actions">
+          <button class="btn primary" id="spReport" type="button">1페이지 리포트 보기</button>
+          <button class="btn" id="spSave" type="button">내 설계에 저장</button>
+        </div>`;
+    }
+
+    return `<div class="sp-wrap" id="simpleDesign">
+      <section class="card">
+        <p class="sp-step">1단계 · 요구 조건 입력 (핵심 5항목)</p>
+        <div class="sp-in-row">
+          <label class="f">요구 정격 토크 (N·m)<input id="spT" type="number" step="any" min="0.5" value="${esc(inp.Trated)}"></label>
+          <label class="f">목표 감속비<input id="spR" type="number" step="any" min="2" value="${esc(inp.ratio)}"></label>
+          <label class="f">최대 외경 (mm)<input id="spD" type="number" step="any" min="20" value="${esc(inp.OD)}"></label>
+          <label class="f">최대 길이 (mm)<input id="spL" type="number" step="any" min="15" value="${esc(inp.H)}"></label>
+          <label class="f">중공 지름 (mm)<input id="spH" type="number" step="any" min="0" value="${esc(inp.hollow)}" placeholder="빈칸=자동 · 0=중실"></label>
+          <div class="sp-btn-col">
+            <button class="btn primary" id="spGo" type="button" ${S.busy ? 'disabled' : ''}>${S.busy ? '계산 중…' : '추천 제원 찾기'}</button>
+            ${S.busy ? '<button class="btn" id="spCancel" type="button">취소</button>' : ''}
+          </div>
+        </div>
+        ${S.busy && S.prog ? `<p class="note" id="spProg" style="margin:8px 0 0">${esc(S.prog)}</p>` : ''}
+      </section>
+
+      <section>
+        <p class="sp-step">2단계 · 추천 3안 비교 (클릭해 선택)</p>
+        <div class="sp-cards3" id="spCards">${cardsHTML}</div>
+      </section>
+
+      <section class="card">
+        <p class="sp-step">3단계 · 선택한 안 3D 확인 및 판정 요약</p>
+        <div class="sp-detail">
+          <div class="sp-viewer" id="spViewer"></div>
+          <div class="sp-sum" id="spSummary">${sumHTML}</div>
+        </div>
+      </section>
+    </div>`;
+  }
+
+  function mountSelected3D(m, hooks) {
+    dispose3D();
+    const sel = S.recs[S.pick];
+    const host = m.querySelector('#spViewer');
+    if (!sel || !host || !root.THREE || !root.PGD3D) return;
+    const { E, C, PG } = hooks.env();
+    const D = applyReqToDesign(sel);
+    if (C) { C.ensure(D); C.applyNeedles(D); }
+    const R = E.analyze(D);
+    if (!R?.ctx || R.errors?.length) return;
+    try { S.view3d = PG.mount(host, { R, D, mode: 'gears', names: {}, save: () => { } }); } catch (_) { }
+  }
+
+  async function runRecommend(hooks) {
+    if (S.busy) return;
+    S.busy = true; S.msg = ''; S.prog = '후보 탐색 중…';
+    hooks.render();
+    const { E, C, PG } = hooks.env();
+    const D = buildBaseDesign(E);
+    const hRaw = String(S.input.hollow ?? '').trim();
+    const spec = {
+      ratio: D.req.ratio, OD: D.req.Dmax, H: D.req.Lmax,
+      hollow: hRaw === '' ? null : +hRaw,
+      mods: [0.5, 0.6, 0.7, 0.8], betas: [0, 12],
+    };
+    const finish = res => {
+      S.busy = false; S.prog = ''; S.worker = null;
+      S.recs = (res?.recommendations || []).slice(0, 3);
+      S.pick = 0;
+      if (S.recs[0]) hooks.applySilent(applyReqToDesign(S.recs[0]));
+      hooks.render();
+    };
+    if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
+      try {
+        const w = new Worker('recommend-worker.js?v=t8fix-1');
+        S.worker = w;
+        w.onmessage = ({ data }) => {
+          if (data.progress) {
+            const p = data.progress;
+            S.prog = `${p.phase === 'eval' ? '정밀 평가' : '후보 탐색'} ${Math.round((p.pct || 0) * 100)}%`;
+            const el = document.querySelector('#spProg');
+            if (el) el.textContent = S.prog;
+          } else if (data.result) { w.terminate(); finish(data.result); }
+          else if (data.error) { w.terminate(); S.busy = false; S.prog = ''; S.msg = '계산 오류: ' + data.error; hooks.render(); }
+        };
+        w.onerror = () => { w.terminate(); S.worker = null; fallbackRun(); };
+        w.postMessage({ design: D, spec });
+        return;
+      } catch (_) { }
+    }
+    async function fallbackRun() {
+      try {
+        const res = await root.PGDRecommendV2.run(D, spec, { E, C, PG, bearings: root.PGDBearings.crossRoller });
+        finish(res);
+      } catch (e) { S.busy = false; S.prog = ''; S.msg = '계산 오류: ' + e.message; hooks.render(); }
+    }
+    await fallbackRun();
+  }
+
+  function bind(m, hooks) {
+    const readInputs = () => {
+      S.input.Trated = m.querySelector('#spT')?.value ?? S.input.Trated;
+      S.input.ratio = m.querySelector('#spR')?.value ?? S.input.ratio;
+      S.input.OD = m.querySelector('#spD')?.value ?? S.input.OD;
+      S.input.H = m.querySelector('#spL')?.value ?? S.input.H;
+      S.input.hollow = m.querySelector('#spH')?.value ?? S.input.hollow;
+    };
+    ['#spT', '#spR', '#spD', '#spL', '#spH'].forEach(sel => {
+      const el = m.querySelector(sel);
+      if (el) el.onchange = readInputs;
+    });
+    const goBtn = m.querySelector('#spGo');
+    if (goBtn) goBtn.onclick = () => { readInputs(); runRecommend(hooks); };
+    const cancelBtn = m.querySelector('#spCancel');
+    if (cancelBtn) cancelBtn.onclick = () => {
+      if (S.worker) { S.worker.terminate(); S.worker = null; }
+      S.busy = false; S.prog = ''; S.msg = '계산을 취소했습니다.';
+      hooks.render();
+    };
+    m.querySelectorAll('[data-sp-pick]').forEach(el => {
+      const pickFn = () => {
+        S.pick = +el.dataset.spPick; S.msg = '';
+        if (S.recs[S.pick]) hooks.applySilent(applyReqToDesign(S.recs[S.pick]));
+        hooks.render();
+      };
+      el.onclick = pickFn;
+      el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickFn(); } };
+    });
+    const repBtn = m.querySelector('#spReport');
+    if (repBtn) repBtn.onclick = () => {
+      if (S.recs[S.pick]) hooks.applySilent(applyReqToDesign(S.recs[S.pick]));
+      hooks.go('report');
+    };
+    const saveBtn = m.querySelector('#spSave');
+    if (saveBtn) saveBtn.onclick = async () => {
+      if (S.recs[S.pick]) hooks.applySilent(applyReqToDesign(S.recs[S.pick]));
+      const res = await hooks.saveCurrent();
+      S.msg = res?.ok ? `내 설계에 저장 완료 (Rev ${res.record?.rev || 1})` : (res?.error || '저장 실패');
+      hooks.render();
+    };
+    mountSelected3D(m, hooks);
+    if (!S.initialized && !S.recs.length && !S.busy) {
+      S.initialized = true;
+      runRecommend(hooks);
+    }
+  }
+
+  root.PGDSimpleUI = { html, bind, dispose: dispose3D, state: () => S };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

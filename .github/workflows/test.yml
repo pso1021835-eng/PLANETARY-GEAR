@@ -69,3 +69,4 @@ jobs:
           node tests/storage-browser.cjs
           node tests/ui-a11y-browser.cjs
           node tests/report-browser.cjs
+          node tests/simple-flow-browser.cjs

@@ -538,20 +538,57 @@ nav.rail button.it.on{color:var(--ink);background:var(--soft)}
   .rep-page1{break-after:page;page-break-after:always}
   .rep-page2,.rep-page3{break-before:page;page-break-before:always}
 }
+/* ---- T13 시안 A (단계 집중형) + 전문가 모드 토글 ---- */
+body:not(.expert-mode) .expert-only{display:none!important}
+.exp-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mute);cursor:pointer;white-space:nowrap;padding:4px 8px;border:1px solid var(--rule);border-radius:8px;background:var(--panel)}
+.exp-toggle:hover{color:var(--ink);border-color:var(--line2)}.exp-toggle input{accent-color:var(--acc);width:15px;height:15px;margin:0}
+body.expert-mode .exp-toggle{border-color:var(--acc);color:var(--ink);background:var(--raised)}
+.sp-wrap{display:flex;flex-direction:column;gap:18px}
+.sp-step{font-size:12px;color:var(--acc);font-weight:600;letter-spacing:.03em;margin:0 0 8px}
+.sp-in-row{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) auto;gap:10px;align-items:end}
+.sp-btn-col{display:flex;gap:6px;align-items:center}
+.sp-cards3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.sp-empty{grid-column:1/-1;background:var(--panel);border:1px dashed var(--line2);border-radius:10px;padding:18px;text-align:center}
+.sp-opt{background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:15px 16px;display:flex;flex-direction:column;gap:10px;cursor:pointer;transition:border-color .15s,background .15s}
+.sp-opt:hover{border-color:var(--line2);background:var(--soft)}
+.sp-opt.sel{border-color:var(--acc);background:var(--raised);box-shadow:0 0 0 1px var(--acc)}
+.sp-opt-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.sp-role{font-size:13px;font-weight:600;color:var(--ink)}
+.sp-light{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap}
+.sp-light i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.sp-light.ok{background:rgba(143,184,162,.16);color:var(--okt)}.sp-light.ok i{background:var(--okt)}
+.sp-light.warn{background:rgba(232,194,122,.16);color:var(--warn)}.sp-light.warn i{background:var(--warn)}
+.sp-light.bad{background:rgba(224,100,74,.16);color:var(--brickt)}.sp-light.bad i{background:var(--brickt)}
+.sp-big{font-size:23px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.1}
+.sp-big small{font-size:12px;font-weight:500;color:var(--mute)}
+.sp-meta{display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;color:var(--mute);border-top:1px solid var(--rule);padding-top:9px}
+.sp-meta b{display:block;color:var(--text);font-size:13px;font-variant-numeric:tabular-nums}
+.sp-detail{display:grid;grid-template-columns:1.35fr 1fr;gap:16px;align-items:stretch}
+.sp-viewer{height:360px;background:#1a130e;border:1px solid var(--rule);border-radius:10px;position:relative;overflow:hidden}
+.sp-viewer canvas{display:block;width:100%;height:100%}
+.sp-sum{display:flex;flex-direction:column;justify-content:space-between;gap:14px}
+.sp-sum-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}.sp-sum-head b{font-size:16px;color:var(--ink)}
+.sp-kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sp-kpi{background:var(--soft);border:1px solid var(--rule);border-radius:8px;padding:10px 12px}
+.sp-kpi span{display:block;font-size:11.5px;color:var(--mute)}.sp-kpi b{display:block;font-size:14.5px;color:var(--ink);margin-top:2px;font-variant-numeric:tabular-nums}
+.sp-gov{margin:10px 0 0;font-size:12.5px}.sp-gov b{color:var(--text)}
+.sp-actions{display:flex;gap:8px}.sp-actions .btn{flex:1}
+@media(max-width:980px){.sp-in-row{grid-template-columns:repeat(2,minmax(0,1fr))}.sp-cards3,.sp-detail{grid-template-columns:1fr}}
 </style>
 <link rel="stylesheet" href="overview-workspace.css?v=cad1">
 </head>
 <body>
 <header>
  <h1>유성감속기 설계실</h1>
- <div class="pg-start">
+ <div class="pg-start expert-only">
   <button type="button" class="btn primary" id="bStart">새 설계 시작</button>
   <button type="button" class="btn" id="bTry">예제로 체험</button>
  </div>
  <nav id="tabs" class="tabs" aria-label="화면"></nav>
  <div class="name"><input id="dname" aria-label="설계명"></div>
  <button id="vchip" class="vchip" aria-label="판정 요약 열기"></button>
- <button class="btn" id="bInputs" aria-pressed="false" title="간소: 의뢰 조건만 입력 · 전체: 모든 입력 열기">입력 간소</button>
+ <label class="exp-toggle" for="bExpert"><input type="checkbox" id="bExpert"> 전문가 모드</label>
+ <button class="btn expert-only" id="bInputs" aria-pressed="false" title="간소: 의뢰 조건만 입력 · 전체: 모든 입력 열기">입력 간소</button>
  <div class="more"><button class="btn" id="bMore" aria-label="파일 메뉴">파일 ▾</button>
   <div id="moreMenu" class="moremenu" hidden>
    <button class="btn" id="bRecommend">추천 제원 생성</button>
@@ -646,6 +683,7 @@ nav.rail button.it.on{color:var(--ink);background:var(--soft)}
 <script src="request-ui.js?v=bf-3"></script>
 <script src="storage.js?v=t9-1"></script>
 <script src="report.js?v=t10-1"></script>
-<script defer src="app.js?v=t8fix-1"></script>
+<script src="simple-ui.js?v=t13-1"></script>
+<script defer src="app.js?v=t13-1"></script>
 </body>
 </html>
