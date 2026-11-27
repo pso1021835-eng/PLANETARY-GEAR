@@ -701,10 +701,10 @@
     const lim = cand.lim;
     const reqTr = base.req?.Trated > 0 ? base.req.Trated : 0;
     const reqTp = base.req?.Tpeak > 0 ? base.req.Tpeak : 0;
-    const reqTe = base.req?.Temerg > 0 ? base.req.Temerg : 0;
     D.req.Trated = Math.max(lim.T_rated, reqTr);
     D.req.Tpeak = Math.max(lim.T_peak, reqTp);
-    D.req.Temerg = Math.max(lim.T_emerg, reqTe);
+    // D009: 일반 듀티는 피크까지, M0에서의 치근 파손은 독립 정적 검증.
+    D.req.Temerg = D.req.Tpeak;
     D.req.ratio = spec.ratio;
     if (spec.OD > 0) D.req.Dmax = spec.OD;
     if (spec.H > 0) D.req.Lmax = spec.H;
@@ -877,7 +877,19 @@
 
   function isMandatoryVerdict(v) {
     // 효율·백래시는 참고 항목(autodesign.js 기준 동일), 나머지 강도·수명·베어링·핀 전항 필수
-    return !/효율|백래시|스커핑/.test(v.k);
+    return v.id !== '비상 토크 정적 안전율' && !/효율|백래시|스커핑/.test(v.k);
+  }
+
+  function gearRootAtLimit(ctx, M0, E) {
+    const rows = E.evaluate(ctx, { Tout: M0, rpm: 0, static: true }).rows;
+    const SF = rows.length ? Math.min(...rows.map(r => r.SF)) : NaN;
+    const SH = rows.length ? Math.min(...rows.map(r => r.SH)) : NaN;
+    return { SF, SH, ok: SF >= 1 };
+  }
+
+  function gearRootCapacity(ctx, E) {
+    // Zero contact target leaves only SF = 1 as the root-fracture torque criterion.
+    return E.capacity(ctx, { rpm: 0, static: true }, { SH: 0, SF: 1 });
   }
 
   function evaluateDesign(D, spec, cand, bs, opts, env) {
@@ -965,6 +977,12 @@
     const failMap = new Map();
     const addFail = (key, label, need, have, unit, bound, basis) => failMap.set(key, { key, label, need, have, unit, bound, basis });
 
+    const rootAtLimit = gearRootAtLimit(R.ctx, cand.lim.T_lim, E);
+    if (!rootAtLimit.ok) {
+      addFail('gear:root-at-bearing-limit', '베어링 한계에서 치근 정적 굽힘',
+        1, rootAtLimit.SF, '', 'min', 'ISO 6336-3 정적 YNT · D009');
+    }
+
     for (const v of R.verdict) {
       if (isMandatoryVerdict(v) && !v.ok) {
         addFail(`verdict:${v.k}`, v.k, v.target, v.value, v.unit || '', 'min', RULE.src.sfsh);
@@ -1036,6 +1054,7 @@
       OD, H, mass,
       cap: R.reducerCap,
       staticCap: R.staticCap,
+      rootAtLimit,
       gov: R.reducerGov,
       stageCap, balance, dynamics,
       fails, failKeys,
@@ -1250,6 +1269,8 @@
     const Tbrg = r.bearingLimits.T_rated;
     const capStatus = r.cap < Tbrg ? 'under' : (r.cap > Tbrg * RULE.overRatio ? 'over' : 'ok');
     push('cap_bearing', '감속기 허용토크 vs 베어링 기준 정격(T_lim/3)', 'min', Tbrg, r.cap, 'N·m', capStatus, RULE.src.torqueProxy);
+    push('root_at_limit', '베어링 한계에서 치근 정적 굽힘 SF', 'min', 1, r.rootAtLimit.SF, '',
+      r.rootAtLimit.ok ? 'ok' : 'under', 'ISO 6336-3 정적 YNT · D009');
 
     // Q2-A: 베어링 대용 토크(T_rated/T_peak/T_lim) vs 의뢰서 요구 정격/피크/비상 차이 표기
     if (baseReq?.Trated > 0) {
@@ -1686,6 +1707,7 @@
     for (let k = 0; k < top.length; k++) {
       await checkpoint();
       const row = top[k], { D, R } = row;
+      row.rootCapacity = gearRootCapacity(R.ctx, E);
       if (row.stages.length > 1) {
         const op = { rpm: D.req.rpm, cycles: E.cyclesFor(D.req.lifeH) };
         for (let i = 0; i < row.stageCap.length; i++) {
@@ -1776,6 +1798,8 @@
     stageOptionsV2,
     computeStage1Dynamics,
     evaluateDesign,
+    gearRootAtLimit,
+    gearRootCapacity,
     noRegression,
     verifyInvariants,
     toDeterministicSnapshot,

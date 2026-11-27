@@ -19,7 +19,7 @@ f_in = Font(name=AR, color='0000FF'); f_g = Font(name=AR, color='808080', size=9
 fill_in = PatternFill('solid', fgColor='FFFF00'); fill_h = PatternFill('solid', fgColor='D9E1F2'); fill_sec = PatternFill('solid', fgColor='F2F2F2')
 thin = Side(style='thin', color='BFBFBF'); box = Border(left=thin, right=thin, top=thin, bottom=thin)
 NEED = {'Y': '필수', 'C': '조건부', '': '선택'}
-SECT = {'M1': '의뢰 정보', 'I7': '감속비 · 출력 베어링 · 구조', 'I3': '운전 · 수명 · 외력', 'K1': '토크 산출 계수 (보통 빈칸)'}
+SECT = {'M1': '의뢰 정보', 'I7': '감속비 · 출력 베어링 · 구조', 'I3': '운전 · 수명 · 외력', 'K2': '베어링 정적 안전율'}
 
 def sheet(ws, values):
     ws['A1'] = '유성감속기 설계의뢰서'; ws['A1'].font = f_title
@@ -67,7 +67,7 @@ rows = [('유성감속기 설계의뢰서 (베어링 기준) 안내', f_title), 
         ('1. "의뢰서" 시트의 노란 칸만 채워 사이트에서 불러옵니다. 행을 끼워 넣어도 A열 ID로 읽습니다.', f_n),
         ('2. 필수: I7 감속비, B1 출력 베어링 형번, I3 정격 입력 회전수.', f_n),
         ('3. 설계 순서: 출력 베어링 → 목표 출력 토크 (C0 기준) → 2단 링 피치원 ≈ 롤러 피치원 → 2단 → 1단 → 1·2단 토크 밸런스 → 5안 비교.', f_n),
-        ('4. 목표 출력 토크 = κ × C0 · dp / (2000 · s0). 요구 토크 · 외경 · 길이는 입력하지 않습니다.', f_n),
+        ('4. 베어링 대용 한계 M0 = C0·dp/(2000·s0), 정격 M0/3, 피크 2·M0/3. M0에서 정적 치근 SF ≥ 1.0 (D009).', f_n),
         ('5. 외경 = 2단 링기어 림 포함 외경, 길이 = 1단 치폭 + 캐리어 간격(G1) + 2단 치폭 (자동 산출).', f_n),
         ('6. O1 전위 탐색, O2 링 공유를 Y로 하면 그 조건으로만 탐색합니다. 링 분리이면 1단 링 외경은 2단 링 외경 안에서 자유입니다.', f_n),
         ('7. 판정: ISO 6336:2019 (KISSsoft 방식), SH ≥ 1.0 · SF ≥ 1.4.', f_n),

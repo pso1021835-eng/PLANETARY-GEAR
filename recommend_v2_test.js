@@ -261,7 +261,20 @@ async function main() {
     }, 1, false);
     const resQ2 = await V2.run(baseQ2, { ratio: 4, OD: 45, H: 30, bearing: 'IKO CRBT305A', lockBearing: true, mods: [0.5, 0.6], betas: [0, 12], modes: { one: true, shared: false, sep: false } }, ENV);
     assert.equal(resQ2.coverage.foundCount, 0, 'Q2-A 베어링 대용 피크/비상 미달 시 foundCount=0 필수');
+    assert.ok(resQ2.recommendations.length > 0);
     assert.ok(resQ2.recommendations.every(r => !r.fullyFeasible && r.failKeys.has('brg:T_peak') && r.failKeys.has('brg:T_emerg')), 'brg:T_peak/T_emerg 미달 기록 필수');
+    for (const r of resQ2.recommendations) {
+      assert.equal(r.D.req.Temerg, r.D.req.Tpeak, '일반 듀티의 최대 지정 하중은 피크');
+      assert.ok(!r.fails.some(f => /^verdict:비상/.test(f.key)), '한계에서 치면을 포함하는 엔진 집계는 필수 제외');
+      assert.equal(r.failKeys.has('gear:root-at-bearing-limit'), r.rootAtLimit.SF < 1, '한계에서 치근 SF만 필수');
+      if (!r.R.peakCheck.ok) assert.ok(r.fails.some(f => /^verdict:피크/.test(f.key)), '피크 기어 판정 유지');
+    }
+    const tooth = resQ2.recommendations[0];
+    assert.ok(Number.isFinite(tooth.rootCapacity) && tooth.rootCapacity > 0);
+    assert.ok(V2.gearRootAtLimit(tooth.R.ctx, tooth.rootCapacity * 0.999, E).ok, '치 파손 한계 미만');
+    assert.ok(!V2.gearRootAtLimit(tooth.R.ctx, tooth.rootCapacity * 1.001, E).ok, '치 파손 한계 초과');
+    const contactFails = { evaluate: () => ({ rows: [{ SF: 1, SH: 0.8 }] }) };
+    assert.ok(V2.gearRootAtLimit(null, 106.1, contactFails).ok, 'SF=1 충족 시 M0에서의 SH 미달은 참고');
     // 무부하 외력(ext=0) 시 ob_s0는 'unloaded'로 직렬화 확인
     const obEv = resQ2.recommendations[0]?.evidence?.find(e => e.id === 'ob_s0');
     assert.deepEqual(obEv?.calc, { status: 'unloaded', value: null }, '무부하 출력 베어링 s0는 unloaded 직렬화');

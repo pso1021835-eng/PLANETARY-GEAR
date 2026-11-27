@@ -46,6 +46,7 @@ async function run() {
     assert.ok(picks >= 3 && picks <= 5, `비교안 ${picks}`);
     await page.locator('[data-rqpick="1"]').click();
     await page.locator('.rq-res h3', { hasText: '2안' }).waitFor();
+    assert.match(await page.locator('.rq-res').textContent(), /치 파손 한계 토크 [\d.]+ N·m \(베어링 한계 대비 [\d.]+배\)/);
     const gears = await page.locator('.rq-res table').nth(0).locator('tr').count(), bom = await page.locator('.rq-res table').nth(1).locator('tr').count();
     assert.ok(gears >= 7 && bom >= 10, `제원표 ${gears} · BOM ${bom}`);
     // 결과 엑셀
@@ -65,6 +66,26 @@ async function run() {
     await page.waitForFunction(() => PGDApp.view() === 'overview');
     assert.equal(await page.evaluate(() => PGDApp.state().D.outBearing.model), 'RU42');
     assert.match(await page.evaluate(() => PGDApp.state().D.name), /베어링 기준/);
+    const applied = await page.evaluate(() => PGDApp.state().D.req);
+    assert.ok(Math.abs(applied.Trated - 8350 * 41.5 / 2000 / 3) < 1e-9);
+    assert.equal(applied.Tpeak, 2 * applied.Trated);
+    assert.equal(applied.Temerg, applied.Tpeak);
+    await page.evaluate(() => {
+      const d = structuredClone(PGDApp.state().D);
+      Object.assign(d.outBearing, { dp: 40, C0: 5305 });
+      Object.assign(d.req, { Trated: 35.8, Tpeak: 2 * 106.1 / 3, Temerg: 106.1 });
+      localStorage.setItem('pgd-design-v1', JSON.stringify(d));
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.PGDApp?.state().D.req.Trated === 35.8);
+    await page.evaluate(() => {
+      const d = structuredClone(PGDApp.state().D);
+      Object.assign(d.req, { Trated: 106.1, Tpeak: 106.1, Temerg: 106.1 });
+      d.meta.request = { Trated: 106.1, kappa: 1, s0: 1 };
+      localStorage.setItem('pgd-design-v1', JSON.stringify(d));
+    });
+    await page.reload();
+    await page.waitForFunction(() => Math.abs(window.PGDApp?.state().D.req.Trated - 106.1 / 3) < 1e-9);
     assert.deepEqual(errors, []);
     console.log(`설계 의뢰 흐름: 제원표 ${gears - 1}행 · BOM ${bom - 1}행 · 결과 엑셀 · DB 저장 · 적용 ok`);
   } finally {
