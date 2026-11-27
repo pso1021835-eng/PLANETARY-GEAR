@@ -11,7 +11,7 @@
   const colorOut = (TH, r) => { if (TH.SRGBColorSpace && 'outputColorSpace' in r) r.outputColorSpace = TH.SRGBColorSpace; else r.outputEncoding = TH.sRGBEncoding; };
   const texSRGB = (TH, tx) => { if (TH.SRGBColorSpace && 'colorSpace' in tx) tx.colorSpace = TH.SRGBColorSpace; else tx.encoding = TH.sRGBEncoding; return tx; };
   // r152+ 기본 색 관리는 16진 색을 sRGB로 보고 선형 변환한다. r128의 색감을 유지하려면 끈다.
-  if (window.THREE?.ColorManagement && MODERN()) window.THREE.ColorManagement.enabled = false;
+  if (typeof window !== 'undefined' && window.THREE?.ColorManagement && MODERN()) window.THREE.ColorManagement.enabled = false;
   const STEEL = 7.85e-6, ALU = 2.7e-6;
   const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
