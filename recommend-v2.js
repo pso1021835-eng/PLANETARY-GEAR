@@ -19,7 +19,7 @@
   const gcd = (a, b) => b ? gcd(b, a % b) : a;
   const STEEL_RHO = 7850; // kg/m^3, 일반 합금강 밀도 (표준 물성)
 
-  const VERIFIED_BEARING_STATUS = new Set(['IKO 공식 확인']);
+  const VERIFIED_BEARING_STATUS = new Set(['IKO 공식 확인', 'THK 공식 확인']);
 
   const RULE = {
     mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0],   // 호브 가공 가능 모듈 (사용자 Q15)

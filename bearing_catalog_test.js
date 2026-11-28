@@ -2,11 +2,19 @@
 const E = require('./engine.js');
 require('./viewer3d.js');
 const B = require('./bearings.js');
+const V2 = require('./recommend-v2.js');
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok  ' : 'FAIL') + ' ' + m); if (!c) fails++; };
 const L = B.crossRoller;
 ok(L.length >= 100, `형번 ${L.length}개`);
 ok(L.filter(b => b.maker === 'IKO').every(b => b.status === 'IKO 공식 확인' && b.rSrc === '카탈로그' && b.rIn > 0 && b.rOut > 0), 'IKO 전 형번 공식 치수표 · 실제 r min');
+const thinTHK = L.filter(b => b.maker === 'THK' && ['RA', 'RAU'].includes(b.series));
+ok(thinTHK.length === 23 && thinTHK.every(b => V2.isVerifiedBearing(b) && b.D <= 120 && /THK 515-1E A18-3[123]/.test(b.source)), 'THK RA 6개·RAU 17개 공식 확인');
+const thk6005 = thinTHK.find(b => b.model === 'RAU6005');
+ok(thk6005?.C === 2630 && thk6005.C0 === 4090 && thk6005.dp === 64.7, 'THK RAU6005: C 2,630 N · C0 4,090 N · dp 64.7 mm');
+const thk10008 = thinTHK.find(b => b.model === 'RAU10008');
+ok(thk10008?.C === 7150 && thk10008.C0 === 13900 && thk10008.dp === 107 &&
+  Math.abs(V2.evaluateBearingLimits(thk10008, {}).M0 - 743.65) < 1e-8, 'THK RAU10008: C/C0/dp 및 정적 허용모멘트 743.65 N·m');
 ok(L.find(b => b.model === 'CRBC3010').C < L.find(b => b.model === 'CRB3010').C, 'CRBC(케이지) < CRB(총롤러) 정격');
 ok(new Set(L.map(b => b.model)).size === L.length, '형번 중복 없음');
 ok(L.every(b => ['THK', 'IKO'].includes(b.maker)), '제조사 THK · IKO');
