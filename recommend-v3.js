@@ -69,7 +69,8 @@
     const sum = a.m + b.m;
     if (role.module === 'same') return a.m === b.m ? 0 : 1;
     if (role.module === 'small') return sum;
-    return -sum;
+    // 고토크(사용자 2026-11-28): 2단 여유 확보가 목적 → 2단은 큰 모듈부터, 1단은 작은 모듈부터
+    return -b.m * 10 + a.m;
   }
 
   function screenKey(roleId, role, p) {
@@ -80,7 +81,9 @@
   }
   const cmpKey = (x, y) => { for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return x[k] < y[k] ? -1 : 1; return 0; };
 
-  function screen(rows, spec, T, roleId, keep = RULE.screenKeep) {
+  const ringDaOf = r => r.m / Math.cos(r.beta * RAD) * r.zr + (2 * r.xr - 2) * r.m;
+
+  function screen(rows, spec, T, roleId, keep = RULE.screenKeep, minBore = 0) {
     const role = ROLES[roleId];
     const ODmax = spec.OD * role.env[1], Hmax = spec.H * role.env[1];
     const need = T * (1 + role.margin[0]) * 1.02;           // 정밀 재검증 전 2% 여유 (가정값)
@@ -96,6 +99,9 @@
         if (Math.abs(iTot - spec.ratio) / spec.ratio > RULE.ratioTol + 1e-9) continue;
         for (const b of list) {
           if (b.beta !== a.beta) continue;
+          if (a.OD > b.OD + 0.05) continue;
+          if (minBore + 1.2 > ringDaOf(b) - 0.6) continue;          // 출력 베어링 보스가 2단 링 안에 들어갈 수 없음
+          //                        // 1단 링 외경 ≤ 2단 (사용자: 1단이 2단보다 커지면 안 됨)
           const shared = a.m === b.m && a.zr === b.zr;
           if (role.ring === 'shared' && !shared && roleId === 'standard') { /* 분리도 후순위 허용 */ }
           const w = sizeWidths(a, b, need, role.split);
@@ -129,7 +135,8 @@
     const est = b => Math.max(b.b.D, ringOD);
     // 최대 외경 = 링기어 림 외경(사용자 규칙), 베어링은 D < 역할 외경 상한 안에서 링 외경에 가까운 것부터 (과대 베어링 방지)
     const inWin = b => b.b.D <= ODhi + 0.05 ? 0 : 1;
-    const sizeKey = b => Math.abs(b.b.D - ringOD) + (b.b.D < ringOD ? 0 : 0.5);
+    // 고토크: 외경 상한 안에서 가장 큰 베어링부터 (사용자: 고토크 베어링이 작음)
+    const sizeKey = b => roleId === 'high' ? -b.b.D : Math.abs(b.b.D - ringOD) + (b.b.D < ringOD ? 0 : 0.5);
     return list.slice().sort((x, y) => inWin(x) - inWin(y) || tier(x) - tier(y) || sizeKey(x) - sizeKey(y) || x.b.B - y.b.B);
   }
 
@@ -170,17 +177,21 @@
       const ODlo = spec.OD * role.env[0], ODhi = spec.OD * role.env[1];
       const Hlo = spec.H * role.env[0], Hhi = spec.H * role.env[1];
       const capLo = T * (1 + role.margin[0]), capHi = T * (1 + role.margin[1]);
-      const pairs = screen(rows, spec, T, roleId, opt.exhaustive ? RULE.screenKeep * 4 : RULE.screenKeep);
-      tried[roleId] = { screened: pairs.length, evaluated: 0 };
       const req = Object.assign(clone(baseDesign.req), { Dmax: ODhi, Lmax: Hhi });
       const brgAll = bearings.filter(b => b.C0 > 0 && V2.bearingSupplyTier(b) <= 5 && b.D < ODhi - 1e-9 &&
         (!(spec.hollow > 0) || b.d >= spec.hollow - 1e-9))
         .map(b => ({ b, lim: V2.evaluateBearingLimits(b, req) })).filter(x => x.lim.extOk);
+      const minBore = brgAll.length ? Math.min(...brgAll.map(x => x.b.d)) : Infinity;
+      const pairs = screen(rows, spec, T, roleId, opt.exhaustive ? RULE.screenKeep * 4 : RULE.screenKeep, minBore);
+      tried[roleId] = { screened: pairs.length, evaluated: 0 };
       const ok = [];
       for (const p of pairs) {
         if (opt.signal?.aborted) throw opt.signal.reason || new Error('취소');
         const ringOD = Math.max(p.a.OD, p.b.OD);
-        const brgs = bearingOrder(roleId, brgAll, ringOD, V2, ODlo, ODhi, spec.OD).slice(0, RULE.bearingTries);
+        // 출력 캐리어 보스(=베어링 내경)+1.2는 캐리어 몸통 안 → 몸통은 2단 링 이끝원 안 (캐리어가 링과 겹치거나 유성 창이 뚫리는 형상 오류 방지)
+        const ringDa2 = ringDaOf(p.b);
+        const brgFit = brgAll.filter(x => x.b.d + 1.2 <= ringDa2 - 0.6);
+        const brgs = bearingOrder(roleId, brgFit, ringOD, V2, ODlo, ODhi, spec.OD).slice(0, RULE.bearingTries);
         for (const bE of brgs) {
           const cand = {
             beta: p.a.beta, type: p.type, bearing: bE.b, lim: bE.lim,
@@ -205,7 +216,8 @@
           if (!row?.ok) continue;
           const inWin = row.fullyFeasible && row.cap >= capLo - 1e-6 && row.cap <= capHi + 1e-6 &&
             (RULE.odLower ? ringODof(row) >= ODlo - 0.05 : true) && ringODof(row) <= ODhi + 0.05 && (RULE.hLower ? row.H >= Hlo - 0.05 : true) && row.H <= Hhi + 0.05 &&
-            row.cap > floorCap && row.mass >= floorMass;
+            row.cap > floorCap && row.mass >= floorMass &&
+            !row.R.ctx.stages.some(st => (st.carrier?.warnings || []).some(w => w.includes('링 이끝 내경')));  // 캐리어-링 간섭 형상 제외
           if (inWin) { ok.push({ ...row, screen: p }); break; }
         }
         done++;

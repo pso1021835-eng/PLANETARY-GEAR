@@ -37,7 +37,7 @@ function base(T, i, OD, H) {
     assert.ok(Math.abs(r.b0 - 10 * r.m) < 1e-9, 'DB 치폭 = 10·m');
   }
 
-  for (const [T, i, OD, H] of [[15, 20, 66, 35], [20, 16, 90, 55], [20, 22.5, 90, 55]]) {
+  for (const [T, i, OD, H] of [[15, 20, 66, 35], [20, 16, 90, 55], [20, 22.5, 90, 55], [20, 25, 90, 55]]) {
     const tag = `${T}/${i}/Ø${OD}/${H}`;
     const t0 = Date.now();
     const res = await V3.run(base(T, i, OD, H), { ratio: i, OD, H, hollow: null }, env);
@@ -56,6 +56,11 @@ function base(T, i, OD, H) {
       r.stages.forEach(s => assert.ok(s.b >= 10 * s.m - 1e-9 && s.R <= 130, `${tag} b≥10m · Zr≤130`));
       if (r.roleId === 'light') assert.equal(r.stages[0].n, 3, `${tag} 경량 1단 유성 3개`);
       assert.ok(r.grade5 && r.grade5.cap >= r.cap - 1e-9, `${tag} ${r.roleId} 5급 향상 포인트`);
+      assert.ok(!r.R.ctx.stages.some(st => (st.carrier?.warnings || []).some(w => w.includes('링 이끝 내경'))), `${tag} ${r.roleId} 캐리어가 링 안에 들어감`);
+      assert.ok(r.bearing.d + 1.2 < r.R.ctx.stages[1].geo.parts[2].da, `${tag} ${r.roleId} 베어링 보스 < 2단 링 이끝원`);
+      const rimOD = r.R.ctx.stages.map(st => st.geo.rims[2].diameter);
+      assert.ok(rimOD[0] <= rimOD[1] + 0.05, `${tag} ${r.roleId} 1단 링 외경 ≤ 2단 ${rimOD}`);
+      if (r.roleId === 'high') assert.ok(r.stages[1].m >= r.stages[0].m, `${tag} 고토크 2단 모듈 ≥ 1단`);
     }
     if (by.light && by.standard) assert.ok(by.light.mass < by.standard.mass && by.light.cap < by.standard.cap, `${tag} 일관성: 경량 < 표준`);
     if (by.standard && by.high) assert.ok(by.standard.cap < by.high.cap && by.standard.mass < by.high.mass, `${tag} 일관성: 표준 < 고토크`);
