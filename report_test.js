@@ -5,6 +5,7 @@ const E = require('./engine.js');
 globalThis.PGD = E;
 require('./viewer3d.js');
 require('./drawings.js');
+require('./recommend-v2.js');
 const S = require('./storage.js');
 const REP = require('./report.js');
 
@@ -27,14 +28,30 @@ function checkCase(label, D, expectConfig) {
   const expectedMargin = ((R.reducerCap / D.req.Trated) - 1) * 100;
   assert.ok(Math.abs(snap.kpi.marginPct - expectedMargin) < 1e-12, `${label}: 여유율 일치`);
 
-  // 3) 판정 항목 전수 일치 + 근사 배지 확인
-  assert.equal(snap.verdict.length, R.verdict.length, `${label}: 판정 항목 수 100% 일치`);
-  snap.verdict.forEach((sv, idx) => {
-    const rv = R.verdict[idx];
-    assert.equal(sv.label, rv.k);
-    if (Number.isFinite(rv.value)) assert.equal(sv.value, rv.value);
-    if (Number.isFinite(rv.target)) assert.equal(sv.target, rv.target);
-  });
+  // 3) 엔진 판정을 보존하고 토크 기준 B에서 바뀐 항목을 실제 계산값으로 재판정
+  assert.equal(snap.verdict.length, R.verdict.length + 1);
+  const byId = id => snap.verdict.find(v => v.id === id);
+  for (const rv of R.verdict) {
+    if (['비상 토크 정적 안전율', '출력 베어링 정적 s0 (최저)'].includes(rv.id)) continue;
+    const sv = byId(rv.id);
+    assert.equal(sv.value, rv.value);
+    assert.equal(sv.target, rv.target);
+  }
+  const root = byId('gear-emergency-root'), rated = byId('out-bearing-rated-fs'), emergency = byId('out-bearing-emergency-fs');
+  assert.equal(root.value, Math.min(...R.emerg.rows.map(r => r.SF)));
+  assert.equal(root.target, 1);
+  assert.equal(root.ok, root.value >= 1);
+  const { C0, dp, ext } = R.outBearing;
+  assert.equal(rated.value, C0 / (ext.Fr + 2000 * ext.M / dp + .44 * ext.Fa));
+  assert.equal(rated.target, Math.max(3, D.req.s0));
+  assert.equal(rated.ok, rated.value >= rated.target);
+  assert.equal(emergency.value, R.outBearing.s0emerg);
+  assert.equal(emergency.target, 1);
+  assert.equal(emergency.ok, emergency.value >= 1);
+  assert.equal(snap.kpi.bearingM0, C0 * dp / 2000);
+  assert.ok(snap.modPriority);
+  assert.equal(snap.hasShift, R.ctx.stages.some(s => s.geo.parts.some(p => Math.abs(p.x) > 1e-4)));
+  assert.deepEqual(snap.ratedFactors.map(s => [s.kg, s.kv]), R.rated.stages.map(s => [s.Kg, s.meshK.map(m => m.Kv)]));
   assert.ok(snap.verdict.some(v => v.approx && /효율/.test(v.label)), `${label}: 효율 근사 배지 확인`);
 
   // 4) 보류 사유 및 가정값 목록 존재
@@ -66,6 +83,9 @@ function checkCase(label, D, expectConfig) {
 
   // 7) HTML 렌더링 무결성 (NaN / undefined 노출 금지)
   const html = REP.renderHTML(snap, { D, R, PGDDraw: globalThis.PGDDraw });
+  assert.match(html, /KISSsoft 방식 · 정격 Kv 포함/);
+  assert.match(html, /Kγ .*AGMA 6123-C16 표 7 Level 1/);
+  assert.doesNotMatch(html, /한계\(베어링\)/);
   assert.ok(html.includes(snap.meta.name));
   assert.ok(html.includes('2D 도면 ↔ 제원표 정합'));
   assert.ok(!/>undefined</.test(html), `${label}: HTML undefined 미노출`);
@@ -103,6 +123,10 @@ async function main() {
   const lockedHtml = REP.renderHTML(s1Locked, { D: editedD1, R: editedR1, PGDDraw: globalThis.PGDDraw });
   assert.ok(lockedHtml.includes('data-rep-draft-note'), '미저장 변경 안내 배너 포함');
   assert.ok(lockedHtml.includes('>9.0<'), 'HTML에 확정본 9.0 표시');
+  const oldRated = { ...s1Locked, kpi: { ...s1Locked.kpi, requestRated: 8 } };
+  const legacyHtml = REP.renderHTML(oldRated);
+  assert.match(legacyHtml, /허용 정격 \/ 저장 정격/);
+  assert.match(legacyHtml, /의뢰 8\.0 N·m/);
 
   // Suite 2: 2단 링 공유 (RH065 템플릿)
   const d2 = E.templateDesign();

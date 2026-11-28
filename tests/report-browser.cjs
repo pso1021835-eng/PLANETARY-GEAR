@@ -42,6 +42,12 @@ function serve() {
     // 1) 설계 DB에서 Rev 1 저장 및 확정 잠금
     await page.goto(base + '/#db');
     await page.waitForFunction(() => window.PGDApp && window.PGDStorage && window.PGDReport, null, { timeout: 30000 });
+    await page.evaluate(() => {
+      const D = structuredClone(window.PGDApp.state().D);
+      Object.assign(D.req, { Trated: 20, Tpeak: 40, Temerg: 60 });
+      localStorage.setItem('pgd-design-v1', JSON.stringify(D));
+    });
+    await page.reload();
     await page.click('#dbSave2');
     await page.waitForSelector('[data-dblock]');
     await page.click('[data-dblock]');
@@ -82,6 +88,13 @@ function serve() {
     assert.match(check.lockText, /Rev 1 · 확정 잠금/, '개정·확정 잠금 배지 일치');
     assert.match(check.verText, /ISO 6336:2019/, '계산 버전 표시');
     assert.match(check.drawChk, /일치/, '2D 도면↔제원표 정합 일치');
+    assert.match(await page.textContent('[data-rep-torques]'), /피크 40\.0 · 비상 60\.0 N·m/);
+    assert.match(await page.textContent('[data-rep-design-method]'), /모듈 [123]순위.*(?:무전위|전위 적용).*Kγ.*Kv.*AGMA 6123-C16/);
+    assert.match(await page.textContent('[data-rep-bearing-m0]'), /기울임 M0 참고/);
+    assert.equal((await page.locator('[data-rep-v="gear-emergency-root"] td').nth(2).textContent()).trim(), '1.00');
+    assert.equal((await page.locator('[data-rep-v="out-bearing-rated-fs"] td').nth(2).textContent()).trim(), '3.00');
+    assert.equal((await page.locator('[data-rep-v="out-bearing-emergency-fs"] td').nth(2).textContent()).trim(), '1.00');
+    assert.doesNotMatch(await page.textContent('.rep-page1'), /한계\(베어링\)/);
     assert.equal(check.gearRowCount, check.expectedGears, '기어 제원표 행 수 일치');
     assert.ok(check.drawSvgCount >= 3, '2D 부품 SVG 도면 렌더링 확인');
 

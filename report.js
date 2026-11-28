@@ -159,6 +159,36 @@
     return JSON.stringify(pick);
   }
 
+  function criterionVerdicts(D, R) {
+    const ob = R.outBearing;
+    const ext = ob?.ext;
+    const hasBearing = !ob?.invalid && ext && ob.C0 > 0 && ob.dp > 0;
+    const p0 = hasBearing ? ext.Fr + 2000 * ext.M / ob.dp + .44 * ext.Fa : NaN;
+    const emergencyRows = R.emerg?.rows || [];
+    const root = emergencyRows.reduce((worst, row) => !worst || row.SF < worst.SF ? row : worst, null);
+    const rootSafety = emergencyRows.every(row => typeof row.SF === 'number' && !Number.isNaN(row.SF)) ? root?.SF : NaN;
+    const check = (id, k, value, target, note, valid = true) => {
+      const na = !valid || typeof value !== 'number' || Number.isNaN(value);
+      return { id, k, value, target, ok: !na && value >= target, na, note };
+    };
+    const rated = check('out-bearing-rated-fs', '출력 베어링 정격 fs', ob?.C0 / p0,
+      Math.max(3, Number(D.req?.s0) || 0), hasBearing ? `정격 P₀ ${f(p0, 1)} N` : '출력 베어링 정정격·외력 확인', !!hasBearing);
+    const emergency = check('out-bearing-emergency-fs', '출력 베어링 비상 fs', ob?.s0emerg, 1,
+      hasBearing ? `${f(D.req?.Temerg, 1)} N·m 비상 외력` : '출력 베어링 정정격·외력 확인', !!hasBearing);
+    const rootCheck = check('gear-emergency-root', '비상 토크 치근 SF', rootSafety, 1,
+      root ? `${f(D.req?.Temerg, 1)} N·m · ${root.stage}단 ${root.mesh} ${root.partName}` : '비상 치근 평가 없음', D.req?.Temerg > 0);
+    const labels = {
+      '정격 토크 · 목표 수명 (기어)': '정격 피로 · 목표 수명 (기어)',
+      '피크 토크 정적 안전율': '피크 토크 정적 안전율 (기어)',
+    };
+    return (R.verdict || []).flatMap(v => {
+      const id = v.id || v.k;
+      if (id === '비상 토크 정적 안전율') return [rootCheck];
+      if (id === '출력 베어링 정적 s0 (최저)') return [rated, emergency];
+      return [labels[id] ? { ...v, k: labels[id] } : v];
+    });
+  }
+
   function buildSnapshot(D, R, opts = {}) {
     const E = opts.PGD || root.PGD;
     const C = opts.PGDChecks || root.PGDChecks;
@@ -194,7 +224,8 @@
       lockedAt: stored?.lockedAt || null,
       hasUnsavedDraftDiff,
       calcVersion: CALC_VERSION,
-      basis: srcR?.ctx?.basis === 'ideal' ? '이론 (오차 0, 옵션)' : 'ISO 6336:2019 (KISSsoft 방식)',
+      basis: ({ ideal: '이론 (오차 0)', tolerance: 'ISO 6336:2019 (공차 한계)',
+        iso: 'ISO 6336:2019 (KISSsoft 방식 · 정격 Kv 포함)' })[srcR?.ctx?.basis] || '—',
       generatedAt: opts.now || new Date().toISOString(),
     };
 
@@ -232,11 +263,11 @@
     const Trated = srcD.req?.Trated;
     const reducerCap = srcR.reducerCap;
     const ob = srcD.outBearing;
-    const bearingLimitNm = (ob?.C0 > 0 && ob?.dp > 0) ? ob.C0 * ob.dp / (2000 * Math.max(1, srcD.req?.s0 || 1)) : NaN;
+    const bearingM0 = (ob?.C0 > 0 && ob?.dp > 0) ? ob.C0 * ob.dp / 2000 : NaN;
     const marginNm = fin(reducerCap) && fin(Trated) ? reducerCap - Trated : NaN;
     const marginPct = fin(reducerCap) && fin(Trated) && Trated > 0 ? ((reducerCap / Trated) - 1) * 100 : NaN;
 
-    const verdict = (srcR.verdict || []).map(v => {
+    const verdict = criterionVerdicts(srcD, srcR).map(v => {
       const isNa = !!(v.na || typeof v.ok !== 'boolean' || Number.isNaN(v.value));
       const state = isNa ? 'na' : v.ok ? 'pass' : 'fail';
       return {
@@ -267,6 +298,13 @@
       .map(r => ({ group: r.group, item: r.item, value: String(r.value ?? ''), basis: r.basis || '' }));
 
     const gearSpec = buildGearSpec(srcD, srcR);
+    const priority = opts.PGDRecommendV2 || root.PGDRecommendV2;
+    const stageSettings = (srcR.ctx?.stages || []).map(({ st }) => st);
+    const modPriority = stageSettings.length && priority ? priority.modTierLabel(priority.designModTier(stageSettings)) : null;
+    const ratedFactors = (srcR.rated?.stages || []).map(s => ({
+      stage: s.i + 1, kg: s.Kg, kgSource: s.KgNote || s.KgSrc,
+      kv: (s.meshK || []).map(m => m.Kv),
+    }));
     const drawingCheck = verifyDrawingConsistency(srcD, srcR, gearSpec, PGD3D, PGDDraw);
     if (!drawingCheck.ok && drawingCheck.mismatches.length) {
       holdReasons.push({ kind: 'draw', id: 'drawing', text: `2D 도면↔제원표 불일치 ${drawingCheck.mismatches.length}건` });
@@ -289,12 +327,13 @@
         L: Ltot,
         massG,
         Trated,
+        requestRated: srcD.req?.reqInput,
         Tpeak: srcD.req?.Tpeak,
         Temerg: srcD.req?.Temerg,
         rpm: srcD.req?.rpm,
         lifeH: srcD.req?.lifeH,
         reducerCap,
-        bearingLimitNm,
+        bearingM0,
         capacityLife: srcR.capacityLife,
         staticCap: srcR.staticCap,
         marginNm,
@@ -305,6 +344,9 @@
         outBearing: srcD.outBearing?.name || '—',
       },
       verdict,
+      ratedFactors,
+      modPriority,
+      hasShift: gearSpec.some(g => Math.abs(g.x) > 1e-4),
       holdReasons,
       assumptions,
       backdrive: E?.backdrive?.(srcD, { ctx: srcR.ctx }),
@@ -362,6 +404,11 @@
     }
 
     const k = snap.kpi;
+    const legacyRated = fin(k.requestRated) && k.requestRated > 0 && Math.abs(k.Trated - k.requestRated) > .005;
+    const specified = (value, factor) => fin(value) && fin(k.Trated) && Math.abs(value - k.Trated * factor) > .005 ? ' (지정)' : '';
+    const setup = [snap.modPriority, snap.hasShift ? '전위 적용' : '무전위'].filter(Boolean).join(' · ');
+    const factors = snap.ratedFactors || [];
+    const factorSource = [...new Set(factors.map(s => s.kgSource).filter(Boolean))].join(' / ');
     const marginCls = fin(k.marginPct) ? (k.marginPct >= 0 ? 'good' : 'bad') : '';
     const marginStr = fin(k.marginPct) ? `${k.marginPct >= 0 ? '+' : ''}${k.marginPct.toFixed(1)}% (${k.marginNm >= 0 ? '+' : ''}${f(k.marginNm, 1)} N·m)` : '—';
     const drawCls = snap.drawingCheck.ok ? 'good' : 'bad';
@@ -420,10 +467,11 @@
 
         <div class="rep-kpis">
           <div class="rep-kpi"><span class="note">감속비 · 외형 · 질량</span><b data-rep-ratio>${f(k.ratio, 3)} : 1</b><small class="note">${fin(k.OD) ? `Ø${f(k.OD, 1)} × ${f(k.L, 1)} mm` : '—'}${fin(k.massG) ? ` · ${Math.round(k.massG)} g` : ''}</small></div>
-          <div class="rep-kpi"><span class="note">허용 정격 / 요구 정격</span><b><span data-rep-cap>${f(k.reducerCap, 2)}</span> / <span data-rep-req>${f(k.Trated, 1)}</span> N·m</b><small class="${marginCls}" data-rep-margin>여유율 ${esc(marginStr)}${fin(k.bearingLimitNm) ? ` · 한계(베어링) ${f(k.bearingLimitNm, 1)} N·m` : ''}</small></div>
-          <div class="rep-kpi"><span class="note">지배 부품 (한계 결정)</span><b data-rep-gov>${esc(k.governing)}</b><small class="note">피크 ${f(k.Tpeak, 1)} · 비상 ${f(k.Temerg, 1)} N·m · ${f(k.rpm, 0)} rpm · ${f(k.lifeH, 0)} h</small></div>
-          <div class="rep-kpi"><span class="note">출력 베어링 · 효율 · 백래시</span><b>${esc(k.outBearing)}</b><small class="note">효율 ${f(k.effPct, 1)}% <span class="tag">근사</span> · 백래시 ${f(k.backlashArcmin, 1)}′ <span class="tag">근사</span></small></div>
+          <div class="rep-kpi"><span class="note">허용 정격 / ${legacyRated ? '저장 정격' : '요구 정격(의뢰)'}</span><b><span data-rep-cap>${f(k.reducerCap, 2)}</span> / <span data-rep-req>${f(k.Trated, 1)}</span> N·m</b><small class="${marginCls}" data-rep-margin>여유율 ${esc(marginStr)}${legacyRated ? ` · 의뢰 ${f(k.requestRated, 1)} N·m` : ''}</small></div>
+          <div class="rep-kpi"><span class="note">지배 부품</span><b data-rep-gov>${esc(k.governing)}</b><small class="note" data-rep-torques title="D009 토크 기준 B · 사용자 결정">피크 ${f(k.Tpeak, 1)}${specified(k.Tpeak, 2)} · 비상 ${f(k.Temerg, 1)}${specified(k.Temerg, 3)} N·m<br>기본 ×2 / ×3 · ${f(k.rpm, 0)} rpm · ${f(k.lifeH, 0)} h</small></div>
+          <div class="rep-kpi"><span class="note">출력 베어링</span><b>${esc(k.outBearing)}</b><small class="note" data-rep-bearing-m0>기울임 M0 참고 ${f(k.bearingM0, 1)} N·m</small></div>
         </div>
+        <p class="rep-meta note" data-rep-design-method>${esc(setup)}${factors.length ? ` · ${factors.map(s => `${s.stage}단 Kγ ${f(s.kg, 3)} · Kv ${s.kv.map(v => f(v, 3)).join('/')}`).join(' / ')}${factorSource ? ` · ${esc(factorSource)}` : ''}` : ''}</p>
 
         <h3>항목별 합불 판정 (정격 · 피크 · 정지 · 비상 · 베어링 · 핀)</h3>
         <div class="scroll"><table class="rep-tbl rep-verdict-tbl">
