@@ -454,9 +454,13 @@
     const tag = (r, roleId, title) => ({ ...r, roleId, role: title + ' (i=' + r.ratio.toFixed(1) + ')', marginPct: null, grade5: grade5Of(r, r.cap, env.E) });
     const recs = [];
     if (all.length) {
-      const light = all.slice().sort((x, y) => x.mass - y.mass)[0];
+      // 가장 가벼움 = 최소 질량 +5% 이내에서 정격이 가장 큰 안 (거의 같은 무게에 훨씬 센 안이 있으면 그쪽)
+      const minMass = Math.min(...all.map(r => r.mass));
+      const light = all.filter(r => r.mass <= minMass * 1.05).sort((x, y) => y.cap - x.cap)[0];
       const high = all[0];
-      const mid = all.filter(r => r !== light && r !== high).sort((x, y) => Math.abs(x.cap - (light.cap + high.cap) / 2) - Math.abs(y.cap - (light.cap + high.cap) / 2))[0];
+      // 중간 = 정격이 경량과 최강 사이이고 질량도 그 사이인 안 중 무게 대비 토크가 좋은 안 (가벼움 < 중간 < 셈 일관성)
+      const mids = all.filter(r => r !== light && r !== high && r.cap > light.cap && r.cap < high.cap && r.mass >= light.mass && r.mass <= high.mass);
+      const mid = mids.sort((x, y) => y.cap / y.mass - x.cap / x.mass)[0];
       recs.push(...[mid && tag(mid, 'standard', '탐색 · 중간'), tag(light, 'light', '탐색 · 가장 가벼움'), high !== light && tag(high, 'high', '탐색 · 가장 셈')].filter(Boolean));
     }
     const used = new Set(recs.map(r => r.gearKey + '|' + r.bs.join('/')));
