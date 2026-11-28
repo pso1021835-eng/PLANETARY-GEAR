@@ -166,7 +166,7 @@
           <label class="f">중공 지름 (mm)<input id="spH" type="number" step="any" min="0" value="${esc(inp.hollow)}" placeholder="빈칸=자동 · 0=중실"></label>
           <div class="sp-btn-col">
             <button class="btn primary" id="spGo" type="button" ${S.busy ? 'disabled' : ''}>${S.busy ? '계산 중…' : '추천 제원 찾기'}</button>
-            ${S.busy ? '<button class="btn" id="spCancel" type="button">취소</button>' : ''}
+            ${S.busy ? '<button class="btn" id="spCancel" type="button">취소</button>' : '<button class="btn" id="spGoAll" type="button" title="후보를 줄이지 않고 모든 조합을 평가해 더 가벼운·더 강한 안을 찾습니다 (느림)">전체 조합 탐색</button>'}
           </div>
         </div>
         ${S.busy && S.prog ? `<p class="note" id="spProg" style="margin:8px 0 0">${esc(S.prog)}</p>` : ''}
@@ -216,9 +216,9 @@
     } catch (_) { }
   }
 
-  async function runRecommend(hooks) {
+  async function runRecommend(hooks, exhaustive = false) {
     if (S.busy) return;
-    S.busy = true; S.msg = ''; S.prog = '후보 탐색 중…';
+    S.busy = true; S.msg = ''; S.prog = exhaustive ? '전체 조합 탐색 중… (수십 초 걸릴 수 있음)' : '후보 탐색 중…';
     S.missingRoles = []; S.separateComparison = null; S.improvements = [];
     hooks.render();
     const { E, C, PG } = hooks.env();
@@ -249,7 +249,7 @@
     };
     if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
       try {
-        const w = new Worker('recommend-worker.js?v=grade5-1');
+        const w = new Worker('recommend-worker.js?v=t32-1');
         S.worker = w;
         w.onmessage = ({ data }) => {
           if (data.progress) {
@@ -261,13 +261,13 @@
           else if (data.error) { w.terminate(); S.busy = false; S.prog = ''; S.msg = '계산 오류: ' + data.error; hooks.render(); }
         };
         w.onerror = () => { w.terminate(); S.worker = null; fallbackRun(); };
-        w.postMessage({ design: D, spec });
+        w.postMessage({ design: D, spec, exhaustive });
         return;
       } catch (_) { }
     }
     async function fallbackRun() {
       try {
-        const res = await root.PGDRecommendV2.run(D, spec, { E, C, PG, bearings: root.PGDBearings.crossRoller });
+        const res = await root.PGDRecommendV2.run(D, spec, { E, C, PG, bearings: root.PGDBearings.crossRoller }, { exhaustive });
         finish(res);
       } catch (e) { S.busy = false; S.prog = ''; S.msg = '계산 오류: ' + e.message; hooks.render(); }
     }
@@ -288,6 +288,8 @@
     });
     const goBtn = m.querySelector('#spGo');
     if (goBtn) goBtn.onclick = () => { readInputs(); runRecommend(hooks); };
+    const allBtn = m.querySelector('#spGoAll');
+    if (allBtn) allBtn.onclick = () => { readInputs(); runRecommend(hooks, true); };
     const cancelBtn = m.querySelector('#spCancel');
     if (cancelBtn) cancelBtn.onclick = () => {
       if (S.worker) { S.worker.terminate(); S.worker = null; }

@@ -99,6 +99,17 @@ async function checkGearSpecs(page, count, sharing) {
     assert.equal(standard.rated, 20);
     assert.ok(standard.fullyFeasible && standard.H <= 55.05 && standard.cap >= 20 && standard.lifeOK, '유성 3개가 길이·정격·수명 요구 충족');
     assert.equal(await page.locator('[data-sp-pick="0"] .sp-role').textContent(), '표준 균형 (n=3)');
+    // T32: 전체 조합 탐색 버튼 → 완료 후 경량안 질량 ≤ 빠른 탐색 경량안
+    const fastLight = standard.masses[1];
+    await page.click('#spGoAll');
+    await page.waitForSelector('#spCancel', { timeout: 5000 });
+    await page.waitForSelector('#spGoAll', { timeout: 120000 });
+    const allRes = await page.evaluate(() => window.PGDSimpleUI.state().recs.map(r => ({ id: r.roleId, mass: r.mass, cap: r.cap })));
+    const allLight = allRes.find(r => r.id === 'light');
+    assert.ok(allLight && allLight.mass <= fastLight + 1e-9, 'T32 전체 조합 탐색 경량안 질량 <= 빠른 탐색 ' + JSON.stringify([allLight, fastLight]));
+    console.log('T32 exhaustive light', allLight.mass, 'fast', fastLight);
+    await page.click('#spGo');
+    await page.waitForSelector('[data-sp-missing="high"]', { timeout: 25000 });
     const brg3d = await page.evaluate(() => {
       const v = window.PGDSimpleUI.state().view3d;
       const lbl = (document.querySelector('[data-sp-brg-label]')?.textContent || '').trim();

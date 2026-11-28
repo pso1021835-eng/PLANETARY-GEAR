@@ -2220,7 +2220,7 @@ function runRecV2(design, spec, opt) {
   const { signal, onProgress } = opt;
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(signal.reason); return; }
-    const worker = new Worker('recommend-worker.js?v=grade5-1');
+    const worker = new Worker('recommend-worker.js?v=t32-1');
     const finish = (callback, value) => {
       signal.removeEventListener('abort', abort);
       worker.terminate();
@@ -2234,13 +2234,13 @@ function runRecV2(design, spec, opt) {
       else finish(resolve, data.result);
     };
     worker.onerror = event => finish(reject, new Error(event.message || '추천 계산 작업을 불러오지 못했습니다.'));
-    try { worker.postMessage({ design, spec }); }
+    try { worker.postMessage({ design, spec, exhaustive: !!opt.exhaustive }); }
     catch (error) { finish(reject, error); }
   });
 }
 $('#recGo').onclick = async () => {
   const num = id => +$('#' + id).value, out = $('#recOut');
-  const engineMode = $('#rEngine')?.value || 'v2';
+  const engineSel = $('#rEngine')?.value || 'v2', exhaustive = engineSel === 'v2x', engineMode = exhaustive ? 'v2' : engineSel;
   const mods = [...new Set($('#rMods').value.split(/[\s,;/]+/).map(Number).filter(x => x > 0))].sort((a, b) => a - b);
   const ns = [...$('#rNs').querySelectorAll('input:checked')].map(x => +x.value);
   const ns2 = [...$('#rNs2').querySelectorAll('input:checked')].map(x => +x.value);
@@ -2287,7 +2287,7 @@ $('#recGo').onclick = async () => {
         ratio: spec.ratio, OD: spec.OD, H: spec.H, hollow: spec.hollow, mods: spec.mods, betas: spec.betas,
         modes: spec.modes, relaxInteger: relaxRatio, ratioTolPct: relaxRatio ? Math.min(1, spec.ratioTolPct > 0 ? +spec.ratioTolPct : 1) : 0,
       }, {
-        signal: ac.signal,
+        signal: ac.signal, exhaustive,
         onProgress: ev => setProg(`${phaseLabel[ev.phase] || ev.phase}… ${ev.done}/${ev.total} (${ev.pct}%)`, ev.pct),
       });
     } catch (e) {
