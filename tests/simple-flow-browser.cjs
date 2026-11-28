@@ -21,6 +21,34 @@ function serve() {
   return new Promise(r => server.listen(0, '127.0.0.1', () => r(server)));
 }
 
+async function checkGearSpecs(page, count, sharing) {
+  const panel = page.getByRole('region', { name: '기어 제원', exact: true });
+  await panel.waitFor();
+  assert.equal(await panel.getByRole('table').count(), count, '단 수에 맞는 치수표');
+  assert.equal(await panel.locator('input, select, textarea, [contenteditable]').count(), 0, '제원 패널은 읽기 전용');
+  const { labels, fields, dimensions, expected, ratio, shared } = await panel.evaluate(el => {
+    const { D, R } = window.PGDApp.state();
+    const read = node => [...node.children].map(n => n.textContent.trim());
+    return {
+      labels: read(el.querySelector(':scope > dl')).map(text => text.replace(/^(링기어 공유|총 감속비)/, '')),
+      fields: [...el.querySelectorAll('.sp-spec-stage dd')].map(n => n.textContent.trim()),
+      dimensions: [...el.querySelectorAll('tbody')].map(body => [...body.rows].map(read)),
+      expected: R.ctx.stages.map(({ st, geo }) => ({
+        fields: [`${st.beta.toFixed(2)}°`, `${st.m.toFixed(3)} mm`, `${st.b.toFixed(2)} mm`, `${st.n}개`,
+          `${geo.ratio.toFixed(3)} : 1`, `Ø${(2 * geo.meshes[0].center).toFixed(3)} mm`],
+        dimensions: geo.parts.map(p => [p.name, String(p.z), p.d.toFixed(3), p.da.toFixed(3), p.df.toFixed(3),
+          geo.br ? (Math.PI * p.d / Math.tan(geo.br)).toFixed(3) : '∞']),
+      })),
+      ratio: `${R.ratio.toFixed(3)} : 1`,
+      shared: D.config.sharedRing,
+    };
+  });
+  assert.deepEqual(labels, [sharing ?? (shared ? '1·2단 공유' : '단별 분리'), ratio]);
+  assert.deepEqual(fields, expected.flatMap(stage => stage.fields));
+  assert.deepEqual(dimensions, expected.map(stage => stage.dimensions));
+  return dimensions;
+}
+
 (async () => {
   const server = await serve();
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -62,6 +90,7 @@ function serve() {
     const brgZMinLocal = brg3d.bb.min[2] - brg3d.info.rootOffsetZ;
     assert.ok(Math.abs(brgZMinLocal - brg3d.info.zBossShoulder) < 0.35,
       `T20: 베어링 내륜 축방향 위치(${brgZMinLocal.toFixed(2)}) === 캐리어 보스 단(${brg3d.info.zBossShoulder.toFixed(2)})`);
+    const first = await checkGearSpecs(page, 2);
 
     // 3) 카드 2 클릭 → 카드 여유율 === 요약 여유율(설계 요구 정격 = max(의뢰, 한계/3) 대비 통일) & 한계(베어링) 별도 표기 확인
     await page.click('[data-sp-pick="1"]');
@@ -83,6 +112,15 @@ function serve() {
     assert.ok(check.sumReq.includes(`/ ${reqExpected} N·m`), `요약 요구 정격 ${reqExpected} 일치: ${check.sumReq}`);
     assert.ok(check.chip.includes(`요구 정격 ${reqExpected} N·m`), `상단 칩 요구 정격 ${reqExpected} 일치: ${check.chip}`);
     if (blVal / 3 > 20.05) assert.ok(check.chip.includes('의뢰 20.0'), `상단 칩 의뢰 보조 표기: ${check.chip}`);
+    const chosen = await checkGearSpecs(page, 2);
+    assert.notDeepEqual(chosen, first, '추천안 전환 시 치수표도 갱신');
+    const [viewer, summary, panel] = await Promise.all(['#spViewer', '#spSummary', '#spSpecs'].map(s => page.locator(s).boundingBox()));
+    assert.ok(panel.x >= viewer.x + viewer.width && panel.y >= summary.y + summary.height, '제원은 3D 오른쪽 판정 요약 아래');
+    if (process.env.PGD_T19_SHOT) {
+      await page.setViewportSize({ width: 1440, height: 1200 });
+      await page.locator('#simpleDesign > section').last().screenshot({ path: process.env.PGD_T19_SHOT });
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
 
     // 4) [내 설계에 저장] → [1페이지 리포트 보기]
     await page.click('#spSave');
@@ -138,8 +176,11 @@ function serve() {
       assert.ok(Math.abs(rc.minR - rc.daHalf) < 0.2, `${rc.label} S${rc.stage} 내치 이끝 반경 일치`);
     }
 
-    // 6) 전문가 모드 ON → 기존 상세 화면(설계 지도 포함) 복원 및 설계 지도 진입 확인
-    await page.click('#bExpert');
+    // 6) 제원 편집 링크 → 전문가 모드와 제원 편집 패널 → 기존 설계 지도
+    await page.click('#tabs button[data-v="design"]');
+    await page.getByRole('link', { name: '전문가 모드에서 편집' }).click();
+    assert.equal(await page.locator('#bExpert').isChecked(), true);
+    await page.locator('#cadDrawer [data-cad-panel="spec"] input').first().waitFor();
     const expTabs = await page.$$eval('#tabs button', bs => bs.map(b => b.textContent.trim()));
     assert.ok(expTabs.includes('설계 지도') && expTabs.includes('3D · 종합판정'), '전문가 모드 상세 메뉴 복원');
     await page.click('#tabs button[data-v="map"]');
@@ -153,9 +194,33 @@ function serve() {
       await page.screenshot({ path: process.env.PGD_T13_SHOT, fullPage: true });
     }
 
+    // 7) 같은 렌더링 경로로 1단 및 공유 링 추천안 표시, 모바일 문서 폭 확인
+    if (await page.locator('#bExpert').isChecked()) await page.click('#bExpert');
+    await page.evaluate(() => {
+      const state = window.PGDSimpleUI.state();
+      const seed = state.recs[0];
+      const one = window.PGD.templateDesign();
+      Object.assign(one.config, { stages: 1, sharedRing: false });
+      const shared = structuredClone(seed.D);
+      shared.config.sharedRing = true;
+      shared.stages[1] = structuredClone(shared.stages[0]);
+      const separate = structuredClone(shared);
+      separate.config.sharedRing = false;
+      state.recs.push({ ...seed, D: one, type: 'one' }, { ...seed, D: shared, type: 'shared' }, { ...seed, D: separate, type: 'sep' });
+      window.PGDApp.go('design');
+    });
+    await page.click('[data-sp-pick="3"]');
+    await checkGearSpecs(page, 1, '해당 없음 (1단)');
+    await page.click('[data-sp-pick="4"]');
+    await checkGearSpecs(page, 2, '1·2단 공유');
+    await page.click('[data-sp-pick="5"]');
+    await checkGearSpecs(page, 2, '단별 분리');
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, '모바일 문서 가로 넘침 없음');
+
     await ctx.close();
     assert.equal(errors.length, 0, `오류 발생: ${errors.join(' | ')}`);
-    console.log('simple-flow-browser: PASS (3 tabs, 5-in->3-cards->3D->save->report, unified margin, expert mode+map, errors=0)');
+    console.log('simple-flow-browser: PASS (recommendation, save/report, gear specs for 1/2 stages, expert link, mobile, errors=0)');
   } finally {
     await browser.close();
     server.close();

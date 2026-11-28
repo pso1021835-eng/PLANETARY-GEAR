@@ -866,7 +866,7 @@ const partLabel = r => `${r.stage}단 ${r.mesh} · ${r.partName}`;
 
 const VIEWS = {
   // T13 시안 A: 간소화 첫 화면 (입력 5칸 → 추천 3안 → 3D + 판정 요약 + 리포트/저장)
-  design() { return window.PGDSimpleUI ? PGDSimpleUI.html() : head('설계', '간소화 화면 모듈을 불러오지 못했습니다.'); },
+  design() { return window.PGDSimpleUI ? PGDSimpleUI.html(simpleGearSpecs) : head('설계', '간소화 화면 모듈을 불러오지 못했습니다.'); },
   // 설계 의뢰 → 자동 설계 (최종 목적 흐름, request-ui.js)
   req() { return window.PGDRequestUI ? PGDRequestUI.html() : head('설계 의뢰', '모듈을 불러오지 못했습니다.'); },
   // 1페이지 요약 리포트 · 기어 제원표 · 2D 도면 정합 (D007 정의서 v1)
@@ -1001,6 +1001,32 @@ function sensHTML() {
 
 // ------------------------------------------------------------------ widgets: detail tables & tools placed on item pages (items.js 'w')
 const nst = () => D.stages.slice(0, D.config.stages);
+
+function simpleGearSpecs(design) {
+  const { stages, ratio } = E.prepare(design);
+  const sharing = stages.length === 1 ? '해당 없음 (1단)' : design.config.sharedRing ? '1·2단 공유' : '단별 분리';
+  const cards = stages.map(({ i, st, geo }) => {
+    const fields = [
+      ['비틀림각', `${fmt(st.beta, 2)}°`], ['치직각 모듈', `${fmt(st.m, 3)} mm`],
+      ['유성 치폭', `${fmt(st.b, 2)} mm`], ['유성 개수', `${fmt(st.n, 0)}개`],
+      ['단 감속비', `${fmt(geo.ratio, 3)} : 1`], ['유성핀 PCD', `Ø${fmt(2 * geo.meshes[0]?.center, 3)} mm`],
+    ];
+    const label = `${i + 1}단 기어 제원`;
+    return `<section class="sp-spec-stage" aria-labelledby="spSpecStage${i}">
+      <h4 id="spSpecStage${i}">${label}</h4>
+      <dl class="sp-spec-fields">${fields.map(([key, value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>
+      ${geo.parts.length ? `<div class="ov-scroll" tabindex="0" role="region" aria-label="${label} 치수표">
+        <table aria-labelledby="spSpecStage${i}"><thead><tr><th scope="col">기어</th><th scope="col">잇수</th><th scope="col">PCD</th><th scope="col">이끝원경</th><th scope="col">이뿌리원경</th><th scope="col">리드</th></tr></thead>
+        <tbody>${geo.parts.map(p => `<tr><th scope="row">${esc(p.name)}</th><td>${p.z}</td><td>${fmt(p.d, 3)}</td><td>${fmt(p.da, 3)}</td><td>${fmt(p.df, 3)}</td><td>${geo.br ? fmt(Math.PI * p.d / Math.tan(geo.br), 3) : '∞'}</td></tr>`).join('')}</tbody></table>
+      </div><p class="note sp-spec-units">직경 mm · 리드 mm/rev</p>` : '<p class="note">기어 치수를 계산할 수 없습니다.</p>'}
+    </section>`;
+  }).join('');
+  return `<section class="sp-spec" id="spSpecs" aria-labelledby="spSpecTitle">
+    <div class="sp-spec-head"><h3 id="spSpecTitle">기어 제원</h3><a href="#overview" id="spExpertSpecs">전문가 모드에서 편집</a></div>
+    <dl class="sp-spec-fields"><div><dt>링기어 공유</dt><dd>${sharing}</dd></div><div><dt>총 감속비</dt><dd>${fmt(ratio, 3)} : 1</dd></div></dl>
+    ${cards}
+  </section>`;
+}
 const W = {
   case() {
     const cs = E.CASES, cur = cs[D.req.case], has = !!cur;
@@ -1418,6 +1444,15 @@ const AFTER = {
   },
   design(m) {
     if (!window.PGDSimpleUI) return;
+    const specLink = m.querySelector('#spExpertSpecs');
+    if (specLink) specLink.onclick = e => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      if (!EXPERT) $('#bExpert').click();
+      OVSTATE.panel = 'spec';
+      go('overview');
+      $('#cadClose')?.focus();
+    };
     PGDSimpleUI.bind(m, {
       env: () => ({ E, C: window.PGDChecks, PG: window.PGD3D }),
       render: () => render(true),

@@ -74,7 +74,7 @@
     return D;
   }
 
-  function html() {
+  function html(gearSpecs) {
     const inp = S.input;
     const reqT = Math.max(0.5, +inp.Trated || 20);
     const cardsHTML = S.recs.length ? S.recs.map((r, i) => {
@@ -148,7 +148,10 @@
         <p class="sp-step">3단계 · 선택한 안 3D 확인 및 판정 요약</p>
         <div class="sp-detail">
           <div class="sp-viewer" id="spViewer"></div>
-          <div class="sp-sum" id="spSummary">${sumHTML}</div>
+          <div class="sp-detail-side">
+            <div class="sp-sum" id="spSummary">${sumHTML}</div>
+            ${sel ? gearSpecs?.(sel.D) ?? '' : ''}
+          </div>
         </div>
       </section>
     </div>`;
