@@ -276,8 +276,16 @@ async function checkGearSpecs(page, count, sharing) {
     for (const id of ['#spT', '#spR', '#spD', '#spL']) { await page.fill(id, ''); await page.dispatchEvent(id, 'change'); }
     await page.click('#spGo');
     await page.waitForSelector('#spErr', { timeout: 5000 });
-    assert.match(await page.locator('#spErr').textContent(), /정격 토크를 입력/);
-    assert.equal(await page.locator('#spGo').textContent(), '추천 제원 찾기', '필수 입력 없으면 계산 시작 안 함');
+    assert.match(await page.locator('#spErr').textContent(), /목표 외경은 꼭 입력/);
+    assert.equal(await page.locator('#spGo').textContent(), '추천 제원 찾기', '외경까지 비면 계산 시작 안 함');
+    // 탐색 모드 (사용자 2026-11-29): 토크·감속비 비우고 목표 외경만 → 그 외경 안의 소형 조합
+    await page.fill('#spD', '60'); await page.dispatchEvent('#spD', 'change');
+    await page.click('#spGo');
+    await page.waitForSelector('#spGoAll', { timeout: 90000 });
+    const ex = await page.evaluate(() => { const st = window.PGDSimpleUI.state(); return { n: st.recs.length, ne: st.extras.length, od: st.recs.map(r => Math.max(r.ringOD, r.OD)) }; });
+    assert.ok(ex.n >= 2 && ex.ne >= 5 && ex.od.every(v => v <= 60.05), '탐색 모드 결과 ' + JSON.stringify(ex));
+    assert.match(await page.locator('#simpleDesign').textContent(), /탐색 모드 — 목표 외경 Ø60/);
+    await page.fill('#spD', ''); await page.dispatchEvent('#spD', 'change');
     await page.fill('#spT', '20'); await page.dispatchEvent('#spT', 'change');
     await page.fill('#spR', '16'); await page.dispatchEvent('#spR', 'change');
     await page.click('#spGo');

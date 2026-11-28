@@ -382,6 +382,91 @@
       basis: { db: db.basis, roles: ROLES } };
   }
 
-  const api = { ROLES, RULE, loadRows, screen, sizeWidths, hollowOK, run };
+
+  // 탐색 모드 (사용자 2026-11-29): 정격 토크·감속비를 비우고 목표 외경(필수)·길이만 넣으면
+  // 그 외형 안에 들어가는 소형 감속기 조합을 감속비별로 넓게 찾아 '허용 정격'을 보여 준다.
+  // 각 감속비마다 링 외경이 작은(가벼운) 짝 2개 + 큰(센) 짝 2개를 고르고, 치폭은 최소(10m)·최대(b=d썬, 길이 안) 두 가지로 정밀 계산.
+  const EXPLORE_RATIOS = [9, 10.5, 12, 14, 16, 20, 25, 30, 36, 42, 49];
+  async function explore(baseDesign, rawSpec, env, opt = {}) {
+    const t0 = Date.now();
+    const V2 = env.V2 || root.PGDRecommendV2;
+    const db = env.stageDB || root.PGDStageDB;
+    const rows = loadRows(db).filter(r => RULE.mods.some(m => Math.abs(r.m - m) < 1e-9));
+    const OD = +rawSpec.OD, H = +rawSpec.H > 0 ? +rawSpec.H : 150;
+    const ratios = +rawSpec.ratio > 0 ? [+rawSpec.ratio] : EXPLORE_RATIOS;
+    const bearings = env.bearings || root.PGDBearings?.crossRoller || [];
+    const progress = opt.onProgress || (() => {});
+    const T0 = 0.5;                                              // 판정용 최소 토크 (허용 정격은 설계 고유값)
+    const base = clone(baseDesign);
+    Object.assign(base.req, { Trated: T0, Tpeak: 2 * T0, Temerg: 3 * T0, ext: { Fr: 4 * T0, Fa: 1.5 * T0, M: 0.5 * T0 } });
+    const req = Object.assign(clone(base.req), { Dmax: OD, Lmax: H });
+    const brgAll = bearings.filter(b => b.C0 > 0 && V2.bearingSupplyTier(b) <= 5 && b.D <= OD + 1e-9 && (!(rawSpec.hollow > 0) || b.d >= rawSpec.hollow))
+      .map(b => ({ b, lim: V2.evaluateBearingLimits(b, req) })).filter(x => x.lim.extOk);
+    const minBore = brgAll.length ? Math.min(...brgAll.map(x => x.b.d)) : Infinity;
+    const fit = rows.filter(r => r.OD <= OD && hollowOK(r, rawSpec.hollow));
+    const out = [];
+    let k = 0;
+    for (const i of ratios) {
+      if (opt.signal?.aborted) throw opt.signal.reason || new Error('취소');
+      const pairs = [];
+      for (const a of fit) {
+        if (Math.abs(a.i - i) / i <= RULE.ratioTol && minBore + 1.2 <= ringDaOf(a) - 0.6) pairs.push({ a, b: null, type: 'one' });
+        for (const b of fit) {
+          if (b.beta !== a.beta || Math.abs(a.i * b.i - i) / i > RULE.ratioTol) continue;
+          if (RULE.stage1LeStage2 && a.OD > b.OD + 0.05) continue;
+          if (minBore + 1.2 > ringDaOf(b) - 0.6) continue;
+          pairs.push({ a, b, type: a.m === b.m && a.zr === b.zr && Math.abs(a.xr - b.xr) < 1e-6 ? 'shared' : 'sep' });
+        }
+      }
+      const odOf = p => Math.max(p.a.OD, p.b ? p.b.OD : 0);
+      pairs.sort((x, y) => odOf(x) - odOf(y) || (x.a.T0 + (x.b?.T0 || 0)) - (y.a.T0 + (y.b?.T0 || 0)));
+      // 링 외경 분포에서 고르게 5개 (너무 작은 극단 제외: 20%~100% 지점)
+      const pick = pairs.length <= 5 ? pairs : [...new Set([0.2, 0.4, 0.6, 0.8, 1].map(q => pairs[Math.min(pairs.length - 1, Math.round(q * (pairs.length - 1)))]))];
+      for (const p of pick) {
+        const st = p.b ? [p.a, p.b] : [p.a];
+        const bMax = st.map(r => Math.floor(RULE.bPerD1 * r.m * r.zs / Math.cos(r.beta * RAD) * 2) / 2);
+        const bMin = st.map(r => RULE.bPerMod * r.m);
+        for (const bs of [bMin, bMax]) {
+          const ringDa = ringDaOf(st[st.length - 1]);
+          const ringOD = Math.max(...st.map(r => r.OD));
+          const brgs = bearingOrder('standard', brgAll.filter(x => x.b.d + 1.2 <= ringDa - 0.6), ringOD, V2, 0, OD, OD).slice(0, RULE.bearingTries);
+          let row = null;
+          for (const brg of brgs) {                                   // 장착(2-8) 실패 시 다음 베어링
+            const cand = { beta: p.a.beta, type: p.type, bearing: brg.b, lim: brg.lim,
+              stages: st.map(r => ({ m: r.m, s: r.zs, p: r.zp, R: r.zr, n: r.n, ratio: r.i, profile: { xs: r.xs, xp: r.xp, xr: r.xr } })) };
+            const espec = { ratio: i, OD, H, hollow: rawSpec.hollow };
+            const D = V2.buildDesign(base, espec, cand, bs, { grade: V2.RULE.grade }, env.E);
+            row = V2.evaluateDesign(D, espec, cand, bs, { grade: V2.RULE.grade }, env);
+            if (!row.ok || row.fullyFeasible || !(row.fails || []).some(x => /^(mount|brg|env:OD)/.test(x.key))) break;
+          }
+          if (!row) continue;
+          progress({ phase: 'eval', pct: Math.min(100, Math.round(++k / (ratios.length * 8) * 100)) });
+          if (!row.ok || !row.fullyFeasible || !(row.cap > T0)) continue;
+          if (+rawSpec.Tmin > 0 && row.cap < +rawSpec.Tmin) continue;        // 토크만 입력·감속비 빈칸: 요구 토크 이상만
+          if (Math.max(ringODof(row), row.OD) > OD + 0.05 || row.H > H + 0.05) continue;
+          out.push({ ...row, ringOD: ringODof(row), screen: p, explore: true });
+        }
+      }
+    }
+    // 같은 잇수·치폭 중복 제거 → 대표 3장(가장 가벼움 / 중간 / 가장 셈) + 나머지 목록 (허용 정격 큰 순)
+    const seen = new Set(), all = [];
+    for (const r of out.sort((x, y) => y.cap - x.cap)) { const key = r.gearKey + '|' + r.bs.join('/'); if (!seen.has(key)) { seen.add(key); all.push(r); } }
+    const tag = (r, roleId, title) => ({ ...r, roleId, role: title + ' (i=' + r.ratio.toFixed(1) + ')', marginPct: null, grade5: grade5Of(r, r.cap, env.E) });
+    const recs = [];
+    if (all.length) {
+      const light = all.slice().sort((x, y) => x.mass - y.mass)[0];
+      const high = all[0];
+      const mid = all.filter(r => r !== light && r !== high).sort((x, y) => Math.abs(x.cap - (light.cap + high.cap) / 2) - Math.abs(y.cap - (light.cap + high.cap) / 2))[0];
+      recs.push(...[mid && tag(mid, 'standard', '탐색 · 중간'), tag(light, 'light', '탐색 · 가장 가벼움'), high !== light && tag(high, 'high', '탐색 · 가장 셈')].filter(Boolean));
+    }
+    const used = new Set(recs.map(r => r.gearKey + '|' + r.bs.join('/')));
+    const extras = all.filter(r => !used.has(r.gearKey + '|' + r.bs.join('/'))).slice(0, 30)
+      .map(r => ({ ...r, extraOf: 'explore', role: '탐색 · i=' + r.ratio.toFixed(1) }));
+    return { engine: 'v3-explore', explore: true, recommendations: recs, extras,
+      missingRoles: recs.length ? [] : [{ roleId: 'standard', title: '탐색', reason: '목표 외경·길이 안에 들어가는 조합 없음 (출력 베어링 또는 기어 형상)' }],
+      ms: Date.now() - t0, basis: { db: db.basis, ratios } };
+  }
+
+  const api = { ROLES, RULE, loadRows, screen, sizeWidths, hollowOK, run, explore };
   if (typeof module !== 'undefined') module.exports = api; else root.PGDRecommendV3 = api;
 })(typeof self !== 'undefined' ? self : this);

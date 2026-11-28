@@ -33,8 +33,10 @@
   function inputErrors() {
     const err = {};
     const T = +S.input.Trated, i = +S.input.ratio;
-    if (blank(S.input.Trated) || !(T > 0)) err.spT = '요구 정격 토크를 입력하세요 (N·m, 0보다 큼)';
-    if (blank(S.input.ratio) || !(i >= 3)) err.spR = '목표 감속비를 입력하세요 (3 이상)';
+    // 토크·감속비는 비워도 됨 → 탐색 모드 (사용자 2026-11-29). 단 둘 중 하나라도 비면 목표 외경 필수
+    if (!blank(S.input.Trated) && !(T > 0)) err.spT = '정격 토크는 0보다 커야 합니다 (비우면 탐색 모드)';
+    if (!blank(S.input.ratio) && !(i >= 3)) err.spR = '감속비는 3 이상 (비우면 여러 감속비 탐색)';
+    if ((blank(S.input.Trated) || blank(S.input.ratio)) && blank(S.input.OD)) err.spD = '토크나 감속비를 비우면 목표 외경은 꼭 입력하세요 (그 외경 안의 조합을 탐색)';
     if (!blank(S.input.OD) && !(+S.input.OD >= 20)) err.spD = '목표 외경은 20 mm 이상 (비우면 자동)';
     if (!blank(S.input.H) && !(+S.input.H >= 10)) err.spL = '목표 길이는 10 mm 이상 (비우면 자동)';
     return err;
@@ -47,12 +49,12 @@
     D.stages = [JSON.parse(JSON.stringify(D.stages[0])), JSON.parse(JSON.stringify(D.stages[0]))];
     D.stages.forEach(s => { s.grade = 6; }); // 사용자 2026-11-28: 기본 ISO 6급(5급 효과는 리포트에 별도 표기)
     D.materials = [...D.materials.slice(0, 3), ...D.materials.slice(0, 3)];
-    const T = Math.max(0.5, +S.input.Trated);
+    const T = Math.max(0.5, +S.input.Trated || 0.5);
     D.req.Trated = T;
     D.req.Tpeak = +(T * 2).toFixed(2);
     D.req.Temerg = +(T * 3).toFixed(2);
     D.req.s0 = 1;
-    D.req.ratio = Math.max(2, +S.input.ratio);
+    D.req.ratio = Math.max(2, +S.input.ratio || 16);
     // 빈 칸 = 자동(제한 없음): 외경 AUTO_OD · 길이 AUTO_L 상한으로 탐색 (가정값, 사용자 2026-11-28)
     D.req.Dmax = blank(S.input.OD) ? AUTO_OD : Math.max(20, +S.input.OD);
     D.req.Lmax = blank(S.input.H) ? AUTO_L : Math.max(15, +S.input.H);
@@ -118,7 +120,8 @@
     const inp = S.input;
     const fe = S.fieldErr || {};
     const errHTML = Object.keys(fe).length ? `<p class="note bad" id="spErr" role="alert">${Object.values(fe).map(esc).join(' · ')}</p>` : '';
-    const reqT = Math.max(0.5, S.ran?.T ?? +inp.Trated);
+    const exploring = !!S.ran?.explore;
+    const reqT = Math.max(0.5, S.ran?.T ?? (+inp.Trated || 0.5));
     const peakT = reqT * 2, emergT = reqT * 3;
     const cardsHTML = S.recs.map((r, i) => {
       const cap = capOf(r), fails = failOf(r), m = marginPctOf(r, reqT), fs = brgFsOf(r), fsE = brgEmergFsOf(r);
@@ -139,9 +142,9 @@
         <div class="sp-opt-top"><span class="sp-role">${esc(roleOf(r, i))}</span><span class="sp-light ${cls}"><i></i>${esc(lbl)}</span></div>
         <div class="sp-big">${cap.toFixed(1)} <small>N·m (허용 정격)</small></div>
         <div class="sp-meta">
-          <div>여유율 (요구 ${reqT.toFixed(1)} 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %${overTag ? `<small class="warn" data-sp-card-over="${i}">${esc(overTag)}</small>` : ''}</b></div>
+          ${exploring && !S.ran?.T ? `<div>탐색 모드<b data-sp-card-margin="${i}">요구 토크 없음 · 감속비 ${r.ratio.toFixed(1)}</b></div>` : `<div>여유율 (요구 ${reqT.toFixed(1)} 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %${overTag ? `<small class="warn" data-sp-card-over="${i}">${esc(overTag)}</small>` : ''}</b></div>`}
           <div>베어링 · 정격/비상 fs<b data-sp-card-fs="${i}">${esc(brgModel)} (${esc(supplyTag)}) · fs ${fmtFs(fs)} / ${fmtFs(fsE)}</b></div>
-          <div>피크 · 비상 (×2 / ×3)<b data-sp-card-req="${i}">${peakT.toFixed(0)} · ${emergT.toFixed(0)} N·m</b></div>
+          <div>피크 · 비상 (×2 / ×3)<b data-sp-card-req="${i}">${exploring && !S.ran?.T ? '허용 ' + (cap * 2).toFixed(1) + ' · ' + (cap * 3).toFixed(1) : peakT.toFixed(0) + ' · ' + emergT.toFixed(0)} N·m</b></div>
           <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${odRef.toFixed(0)}×${r.H.toFixed(0)} <small data-sp-card-env="${i}">(${esc(envTag)})</small> · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}${shiftTag}</b></div>
         </div>
       </article>`;
@@ -253,10 +256,11 @@
     hooks.render();
     const { E, C, PG } = hooks.env();
     const D = buildBaseDesign(E);
-    S.ran = { T: D.req.Trated, ratio: D.req.ratio, OD: blank(S.input.OD) ? null : D.req.Dmax, H: blank(S.input.H) ? null : D.req.Lmax, autoOD: blank(S.input.OD), autoH: blank(S.input.H) };
+    const exploreMode = blank(S.input.Trated) || blank(S.input.ratio);
+    S.ran = { explore: exploreMode, T: blank(S.input.Trated) ? null : D.req.Trated, ratio: blank(S.input.ratio) ? null : D.req.ratio, OD: blank(S.input.OD) ? null : D.req.Dmax, H: blank(S.input.H) ? null : D.req.Lmax, autoOD: blank(S.input.OD), autoH: blank(S.input.H) };
     const hRaw = String(S.input.hollow ?? '').trim();
     const spec = {
-      ratio: D.req.ratio, OD: D.req.Dmax, H: D.req.Lmax,
+      ratio: exploreMode ? S.ran.ratio : D.req.ratio, OD: D.req.Dmax, H: D.req.Lmax, Tmin: S.ran.T || null,
       hollow: hRaw === '' ? null : +hRaw,
       mods: [0.4, 0.6], betas: [0, 12], // 사용자 2026-11-28: 모듈 0.4·0.6만
     };
@@ -277,6 +281,7 @@
       S.msg = coverage && (!coverage.satisfied || S.missingRoles.length)
         ? [`완전 충족 ${coverage.foundCount}안`, why, fix].filter(Boolean).join(' — ') : '';
       const autos = [S.ran?.autoOD && `외경 자동(최대 ${AUTO_OD} mm)`, S.ran?.autoH && `길이 자동(최대 ${AUTO_L} mm)`].filter(Boolean);
+      if (res?.explore) S.msg = [`탐색 모드 — 목표 외경 Ø${S.ran.OD} 안에서 찾은 조합 ${S.recs.length + S.extras.length}개 (${S.ran.ratio ? '감속비 ' + S.ran.ratio : '감속비 9~49'}${S.ran.T ? ' · 정격 ' + S.ran.T + ' N·m 이상' : ''}). 카드 3장 = 가장 가벼움·중간·가장 셈, 나머지는 아래 목록`, S.msg].filter(Boolean).join(' — ');
       if (autos.length) S.msg = [`적용 조건: ${autos.join(' · ')}`, S.msg].filter(Boolean).join(' — ');
       if (S.recs[0]) hooks.applySilent(applyReqToDesign(S.recs[0]));
       hooks.render();
@@ -295,14 +300,14 @@
           else if (data.error) { w.terminate(); S.busy = false; S.prog = ''; S.msg = '계산 오류: ' + data.error; hooks.render(); }
         };
         w.onerror = () => { w.terminate(); S.worker = null; fallbackRun(); };
-        w.postMessage({ design: D, spec, exhaustive, engine: root.PGDRecommendV3 ? 'v3' : 'v2' });
+        w.postMessage({ design: D, spec, exhaustive, engine: exploreMode ? 'v3x' : (root.PGDRecommendV3 ? 'v3' : 'v2') });
         return;
       } catch (_) { }
     }
     async function fallbackRun() {
       try {
         const env = { E, C, PG, bearings: root.PGDBearings.crossRoller, V2: root.PGDRecommendV2, stageDB: root.PGDStageDB };
-        const res = await (root.PGDRecommendV3 && root.PGDStageDB ? root.PGDRecommendV3 : root.PGDRecommendV2).run(D, spec, env, { exhaustive });
+        const res = exploreMode ? await root.PGDRecommendV3.explore(D, spec, env, {}) : await (root.PGDRecommendV3 && root.PGDStageDB ? root.PGDRecommendV3 : root.PGDRecommendV2).run(D, spec, env, { exhaustive });
         finish(res);
       } catch (e) { S.busy = false; S.prog = ''; S.msg = '계산 오류: ' + e.message; hooks.render(); }
     }
