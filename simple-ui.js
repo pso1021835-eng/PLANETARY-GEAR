@@ -26,6 +26,19 @@
     if (S.view3d) { try { S.view3d.dispose(); } catch (_) { } S.view3d = null; }
   }
 
+  const AUTO_OD = 200, AUTO_L = 150;
+  const blank = v => String(v ?? '').trim() === '';
+  // 필수 입력(정격 토크·감속비) 확인 — 숨은 기본값으로 계산하지 않음
+  function inputErrors() {
+    const err = {};
+    const T = +S.input.Trated, i = +S.input.ratio;
+    if (blank(S.input.Trated) || !(T > 0)) err.spT = '요구 정격 토크를 입력하세요 (N·m, 0보다 큼)';
+    if (blank(S.input.ratio) || !(i >= 3)) err.spR = '목표 감속비를 입력하세요 (3 이상)';
+    if (!blank(S.input.OD) && !(+S.input.OD >= 20)) err.spD = '목표 외경은 20 mm 이상 (비우면 자동)';
+    if (!blank(S.input.H) && !(+S.input.H >= 10)) err.spL = '목표 길이는 10 mm 이상 (비우면 자동)';
+    return err;
+  }
+
   function buildBaseDesign(E) {
     const D = E.defaultDesign();
     D.config.stages = 2;
@@ -33,14 +46,15 @@
     D.stages = [JSON.parse(JSON.stringify(D.stages[0])), JSON.parse(JSON.stringify(D.stages[0]))];
     D.stages.forEach(s => { s.grade = 6; }); // 사용자 2026-11-28: 기본 ISO 6급(5급 효과는 리포트에 별도 표기)
     D.materials = [...D.materials.slice(0, 3), ...D.materials.slice(0, 3)];
-    const T = Math.max(0.5, +S.input.Trated || 20);
+    const T = Math.max(0.5, +S.input.Trated);
     D.req.Trated = T;
     D.req.Tpeak = +(T * 2).toFixed(2);
     D.req.Temerg = +(T * 3).toFixed(2);
     D.req.s0 = 1;
-    D.req.ratio = Math.max(2, +S.input.ratio || 16);
-    D.req.Dmax = Math.max(20, +S.input.OD || 90);
-    D.req.Lmax = Math.max(15, +S.input.H || 55);
+    D.req.ratio = Math.max(2, +S.input.ratio);
+    // 빈 칸 = 자동(제한 없음): 외경 AUTO_OD · 길이 AUTO_L 상한으로 탐색 (가정값, 사용자 2026-11-28)
+    D.req.Dmax = blank(S.input.OD) ? AUTO_OD : Math.max(20, +S.input.OD);
+    D.req.Lmax = blank(S.input.H) ? AUTO_L : Math.max(15, +S.input.H);
     D.req.lifeH = 20000; // 사용자 Q5: 정격 수명 기본 20,000 h
     D.req.rpm = 2000;
     D.req.ext = { Fr: 80, Fa: 30, M: 10 };
@@ -88,7 +102,7 @@
 
   function applyReqToDesign(item) {
     const D = JSON.parse(JSON.stringify(item.D));
-    const T = Math.max(0.5, +S.input.Trated || 20);
+    const T = Math.max(0.5, S.ran?.T ?? +S.input.Trated);   // 계산에 실제 쓴 값 (입력칸을 나중에 지워도 유지)
     D.req.Trated = T;
     D.req.Tpeak = +(T * 2).toFixed(2);
     D.req.Temerg = +(T * 3).toFixed(2);
@@ -99,7 +113,9 @@
 
   function html(gearSpecs) {
     const inp = S.input;
-    const reqT = Math.max(0.5, +inp.Trated || 20);
+    const fe = S.fieldErr || {};
+    const errHTML = Object.keys(fe).length ? `<p class="note bad" id="spErr" role="alert">${Object.values(fe).map(esc).join(' · ')}</p>` : '';
+    const reqT = Math.max(0.5, S.ran?.T ?? +inp.Trated);
     const peakT = reqT * 2, emergT = reqT * 3;
     const cardsHTML = S.recs.map((r, i) => {
       const cap = capOf(r), fails = failOf(r), m = marginPctOf(r, reqT), fs = brgFsOf(r), fsE = brgEmergFsOf(r);
@@ -111,9 +127,10 @@
       const supplyTag = r.supplyLabel || (r.supplyTier >= 1 && r.supplyTier <= 5 ? `베어링 ${r.supplyTier}순위` : '목록 외');
       const shiftTag = r.shiftApplied ? ' · 전위 적용' : '';
       // 사용자 3A: 목표 외경·길이 대비 % (외경 = 링 림 외경), 여유율 상한 초과 표시 (1A)
-      const odRef = r.ringOD ?? r.OD, pctOf = (v, ref) => ref > 0 ? Math.round((v / ref - 1) * 100) : 0;
-      const dOD = pctOf(odRef, +inp.OD), dH = pctOf(r.H, +inp.H), sgn = v => (v > 0 ? '+' : '') + v + '%';
-      const envTag = `목표 대비 외경 ${sgn(dOD)} · 길이 ${sgn(dH)}`;
+      // 외경 = 전체(링 림·출력 베어링 중 큰 값), 괄호에 링 림 외경
+      const odRef = Math.max(r.ringOD ?? 0, r.OD ?? 0), pctOf = (v, ref) => ref > 0 ? Math.round((v / ref - 1) * 100) : 0;
+      const dOD = pctOf(odRef, S.ran?.OD), dH = pctOf(r.H, S.ran?.H), sgn = v => (v > 0 ? '+' : '') + v + '%';
+      const envTag = `목표 대비 외경 ${S.ran?.autoOD ? '자동' : sgn(dOD)} · 길이 ${S.ran?.autoH ? '자동' : sgn(dH)}${r.ringOD && Math.abs(r.ringOD - odRef) > 0.5 ? ' · 링 Ø' + r.ringOD.toFixed(0) : ''}`;
       const overTag = r.overMargin ? ` (역할 범위 +${(r.marginWindowPct ?? 0).toFixed(0)}% 초과 — 범위 안 안 없음)` : '';
       return `<article class="sp-opt ${i === S.pick ? 'sel' : ''}" data-sp-pick="${i}" tabindex="0" role="button" aria-pressed="${i === S.pick}">
         <div class="sp-opt-top"><span class="sp-role">${esc(roleOf(r, i))}</span><span class="sp-light ${cls}"><i></i>${esc(lbl)}</span></div>
@@ -125,8 +142,8 @@
           <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${odRef.toFixed(0)}×${r.H.toFixed(0)} <small data-sp-card-env="${i}">(${esc(envTag)})</small> · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}${shiftTag}</b></div>
         </div>
       </article>`;
-    }).join('') + S.missingRoles.map(({ roleId, title }) =>
-      `<article class="sp-opt" data-sp-missing="${esc(roleId)}"><div class="sp-role">${esc(title)}</div><p class="note">대안 없음</p></article>`).join('');
+    }).join('') + S.missingRoles.map(({ roleId, title, reason }) =>
+      `<article class="sp-opt" data-sp-missing="${esc(roleId)}"><div class="sp-role">${esc(title)}</div><p class="note">대안 없음</p>${reason ? `<p class="note" data-sp-missing-reason="${esc(roleId)}">이유: ${esc(reason)}</p>` : ''}</article>`).join('');
     const notesHTML = S.msg && !S.busy ? `<p class="note" role="status">${esc(S.msg)}</p>` : '';
     const improvementHTML = S.improvements.length ? `<details><summary>미달안과 개선 조치</summary>${S.improvements.map(({ title, reasons, actions }) =>
       `<p class="note"><b>${esc(title)}</b> · ${esc(reasons.join(' · '))}</p><ul class="note">${actions.map(w =>
@@ -164,16 +181,17 @@
       <section class="card">
         <p class="sp-step">1단계 · 요구 조건 입력 (핵심 5항목)</p>
         <div class="sp-in-row">
-          <label class="f">요구 정격 토크 (N·m)<input id="spT" type="number" step="any" min="0.5" value="${esc(inp.Trated)}"></label>
-          <label class="f">목표 감속비<input id="spR" type="number" step="any" min="2" value="${esc(inp.ratio)}"></label>
-          <label class="f">목표 외경 (mm)<input id="spD" title="링기어 림 외경 기준. 역할별 상한: 경량 100% · 표준 105% · 고토크 125%" type="number" step="any" min="20" value="${esc(inp.OD)}"></label>
-          <label class="f">목표 길이 (mm)<input id="spL" title="역할별 상한: 경량 100% · 표준 105% · 고토크 125%" type="number" step="any" min="15" value="${esc(inp.H)}"></label>
+          <label class="f">요구 정격 토크 (N·m)<input id="spT" type="number" step="any" min="0.5" value="${esc(inp.Trated)}" placeholder="필수"${fe.spT ? ' aria-invalid="true"' : ''}></label>
+          <label class="f">목표 감속비<input id="spR" type="number" step="any" min="3" value="${esc(inp.ratio)}" placeholder="필수"${fe.spR ? ' aria-invalid="true"' : ''}></label>
+          <label class="f">목표 외경 (mm)<input id="spD" title="링기어 림 외경 기준. 역할별 상한: 경량 100% · 표준 105% · 고토크 125%" type="number" step="any" min="20" value="${esc(inp.OD)}" placeholder="빈칸=자동"${fe.spD ? ' aria-invalid="true"' : ''}></label>
+          <label class="f">목표 길이 (mm)<input id="spL" title="역할별 상한: 경량 100% · 표준 105% · 고토크 125%" type="number" step="any" min="10" value="${esc(inp.H)}" placeholder="빈칸=자동"${fe.spL ? ' aria-invalid="true"' : ''}></label>
           <label class="f">중공 지름 (mm)<input id="spH" type="number" step="any" min="0" value="${esc(inp.hollow)}" placeholder="빈칸=자동 · 0=중실"></label>
           <div class="sp-btn-col">
             <button class="btn primary" id="spGo" type="button" ${S.busy ? 'disabled' : ''}>${S.busy ? '계산 중…' : '추천 제원 찾기'}</button>
             ${S.busy ? '<button class="btn" id="spCancel" type="button">취소</button>' : '<button class="btn" id="spGoAll" type="button" title="후보를 줄이지 않고 모든 조합을 평가해 더 가벼운·더 강한 안을 찾습니다 (느림)">전체 조합 탐색</button>'}
           </div>
         </div>
+        ${errHTML}
         ${S.busy && S.prog ? `<p class="note" id="spProg" style="margin:8px 0 0">${esc(S.prog)}</p>` : ''}
       </section>
 
@@ -223,11 +241,14 @@
 
   async function runRecommend(hooks, exhaustive = false) {
     if (S.busy) return;
+    S.fieldErr = inputErrors();
+    if (Object.keys(S.fieldErr).length) { S.msg = ''; hooks.render(); return; }
     S.busy = true; S.msg = ''; S.prog = exhaustive ? '전체 조합 탐색 중… (수십 초 걸릴 수 있음)' : '후보 탐색 중…';
     S.missingRoles = []; S.separateComparison = null; S.improvements = [];
     hooks.render();
     const { E, C, PG } = hooks.env();
     const D = buildBaseDesign(E);
+    S.ran = { T: D.req.Trated, ratio: D.req.ratio, OD: blank(S.input.OD) ? null : D.req.Dmax, H: blank(S.input.H) ? null : D.req.Lmax, autoOD: blank(S.input.OD), autoH: blank(S.input.H) };
     const hRaw = String(S.input.hollow ?? '').trim();
     const spec = {
       ratio: D.req.ratio, OD: D.req.Dmax, H: D.req.Lmax,
@@ -249,6 +270,8 @@
       const fix = coverage?.relaxations?.length ? `개선안 ${coverage.relaxations.join(' · ')}` : '';
       S.msg = coverage && (!coverage.satisfied || S.missingRoles.length)
         ? [`완전 충족 ${coverage.foundCount}안`, why, fix].filter(Boolean).join(' — ') : '';
+      const autos = [S.ran?.autoOD && `외경 자동(최대 ${AUTO_OD} mm)`, S.ran?.autoH && `길이 자동(최대 ${AUTO_L} mm)`].filter(Boolean);
+      if (autos.length) S.msg = [`적용 조건: ${autos.join(' · ')}`, S.msg].filter(Boolean).join(' — ');
       if (S.recs[0]) hooks.applySilent(applyReqToDesign(S.recs[0]));
       hooks.render();
     };

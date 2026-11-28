@@ -264,6 +264,19 @@ async function checkGearSpecs(page, count, sharing) {
     await checkGearSpecs(page, 2, '1·2단 공유');
     await page.click('[data-sp-pick="5"]');
     await checkGearSpecs(page, 2, '단별 분리');
+    // 빈 칸 처리 (사용자 2026-11-28): 필수(토크·감속비) 비면 계산 안 하고 안내, 외경·길이 비면 자동
+    await page.evaluate(() => window.PGDApp.go('design'));
+    for (const id of ['#spT', '#spR', '#spD', '#spL']) { await page.fill(id, ''); await page.dispatchEvent(id, 'change'); }
+    await page.click('#spGo');
+    await page.waitForSelector('#spErr', { timeout: 5000 });
+    assert.match(await page.locator('#spErr').textContent(), /정격 토크를 입력/);
+    assert.equal(await page.locator('#spGo').textContent(), '추천 제원 찾기', '필수 입력 없으면 계산 시작 안 함');
+    await page.fill('#spT', '20'); await page.dispatchEvent('#spT', 'change');
+    await page.fill('#spR', '16'); await page.dispatchEvent('#spR', 'change');
+    await page.click('#spGo');
+    await page.waitForSelector('#spGoAll', { timeout: 60000 });
+    assert.equal(await page.locator('#spErr').count(), 0);
+    assert.match(await page.locator('#simpleDesign').textContent(), /외경 자동\(최대 200 mm\) · 길이 자동/, '외경·길이 빈 칸 = 자동 표시');
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, '모바일 문서 가로 넘침 없음');
 

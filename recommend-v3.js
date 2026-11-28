@@ -241,13 +241,14 @@
         const ringDaOut = ringDaOf(outRow);
         const brgFit = brgAll.filter(x => x.b.d + 1.2 <= ringDaOut - 0.6);
         const brgs = bearingOrder(roleId, brgFit, ringOD, V2, ODlo, ODhi, spec.OD).slice(0, RULE.bearingTries);
+        let bsSeed = null;                                     // 치폭은 첫 베어링에서 정한 값을 이어 씀 (속도)
         for (const bE of brgs) {
           const stageRows = p.b ? [p.a, p.b] : [p.a];
           const cand = {
             beta: p.a.beta, type: p.type, bearing: bE.b, lim: bE.lim,
             stages: stageRows.map(r => ({ m: r.m, s: r.zs, p: r.zp, R: r.zr, n: r.n, ratio: r.i, profile: { xs: r.xs, xp: r.xp, xr: r.xr } })),
           };
-          let bs = p.b ? [p.w.b1, p.w.b2] : [p.w.b1], row = null;
+          let bs = bsSeed ? bsSeed.slice() : (p.b ? [p.w.b1, p.w.b2] : [p.w.b1]), row = null;
           const espec = { ratio: spec.ratio, OD: ODhi, H: Hhi, hollow: spec.hollow };
           for (let it = 0; it < RULE.sizeIters; it++) {
             const D = V2.buildDesign(baseDesign, espec, cand, bs, { grade: V2.RULE.grade }, env.E);
@@ -273,9 +274,11 @@
             if (nb.every((v, k) => v === bs[k])) break;
             bs = nb;
           }
+          bsSeed = bs.slice();
           if (!row?.ok) continue;
           const inWin = row.fullyFeasible && row.cap >= capLo - 1e-6 &&
-            (RULE.odLower ? ringODof(row) >= ODlo - 0.05 : true) && ringODof(row) <= ODhi + 0.05 && (RULE.hLower ? row.H >= Hlo - 0.05 : true) && row.H <= Hhi + 0.05 &&
+            // 상한은 전체 외경(링 림·출력 베어링 중 큰 값) 기준 — 사용자: 지정 외경을 넘는 안이 걸러지지 않음 (2026-11-28)
+            (RULE.odLower ? ringODof(row) >= ODlo - 0.05 : true) && Math.max(ringODof(row), row.OD || 0) <= ODhi + 0.05 && (RULE.hLower ? row.H >= Hlo - 0.05 : true) && row.H <= Hhi + 0.05 &&
             row.cap > floorCap && row.mass >= floorMass && widthRuleOK(row, p, role) &&
             !row.R.ctx.stages.some(st => (st.carrier?.warnings || []).some(w => w.includes('링 이끝 내경')));  // 캐리어-링 간섭 형상 제외
           if (inWin) { ok.push({ ...row, screen: p, overMargin: row.cap > capHi + 1e-6 }); if (row.cap <= capHi + 1e-6) break; }
@@ -287,6 +290,9 @@
           else if (!(row.cap > floorCap)) bump('이전 역할보다 정격 낮음');
           else if (!(row.mass >= floorMass)) bump('질량 순서 위반');
           else bump('치폭 배분·형상 규칙');
+          // 기어 쪽 탈락(베어링·외형과 무관)이면 다른 베어링을 시도해도 같은 결과 → 다음 후보로
+          const gearFail = !row.fullyFeasible && (row.fails || []).every(x => !/^(brg|env|mount)/.test(x.key));
+          if (gearFail || row.cap > capHi + 1e-6 || row.cap < capLo - 1e-6) break;
         }
         done++;
         progress({ phase: 'eval', role: roleId, done, total: pairs.length * 3, pct: Math.min(100, Math.round(done / (RULE.screenKeep * 3) * 100)) });
@@ -334,7 +340,7 @@
       if (stds[0]) results.standard = finalize('standard', stds[0]); else miss('standard', stds.noBrg ? noBrgMsg : '역할 창 충족안 없음');
     }
     const prev = results.standard || results.light;
-    const highs = await searchRole('high', prev ? prev.cap + 1e-3 : -Infinity, prev ? prev.mass - 1e-12 : -Infinity, 8);
+    const highs = await searchRole('high', prev ? prev.cap + 1e-3 : -Infinity, prev ? prev.mass - 1e-12 : -Infinity, 4);
     if (highs[0]) results.high = finalize('high', highs[0]);
     else miss('high', highs.noBrg ? noBrgMsg : prev ? '역할 창 안에서 ' + (results.standard ? '표준안' : '경량안') + '보다 정격 높은 안 없음' : '역할 창 충족안 없음');
 
