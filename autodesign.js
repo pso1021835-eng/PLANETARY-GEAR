@@ -13,7 +13,7 @@
     mirror: ['3-6', '5-7', '5-8', '5-11', '10-1', '10-2'],   // 엔진 판정(verdict)과 같은 내용 — 중복 집계 방지
     src: {
       mods: '§4 모듈 ≥ 0.4 (호브 가공, 사용자 Q15)', beta: '§4 β 12° (설계 규칙 R3)', planets: '§4 유성 3개 (설계 규칙 R1)',
-      shift: '§4 전위 0 우선 (설계 규칙 R5)', grade: '§4 정밀도 6급 (호브 + 이온질화, Q15)', basis: '§3 ISO 6336 계산 조건 (Q11)',
+      shift: '§4 전위 0 우선 (설계 규칙 R5)', grade: '§4 정밀도 ISO 5급 기준 (사용자 확정: 자동제원계산 전체 5급)', basis: '§3 ISO 6336 계산 조건 (Q11)',
       margin: '§3 기본 안전율 SH ≥ 1.0 · SF ≥ 1.4 (SF-1)', float: '사용자 기준: 썬은 캐리어 또는 링과 동심 (플로팅 불가)', fit: '사용자 기준 F-1: 하우징 H7 · 캐리어 출력축 h7',
     },
   };
@@ -153,7 +153,7 @@
     if (two) { D.struct.c1Support = 'nested'; add('2단 썬 지지', 'S2 양측 지지 (지지 베어링 부품은 범위 밖)', 'C1 지지가 없으면 2단 썬이 사실상 플로팅', RULE.src.float); }
     D.struct.obPos = 'outside'; add('출력 베어링 위치', '2단 출력측 바깥', '외부 모멘트가 치합 정렬(KHβ)에 주는 영향 감소', 'ISO 6336-1 KHβ');
     D.struct.obFit = { inner: null }; add('출력 베어링 끼워맞춤', '보스 h7', '내륜 회전 (외륜 고정부는 범위 밖)', RULE.src.fit);
-    D.stages.forEach(s => { s.grade = RULE.grade; }); add('정밀도', `${RULE.grade}급`, '호브 + 이온질화 후 5~6급 중 보수 쪽', RULE.src.grade);
+    D.stages.forEach(s => { s.grade = RULE.grade; }); add('정밀도', `${RULE.grade}급`, '사용자 확정: 자동제원계산 전체 ISO 5급 기준', RULE.src.grade);
     add('판정 기준', `${RULE.basis === 'ideal' ? '이론 (오차 0, 옵션)' : 'ISO 6336:2019 (KISSsoft 방식)'} · SH ≥ 1.0 · SF ≥ 1.4`, '사용자 결정 AD-1 · SF-1', `${RULE.src.basis} · ${RULE.src.margin}`);
   }
 

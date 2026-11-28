@@ -210,6 +210,25 @@
       });
       put('3-6', { val: req.map((q, i) => q ? `${i + 1}단 m ${q.m} / 필요 ${f(q.mr, 3)} (${q.mode}) → 규격 ${q.std}` : '').join(' · '), ok: req.every(q => !q || q.m >= q.mr - 1e-6), req });
     }
+    // 3-7 치폭 b ≥ 10·m 규칙 (T29, 전문가 수동 설계 경고)
+    {
+      const bChecks = S.map((s, i) => {
+        const minB = 10 * s.st.m;
+        const ok = s.st.b >= minB - 1e-6;
+        return { i, b: s.st.b, minB, ok, txt: `${i + 1}단 b ${f(s.st.b, 1)} mm${ok ? '' : ` < 10m(${f(minB, 1)} mm)`}` };
+      });
+      put('3-7', { val: bChecks.map(c => c.txt).join(' · ') + ' (기준 b ≥ 10m)', ok: bChecks.every(c => c.ok) });
+    }
+    // 6-6 캐리어 두께 규칙: 양단 b+10·m / 편단 10·m (T29, 전문가 수동 설계 경고)
+    {
+      const cChecks = S.map((s, i) => {
+        const car = s.carrier, dbl = s.st.pin?.type !== 'single';
+        const w = car?.width, minW = dbl ? s.st.b + 10 * s.st.m : 10 * s.st.m;
+        const ok = Number.isFinite(w) ? w >= minW - 1e-6 : true;
+        return { ok, txt: `${i + 1}단 ${dbl ? '양단' : '편단'} ${f(w, 1)} / 권장 ${f(minW, 1)} mm` };
+      });
+      put('6-6', { val: cChecks.map(c => c.txt).join(' · '), ok: cChecks.every(c => c.ok) });
+    }
 
     // 7-2 / 9-4 니들
     {
@@ -258,7 +277,7 @@
     put('12-6', { kind: 'in', val: `${RV[D.review.status] || D.review.status}${D.review.by ? ' · ' + D.review.by : ''}${D.review.date ? ' · ' + D.review.date : ''}`, ok: D.review.status === 'approved' ? true : D.review.status === 'rejected' ? false : null });
     put('gate-12', { ok: D.review.status === 'approved' ? true : null, val: '' });
 
-    // D1 ~ D6 가공·원가
+    // D1 ~ D4 가공성
     const PN = { hob: '호빙', shape: '셰이핑', skive: '스카이빙', broach: '브로칭', wire: '와이어컷', mill: '선삭+밀링', plate: '판 조립', sinter: '소결·MIM', turn: '선삭', cast: '주조+가공', buy: '구매품', grind: '연삭' };
     put('D1', { kind: 'in', val: Object.entries(D.dfm.proc).map(([k, v]) => `${{ sun: '썬', planet: '유성', ring: '링', carrier: '캐리어', pin: '핀' }[k]} ${PN[v] || v}`).join(' · ') });
     {
@@ -285,12 +304,6 @@
       (R.carrierPin || []).forEach((c, i) => { if (c.geometry?.wall) th.push([`C${i + 1} 판 (자동)`, c.geometry.wall, 1]); if (c.geometry?.pocket) th.push([`C${i + 1} 포켓 폭`, c.geometry.pocket, 2]); });
       const bad = th.filter(([, v, mn]) => v < mn - 1e-3);
       put('D4', { kind: 'calc', val: bad.length ? '부족: ' + bad.map(([n, v, mn]) => `${n} ${f(v, 2)} < ${f(mn, 2)} mm`).join(' · ') : `최소 두께 통과 (${th.length}곳)`, ok: !bad.length, th });
-    }
-    {
-      const c = costModel(R, D, L);
-      put('D5', { kind: 'calc', val: c ? `약 ${Math.round(c.total).toLocaleString('ko-KR')} 원/대 (수량 ${D.dfm.qty}) · 상위: ${c.items.slice(0, 3).map(x => x.name).join(', ')}` : '부품 목록 없음', ok: null, cost: c });
-      const sug = savings(R, D, c);
-      put('D6', { kind: 'calc', val: sug.length ? `${sug.length}개 제안 · 최대 ${sug[0].t}` : '추가 제안 없음', ok: null, sug });
     }
     return out;
   }
@@ -364,45 +377,6 @@
     </div>`;
   }
 
-  // rough unit cost (KRW): stock + machining time + heat treatment + purchased parts, setup spread over the batch
-  function costModel(R, D, L) {
-    let parts = []; try { parts = globalThis.PGD3D ? PGD3D.partsList(R, D) : []; } catch (e) { }
-    if (!parts.length) return null;
-    const dm = D.dfm, rate = dm.rate / 60, items = [];   // 원/분
-    // [가공 분, 셋업 분, 열처리 여부, 소재] per part kind (가정)
-    const T = id => {
-      const stage = R.ctx.stages[Number(id.replace(/\D/g, '') || 1) - 1];
-      const tooth = stage ? (id.startsWith('sun') ? stage.st.s : id.startsWith('planet') ? stage.st.p : stage.geo.r) * stage.st.b : 0;
-      if (/^sun/.test(id)) return [6 + .02 * tooth * (dm.proc.sun === 'hob' ? 1 : 1.5), 45, 1, 'steel'];
-      if (/^planet/.test(id)) return [(4 + .02 * tooth) * (dm.proc.planet === 'hob' ? .5 : 1), 45, 1, 'steel'];   // 스택 호빙
-      if (/^ring/.test(id)) return [10 + tooth * ({ shape: .06, skive: .02, broach: .005, wire: .15 }[dm.proc.ring] || .06), 90, 1, 'steel'];
-      if (/^carrier/.test(id)) return [{ mill: 25, plate: 18, sinter: 3 }[dm.proc.carrier] || 25, 60, 0, 'steel'];
-      if (/^pin/.test(id)) return dm.proc.pin === 'buy' ? [0, 0, 0, 'buy', 150] : [3, 30, 1, 'steel'];
-      if (/^needle/.test(id)) return [0, 0, 0, 'buy', D.needle.some(n => n.use) ? 600 : 1500];
-      if (id === 'xroller') return [0, 0, 0, 'buy', 60000];
-      return [5, 30, 0, 'steel'];
-    };
-    for (const p of parts) {
-      const [tm, setup, ht, mat, buy] = T(p.id), q = p.qty || 1, kg = (p.mass || 0) * q;
-      const material = mat === 'buy' ? (buy || 0) * q : kg * 1.6 * (mat === 'alu' ? dm.alu : dm.steel);
-      const mach = tm * q * rate + setup * rate / Math.max(1, dm.qty), heat = ht ? kg * dm.ht + 500 : 0;
-      items.push({ id: p.id, name: p.name, material, mach, heat, total: material + mach + heat });
-    }
-    items.sort((a, b) => b.total - a.total);
-    return { items, total: items.reduce((s, x) => s + x.total, 0) };
-  }
-  function savings(R, D, c) {
-    if (!c) return [];
-    const S = R.ctx.stages, s = [], by = id => c.items.filter(x => x.id.startsWith(id)).reduce((t, x) => t + x.total, 0);
-    if (S.length > 1 && S[0].st.p === S[1].st.p && S[0].st.m === S[1].st.m && S[0].st.b !== S[1].st.b) s.push({ t: '1·2단 유성 치폭 통일 → 유성 공용화', v: by('planet') * .15 });
-    if (D.dfm.proc.pin !== 'buy') s.push({ t: '유성핀을 규격 니들 롤러 축·다월핀 구매품으로', v: by('pin') * .5 });
-    if (S.some(x => x.st.beta > 0)) s.push({ t: '스퍼(β 0°)로 바꾸면 링 셰이핑 나선 가이드 불필요 (εβ 경고 감수)', v: by('ring') * .25 });
-    if (D.dfm.qty >= 1000 && D.dfm.proc.carrier !== 'sinter') s.push({ t: '수량 1000대 이상 → 캐리어 소결·MIM', v: by('carrier') * .5 });
-    if (D.dfm.qty >= 2000 && D.dfm.proc.ring !== 'broach') s.push({ t: '대량 → 링 브로칭', v: by('ring') * .4 });
-    if (!D.needle.some(n => n.use)) s.push({ t: '니들 케이지 → 풀니들 (외륜 없는 궤도면 겸용)', v: by('needle') * .4 });
-    return s.sort((a, b) => b.v - a.v).map(x => ({ t: x.t, v: Math.round(x.v) }));
-  }
-
   // ---------------------------------------------------------------- forms (rendered by the app's num/sel/chk helpers)
   const JOPT = [['integral', '일체'], ['spline', '스플라인'], ['key', '키'], ['press', '압입']];
   const FORMS = {
@@ -429,9 +403,7 @@
     'D1': { view: 'out', title: '가공 방식', f: [['sel', 'dfm.proc.sun', '썬', [['hob', '호빙'], ['shape', '셰이핑']]], ['sel', 'dfm.proc.planet', '유성', [['hob', '호빙 (스택)'], ['shape', '셰이핑']]], ['sel', 'dfm.proc.ring', '링', [['shape', '셰이핑'], ['skive', '파워 스카이빙'], ['broach', '브로칭'], ['wire', '와이어컷']]], ['sel', 'dfm.proc.carrier', '캐리어', [['mill', '일체 선삭+밀링'], ['plate', '판 조립'], ['sinter', '소결·MIM']]], ['sel', 'dfm.proc.pin', '핀', [['buy', '구매품'], ['grind', '자체 연삭']]]] },
     'D2': { view: 'out', title: '공구·공정 제약', f: [] },
     'D4': { view: 'out', title: '가공 가능 검사 (최소 두께)', f: [] },
-    'D5': { view: 'out', title: '원가 추정 (가정 단가)', f: [['num', 'dfm.qty', '생산 수량'], ['num', 'dfm.rate', '가공 임률 (원/h)'], ['num', 'dfm.steel', '강 소재 (원/kg)'], ['num', 'dfm.alu', '알루미늄 소재 (원/kg)'], ['num', 'dfm.ht', '열처리 (원/kg)']] },
-    'D6': { view: 'out', title: '원가 절감 대안', f: [] },
   };
 
-  globalThis.PGDChecks = { ensure, compute, outBearingFit, OB_FIT_STD, ringReaction, applyNeedles, migrateNeedles, FORMS, needleCalc, costModel, assemblySteps };
+  globalThis.PGDChecks = { ensure, compute, outBearingFit, OB_FIT_STD, ringReaction, applyNeedles, migrateNeedles, FORMS, needleCalc, assemblySteps };
 })();

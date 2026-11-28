@@ -140,7 +140,6 @@
     ['I12a', 'Fr', '출력 외력 — 반경 하중 Fr', 'N', '', 'num', '0'],
     ['I12b', 'Fa', '출력 외력 — 축 하중 Fa', 'N', '', 'num', '0'],
     ['I12c', 'M', '출력 외력 — 모멘트 M', 'N·m', '', 'num', '0'],
-    ['K1', 'kappa', '토크 계수 κ (출력 토크 / 베어링 허용 모멘트)', '', '', 'num', '0.2 (실물 RH065 0.18 · PI82 0.25 보정, 가정)'],
     ['K2', 's0', '베어링 허용 모멘트 정적 안전율 s0', '', '', 'num', '1.0'],
   ].map(([id, key, label, unit, need, type, blank]) => ({ id, key, label, unit, need, type, blank }));
   const BY_BF = Object.fromEntries(FIELDS_BF.map(f => [f.id, f]));
@@ -162,9 +161,8 @@
       if (x < 0) { err(f.id, '음수 불가'); continue; }
       q[f.key] = x;
     }
-    for (const k of ['ratio', 'nr', 'lifeH', 'kappa', 's0']) if (q[k] === 0) err(FIELDS_BF.find(f => f.key === k).id, '0보다 커야 함');
+    for (const k of ['ratio', 'nr', 'lifeH', 's0']) if (q[k] === 0) err(FIELDS_BF.find(f => f.key === k).id, '0보다 커야 함');
     if (q.ratio > 0 && (q.ratio < 3 || q.ratio > 100)) err('I7', '3 ~ 100 범위 (1단 3~10, 2단 9~100)');
-    if (q.kappa > 1) err('K1', '1 이하 (토크 계수)');
     if (q.hollow > 0 && q.bearing && q.hollow >= q.bearing.d) err('I10', `출력 베어링 내경 Ø${q.bearing.d} 이상`);
     if (!given.gap) { q.gap = 3; if (q.ratio > 10) asm('G1', '1·2단 캐리어 간격 3 mm (가정)'); }
     if (!given.shift) { q.shift = false; asm('O1', '전위 탐색 안 함 (전위 0)'); }
@@ -173,14 +171,18 @@
     if (!given.hollow) { q.hollow = null; asm('I10', '중공 미입력 → 가능한 최대 (썬 림 한계까지 보어 확대)'); }
     if (!given.lifeH) { q.lifeH = LIFE0; asm('I11', `정격 수명 ${LIFE0.toLocaleString('en-US')} h`); }
     for (const k of ['Fr', 'Fa', 'M']) if (!given[k]) q[k] = 0;
-    if (!given.kappa) { q.kappa = 0.2; asm('K1', '토크 계수 κ 0.2 (가정 — 실물 2건 보정)'); }
+    if (!isBlank(cells.K1)) asm('K1', '구 베어링 기준 양식 전용: 이전 토크 계수 대신 M0/3 적용 (M0는 기울임 참고값)');
     if (!given.s0) q.s0 = 1;
     const ok = !errors.length;
     let derived = null;
-    if (ok) { const dp = q.bearing.dp ?? (q.bearing.d + q.bearing.D) / 2, M0 = q.bearing.C0 * dp / (2000 * q.s0); derived = { dp: r6(dp), M0: r6(M0), T: r6(M0 * q.kappa), nOut: r6(q.nr / q.ratio) }; }
+    if (ok) {
+      const BF = root.PGDBearingFirst || require('./bearing-first.js');
+      const { dp, M0, Trated, Tpeak } = BF.torqueFromBearing(q.bearing, { s0: q.s0 });
+      derived = { dp: r6(dp), M0: r6(M0), T: r6(Trated), Trated: r6(Trated), Tpeak: r6(Tpeak), nOut: r6(q.nr / q.ratio) };
+    }
     const meta = { client: q.client, requester: q.requester, date: q.date, application: q.application };
     return { ok, format: FORMAT_BF, input: q, given, meta, derived, errors, assumptions,
-      bearing: q.bearing, ratio: q.ratio, gap: q.gap, shift: q.shift, shared: q.shared, carb: q.carb, hollow: q.hollow, rpm: q.nr, lifeH: q.lifeH, ext: { Fr: q.Fr, Fa: q.Fa, M: q.M }, kappa: q.kappa, s0: q.s0 };
+      bearing: q.bearing, ratio: q.ratio, gap: q.gap, shift: q.shift, shared: q.shared, carb: q.carb, hollow: q.hollow, rpm: q.nr, lifeH: q.lifeH, ext: { Fr: q.Fr, Fa: q.Fa, M: q.M }, s0: q.s0 };
   }
 
   // ---- .xlsx 읽기 (zip 중앙 디렉터리 + deflate-raw) ----
@@ -251,13 +253,13 @@
       const m = /^A(\d+)$/.exec(ref); if (!m) continue;
       const id = String(grid[ref]).trim();
       if (id === 'FORMAT') { cells.FORMAT = grid['C' + m[1]]; continue; }
-      if (!BY[id]) continue;
+      if (!BY[id] && !(bf && id === 'K1')) continue;
       if (id in cells) dup.push(id);
       cells[id] = grid['C' + m[1]];
     }
     const res = bf ? parseBF(cells, opt) : parse(cells, opt);
     if (cells.FORMAT !== FMT) res.errors.unshift({ id: 'FORMAT', msg: `양식 버전 불일치 ("${cells.FORMAT ?? '없음'}", 필요 ${FMT}) — 최신 의뢰서 양식 사용` });
-    for (const id of dup) res.errors.unshift({ id, msg: BY[id].label + ': ID가 두 번 나옴' });
+    for (const id of dup) res.errors.unshift({ id, msg: (BY[id]?.label || id) + ': ID가 두 번 나옴' });
     res.ok = !res.errors.length; if (!res.ok) { res.engineReq = null; res.target = null; }
     res.cells = cells;
     return res;

@@ -7,8 +7,10 @@ const fmtN0 = x => Number.isFinite(x) ? Math.round(x).toLocaleString('ko-KR') : 
 const fmtH = h => !Number.isFinite(h) ? (h === Infinity ? '∞' : '—') : h >= 1e6 ? (h / 1e6).toFixed(1) + 'M' : h >= 1e4 ? (h / 1e3).toFixed(0) + 'k' : h.toFixed(0);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const KEY = 'pgd-design-v1';
+const EXPERT_KEY = 'pgd-expert-v1';
+let EXPERT = (() => { try { return localStorage.getItem(EXPERT_KEY) === '1'; } catch (_) { return false; } })();
 let LOADNOTES = [];
-let D = load(), R = null, MC = null, SENS = null, view = 'map', GOOD = null;
+let D = load(), R = null, MC = null, SENS = null, view = 'design', GOOD = null;
 const analysisJobs = window.createAnalysisJobs(E, () => new Worker('worker.js?v=ring-duty-1'));
 
 function fillMissing(dst, src) { for (const k in src) { if (dst[k] === undefined || dst[k] === null && src[k] !== null && typeof src[k] === 'object') dst[k] = JSON.parse(JSON.stringify(src[k])); else if (Array.isArray(src[k]) && Array.isArray(dst[k])) { dst[k].forEach((v, i) => { if (v && typeof v === 'object' && src[k][i] && typeof src[k][i] === 'object' && !Array.isArray(v)) fillMissing(v, src[k][i]); }); } else if (src[k] && typeof src[k] === 'object' && dst[k] && typeof dst[k] === 'object') fillMissing(dst[k], src[k]); } return dst; }
@@ -19,10 +21,19 @@ function migrateLoaded(d) {
   const diff = E.syncSharedRing(d);
   LOADNOTES = diff.length ? [`불러온 파일의 공용 링: 2단에 1단과 다른 값이 있어 1단 값을 채택했습니다 — ${diff.map(x => `${x.label} ${JSON.stringify(x.was ?? '빈칸')} → ${JSON.stringify(x.now ?? '빈칸')}`).join(' · ')}`] : [];
   if (window.PGDChecks) LOADNOTES.push(...PGDChecks.migrateNeedles(d));
+  if (window.PGDBearingFirst?.migrateLegacyLimit(d)) LOADNOTES.push('저장 토크를 구 베어링 기준에서 보정했습니다. M0는 베어링 기울임 참고값입니다.');
   return d;
 }
 function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.schema === 'pgd/1') { s.config.floatingSun = false; return migrateLoaded(s); } } catch (e) { } return E.defaultDesign(); }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { } }
+function showSaveError(msg) {
+  const b = $('#saveBanner'), m = $('#saveBannerMsg');
+  if (b && m) { m.textContent = msg; b.hidden = false; }
+}
+if (window.PGDStorage) window.PGDStorage.onError(showSaveError);
+function save() {
+  if (window.PGDStorage) { window.PGDStorage.saveDraft(KEY, D); return; }
+  try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { showSaveError('현재 작업 자동 저장에 실패했습니다: ' + e.message); }
+}
 const get = p => p.split('.').reduce((o, k) => o?.[k], D);
 const set = (p, v) => { const ks = p.split('.'), last = ks.pop(); ks.reduce((o, k) => (o[k] ??= {}), D)[last] = v; };
 
@@ -114,7 +125,7 @@ const STEPS = [
   ['s3', '기어설계', '4. 제원–형상'], ['s4', '', '5. 치형 검사'], ['s5', '', '6. 정밀도–치형 수정'],
   ['s7', '구조 해석–강도', '7. 하중 계수'], ['s8', '', '8. 기어 강도'], ['s9', '', '9. 베어링'], ['scar', '', '10. 캐리어–핀'],
   ['shous', '', '11. 조립·부품 형상'], ['smat', '', '12. 소재'],
-  ['s10', '검증', '13. 성능 예측'], ['s11', '', '14. 가상 검증'], ['reg', '', '15. 가정 대장'], ['out', '', '출력물·가공·원가']
+  ['s10', '검증', '13. 성능 예측'], ['s11', '', '14. 가상 검증'], ['reg', '', '15. 가정 대장'], ['out', '', '출력물·가공성']
 ];
 function status(id) {
   if (!R || R.errors?.length) return ['s3', 's4', 'overview'].includes(id) ? 'bad' : '';
@@ -134,7 +145,7 @@ function status(id) {
 }
 // ------------------------------------------------------------------ design process (PGDProc)
 const VIEW_TITLE = { s1: '요구사양', s2: '구성–감속비', s3: '제원–형상', s4: '치형 검사', s5: '정밀도–치형 수정', s7: '하중 계수', s8: '기어 강도',
-  scar: '캐리어–핀', s9: '베어링', shous: '조립·부품 형상', smat: '소재', s10: '성능 예측', s11: '가상 검증', reg: '가정 대장', out: '출력물·가공·원가' };
+  scar: '캐리어–핀', s9: '베어링', shous: '조립·부품 형상', smat: '소재', s10: '성능 예측', s11: '가상 검증', reg: '가정 대장', out: '출력물·가공성' };
 let XC = null, XC_MC;
 function procExtra() {
   if (XC && XC_MC === MC) return XC;
@@ -144,7 +155,7 @@ function procExtra() {
   XC = X; XC_MC = MC; return X;
 }
 function procEval() { return window.PGDProc ? PGDProc.evaluate(R, D, procExtra()) : []; }
-// 간소 입력 모드: 30분 초안에 쓰지 않는 11 검증 · 12 출력물 · D 가공·원가 단계는 목록에서 숨긴다 ('입력 전체'에서 다시 보임)
+// 간소 입력 모드: 30분 초안에 쓰지 않는 11 검증 · 12 출력물 · D 가공성 단계는 목록에서 숨긴다 ('입력 전체'에서 다시 보임)
 const HIDE_MIN = ['11', '12', 'D'];
 function procNav() { const E2 = procEval(); return FULLIN ? E2 : E2.filter(g => !HIDE_MIN.includes(String(g.n))); }
 const gateCls = ok => ok === true ? 'ok' : ok === false ? 'bad' : '';
@@ -264,7 +275,7 @@ function itemPage(id) {
   const ext = c.CK[id] ? (c.CK[id].html || '') + extraHTML(id, c.CK[id]) : '';
   const wid = (sp.w || []).map(widgetHTML).join('');
   return `${prog}
-    <div class="ihead"><span class="iid">${id}</span><div class="ittl"><div class="ist"><button class="lnk" data-v="st-${k}">${k === 'D' ? 'D 가공·원가' : k + '단계 · ' + esc(it.sname)}</button> · ${idx + 1} / ${O.length}</div><h2>${esc(it.t)}</h2><div class="isrc">${srcChips(id)}</div></div>
+    <div class="ihead"><span class="iid">${id}</span><div class="ittl"><div class="ist"><button class="lnk" data-v="st-${k}">${k === 'D' ? 'D 가공성' : k + '단계 · ' + esc(it.sname)}</button> · ${idx + 1} / ${O.length}</div><h2>${esc(it.t)}</h2><div class="isrc">${srcChips(id)}</div></div>
       <div class="ibadge">${rvBadge(st)}<span>${RV[st][1]}</span></div></div>
     ${errBox()}${alerts}
     ${wwwHTML(sp)}
@@ -307,10 +318,10 @@ function stagePage(k) {
   const E2 = procEval(), g = E2.find(x => String(x.n) === k);
   if (!g) return head('설계 단계', '단계를 찾을 수 없습니다.');
   const c = ictx(), idx = STAGE_KEYS.indexOf(k), prev = STAGE_KEYS[idx - 1], next = STAGE_KEYS[idx + 1];
-  const nameOf = key => key === 'D' ? '가공·원가' : E2.find(y => String(y.n) === key)?.name || '';
+  const nameOf = key => key === 'D' ? '가공성' : E2.find(y => String(y.n) === key)?.name || '';
   const sts = g.items.map(i => rvState(i.id, c)), done = sts.filter(s => s === 'done').length, stale = sts.filter(s => s === 'stale').length;
   const first = g.items.find((i, n) => sts[n] !== 'done')?.id || g.items[0].id;
-  return `<div class="shead"><span class="snum">${k}</span><div><h2>${esc(k === 'D' ? '가공·원가 (병행 트랙)' : g.name)}</h2><p class="lead">항목 ${g.total}개 · 검토 완료 ${done}${stale ? ` · <b class="bad">재검토 ${stale}</b>` : ''} · 항목을 누르면 전용 페이지로 갑니다.</p></div><button class="btn primary" data-goit="${first}">${first}부터 검토 →</button></div>
+  return `<div class="shead"><span class="snum">${k}</span><div><h2>${esc(k === 'D' ? '가공성 (병행 트랙)' : g.name)}</h2><p class="lead">항목 ${g.total}개 · 검토 완료 ${done}${stale ? ` · <b class="bad">재검토 ${stale}</b>` : ''} · 항목을 누르면 전용 페이지로 갑니다.</p></div><button class="btn primary" data-goit="${first}">${first}부터 검토 →</button></div>
     <div class="pgate ${gateCls(g.gate.ok)}">단계 게이트 · ${esc(g.gate.t)} — ${g.gate.ok === true ? '통과' : g.gate.ok === false ? '미달' : '판정 기준 없음 (설계자 확인)'}</div>
     <ol class="slist">${g.items.map((i, n) => { const sp = IT()[i.id] || {}, ok = itemOk(i.id, c); return `<li><button data-goit="${i.id}"><span class="pid">${i.id}</span><span class="st"><b>${esc(i.t)}</b><small>${esc(sp.what || '')}</small></span><span class="srcs">${srcChips(i.id)}</span><span class="pval">${esc(String(i.val ?? ''))}</span>${okMark(ok)}${rvBadge(sts[n])}</button></li>`; }).join('')}</ol>
     <div class="pager">${prev ? `<button class="btn" data-v="st-${prev}">← ${prev} ${esc(nameOf(prev))}</button>` : '<span></span>'}${next ? `<button class="btn primary" data-v="st-${next}">${next} ${esc(nameOf(next))} →</button>` : ''}</div>`;
@@ -355,7 +366,7 @@ function corePage() {
   return `<div class="shead"><span class="snum">핵심</span><div><h2>핵심 검토 ${O.length}</h2><p class="lead">99개 공정 항목을 서로 얽힌 것끼리 ${O.length}개로 묶은 축소 흐름입니다. 검토 완료 ${done} / ${O.length}${stale ? ` · <b class="bad">재검토 ${stale}</b>` : ''}. 묶음 페이지에서 입력·계산·판정을 한 번에 보고, 세부 항목은 99개 항목 페이지로 바로 갈 수 있습니다.</p></div><button class="btn primary" data-gocg="${first}">${gnum(first)}부터 검토 →</button></div>` +
     (errBox() || '') +
     Gs.PH.map(p => `<h3 class="cardsh">${p.n}. ${esc(p.name)}</h3><ol class="slist">${p.items.map(id => { const g = Gs.G[id]; return `<li><button data-gocg="${id}"><span class="pid">${gnum(id)}</span><span class="st"><b>${esc(g.t)}</b><small>${esc(g.what)}</small></span><span class="srcs">${srcChips(id)}</span><span class="pval">세부 ${g.m.length}</span>${okMark(gOk(id, c))}${rvBadge(sts[id])}</button></li>`; }).join('')}</ol>`).join('') +
-    `<p class="note" style="margin-top:16px">묶음에 넣지 않은 공정 항목(출력물 12-1~12-6, 조립 순서 8-7, 가공·원가 D1·D2·D5·D6)은 '전체 항목'에 그대로 있습니다.</p>`;
+    `<p class="note" style="margin-top:16px">묶음에 넣지 않은 공정 항목(출력물 12-1~12-6, 조립 순서 8-7, 가공성 D1~D4)은 '전체 항목'에 그대로 있습니다.</p>`;
 }
 function groupPage(id) {
   const c = ictx(), Gs = GR(), g = Gs.G[id], sp = gspec(id);
@@ -572,7 +583,11 @@ function renderRail() {
   const E2 = procNav(), c = ictx(), cur = view.startsWith('st-') ? view.slice(3) : view.startsWith('it-') ? itemStage(view.slice(3)) : null, curItem = view.startsWith('it-') ? view.slice(3) : null;
   const tab = (id, t, on) => `<button data-v="${id}" aria-current="${on}">${t}</button>`;
   const coreOn = view === 'core' || view.startsWith('cg-');
-  $('#tabs').innerHTML = tab('req', '설계 의뢰', view === 'req') + tab('db', '설계 DB', view === 'db') + tab('map', '설계 지도', view === 'map') + tab('core', '핵심 검토', coreOn) + tab('it-' + LASTITEM, '전체 항목', !!cur) + tab('studio', '부품 편집', view === 'studio') + tab('overview', '3D · 종합판정', view === 'overview') + tab('proc', '체크리스트', view === 'proc');
+  document.body.classList.toggle('expert-mode', EXPERT);
+  const expChk = $('#bExpert'); if (expChk) expChk.checked = EXPERT;
+  $('#tabs').innerHTML = EXPERT
+    ? tab('design', '설계', view === 'design') + tab('req', '설계 의뢰', view === 'req') + tab('db', '설계 DB', view === 'db') + tab('map', '설계 지도', view === 'map') + tab('core', '핵심 검토', coreOn) + tab('it-' + LASTITEM, '전체 항목', !!cur) + tab('studio', '부품 편집', view === 'studio') + tab('overview', '3D · 종합판정', view === 'overview') + tab('proc', '체크리스트', view === 'proc') + tab('report', '리포트', view === 'report')
+    : tab('design', '설계', view === 'design') + tab('report', '결과 · 리포트', view === 'report') + tab('db', '내 설계', view === 'db');
   $('#tabs').querySelectorAll('button').forEach(b => b.onclick = () => go(b.dataset.v));
   // 모바일: 현재 탭이 가로 스크롤 밖에 있으면 보이게
   const curTab = $('#tabs').querySelector('[aria-current=true]'); if (curTab && $('#tabs').scrollWidth > $('#tabs').clientWidth) curTab.scrollIntoView({ block: 'nearest', inline: 'center' });
@@ -580,7 +595,7 @@ function renderRail() {
   const all = ord(), sts = Object.fromEntries(all.map(x => [x, rvState(x, c)])), nd = all.filter(x => sts[x] === 'done').length, ns = all.filter(x => sts[x] === 'stale').length;
   $('#rail').innerHTML = `<div class="rprog"><div><b>${nd}</b> / ${all.length} 검토${ns ? ` · <span class="bad">재검토 ${ns}</span>` : ''}</div><i style="width:${nd / all.length * 100}%"></i></div><div class="grp">설계 단계</div>` +
     E2.map(g => { const k = String(g.n), open = k === cur, d = g.items.filter(i => sts[i.id] === 'done').length, s = g.items.some(i => sts[i.id] === 'stale');
-      return `<button data-v="st-${k}" class="stg" aria-current="${open && !curItem}" aria-expanded="${open}"><span class="dot ${gateCls(g.gate.ok)}"></span><span class="sn">${k}</span>${esc(k === 'D' ? '가공·원가' : g.name)}<small class="${s ? 'bad' : ''}">${d}/${g.total}</small></button>` +
+      return `<button data-v="st-${k}" class="stg" aria-current="${open && !curItem}" aria-expanded="${open}"><span class="dot ${gateCls(g.gate.ok)}"></span><span class="sn">${k}</span>${esc(k === 'D' ? '가공성' : g.name)}<small class="${s ? 'bad' : ''}">${d}/${g.total}</small></button>` +
         (open ? `<div class="its">${g.items.map(i => { const ok = itemOk(i.id, c); return `<button data-v="it-${i.id}" class="it ${curItem === i.id ? 'on' : ''}"><span class="dot ${ok === true ? 'ok' : ok === false ? 'bad' : ''}"></span><span class="iid">${i.id}</span><span class="itt">${esc(i.t)}</span>${rvBadge(sts[i.id])}</button>`; }).join('')}</div>` : ''); }).join('');
   $('#rail').querySelectorAll('button[data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
   $('#rail').querySelector('.it.on')?.scrollIntoView({ block: 'nearest' });
@@ -597,11 +612,17 @@ function go(id, anchor) {
   try { history.replaceState(null, '', '#' + id); } catch (e) { }
   renderRail(); render(); window.scrollTo(0, 0); applyFocus();
 }
+function bearingM0Nm(d = D) {
+  const b = d?.outBearing;
+  if (!(b?.C0 > 0 && b?.dp > 0)) return NaN;
+  const s0 = Math.max(1, d?.req?.s0 || 1);
+  return b.C0 * b.dp / (2000 * s0);
+}
 function torqueBars(target, limit) {
   if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(limit) || limit < 0) return '<p class="note">토크 비교 계산 불가</p>';
   const scale = Math.max(target, limit);
   const row = (title, value, cls) => `<div class="pg-compare-row"><div class="pg-compare-label"><span>${title}</span><b>${fmt(value, 1)} N·m</b></div><span aria-hidden="true" class="pg-bar ${cls}"><i style="width:${100 * value / scale}%"></i></span></div>`;
-  return `<div class="pg-compare">${row('요구 정격', target, '')}${row('기어·유성 베어링 한계', limit, limit < target ? 'limit bad' : 'limit')}</div>`;
+  return `<div class="pg-compare">${row('요구 정격', target, '')}${row('허용 정격 (기어·유성 베어링)', limit, limit < target ? 'limit bad' : 'limit')}</div>`;
 }
 function renderVerdict() {
   const el = $('#verdict'), chip = $('#vchip');
@@ -610,9 +631,25 @@ function renderVerdict() {
   const unavailable = R?.verdict?.filter(missing) || [];
   const status = [failed.length && failed.length + '개 미달', unavailable.length && unavailable.length + '개 계산 불가'].filter(Boolean).join(' · ') || '계산 항목 충족';
   const ok = !failed.length && !unavailable.length;
+  const ob = D?.outBearing, rawExt = D?.req?.ext;
+  const extList = Array.isArray(rawExt) ? rawExt : rawExt ? [rawExt] : [];
+  let obFs = NaN, obFsE = R?.outBearing?.s0emerg;
+  if (ob?.C0 > 0 && ob?.dp > 0 && extList.length) {
+    const p0s = extList.map(e => (e.Fr || 0) + 2000 * (e.M || 0) / ob.dp + 0.44 * (e.Fa || 0)).filter(p => p > 0);
+    if (p0s.length) {
+      const p0Max = Math.max(...p0s);
+      obFs = ob.C0 / p0Max;
+      if (!Number.isFinite(obFsE)) {
+        const ke = D.req.Trated > 0 && D.req.Temerg > 0 ? Math.abs(D.req.Temerg / D.req.Trated) : 3;
+        obFsE = obFs / Math.max(1, ke);
+      }
+    }
+  }
+  const fsTxt = Number.isFinite(obFs) ? (obFs > 99 ? '>99' : fmt(obFs, 1)) : '무부하';
+  const fsETxt = Number.isFinite(obFsE) ? (obFsE > 99 ? '>99' : fmt(obFsE, 1)) : '무부하';
   if (chip) {
     if (!R || R.errors?.length) chip.innerHTML = '<b class="bad">계산 불가</b>';
-    else chip.innerHTML = `<span>한계 ${fmt(R.reducerCap, 1)} / 요구 ${fmt(D.req.Trated, 1)} N·m</span><span class="vb ${ok ? 'good' : 'bad'}">${status}</span><i>▾</i>`;
+    else chip.innerHTML = `<span>허용 정격 ${fmt(R.reducerCap, 1)} / 요구 정격 ${fmt(D.req.Trated, 1)} N·m · 피크 ${fmt(D.req.Tpeak, 1)} · 비상 ${fmt(D.req.Temerg, 1)} · 정격 fs ${fsTxt} · 비상 fs ${fsETxt}</span><span class="vb ${ok ? 'good' : 'bad'}">${status}</span><i>▾</i>`;
   }
   if (!R || R.errors?.length) { el.innerHTML = `<div class="kpi"><div class="label">계산 불가</div></div><ul class="warns">${(R?.errors || []).map(e => `<li>${esc(e)}</li>`).join('')}</ul><button type="button" class="btn" data-vgo="page:1-1">요구 조건 확인</button>`; bindVerdictLinks(el); return; }
   const bearing = R.bearingCap?.indexOf(R.reducerCap) >= 0 && R.reducerCap !== R.capacityLife;
@@ -716,8 +753,8 @@ function showTorqueTrace() {
     ${support}<div class="scroll"><table><tr><th>비교 항목</th><th>기준안</th><th>현재안</th></tr>
     ${tr('단별 유성 치폭 / 개수',ref?.sizes || '—',cur.sizes)}${tr('운전 기준',renderCase(ref),renderCase(cur))}
     ${tr('요구 정격 N·m', ref ? fmt(ref.target,1) : '—', fmt(cur.target,1))}${tr('요구 대비 여유 N·m', ref ? fmt(ref.total-ref.target,1) : '—', fmt(cur.total-cur.target,1))}
-    ${tr('기어 한계 N·m',ref ? fmt(ref.gear,2) : '—',diff('gear'))}${tr('기어 지배 부위',ref?.part || '—',cur.part)}${tr('지배점 하중계수',ref?.loadFactors || '—',cur.loadFactors)}
-    ${tr('감속기 한계 N·m',ref ? fmt(ref.total,2) : '—',diff('total'))}${tr('감속기 지배 부위',ref?.gov || '—',cur.gov)}
+    ${tr('기어 허용 정격 N·m',ref ? fmt(ref.gear,2) : '—',diff('gear'))}${tr('기어 지배 부위',ref?.part || '—',cur.part)}${tr('지배점 하중계수',ref?.loadFactors || '—',cur.loadFactors)}
+    ${tr('허용 정격 (기어·유성 베어링) N·m',ref ? fmt(ref.total,2) : '—',diff('total'))}${tr('지배 부위',ref?.gov || '—',cur.gov)}
     ${tr('유성 베어링 L10 (최저)', ref ? (ref.L10 < 1e4 ? fmtN0(ref.L10) : fmtH(ref.L10)) + ' h' : '—', (cur.L10 < 1e4 ? fmtN0(cur.L10) : fmtH(cur.L10)) + ' h' + (ref && Math.abs(ref.L10 - cur.L10) > 1e-6 * Math.max(1, ref.L10) ? ` — ${causes.brg || '베어링 입력 변화 없음 (하중 변화)'}` : ''))}
     ${tr('유성 베어링 C / C0 · 출처', ref ? ref.brg.map((b, i) => `${i + 1}단 ${fmtN0(b.C)} / ${fmtN0(b.C0)} N · ${b.src}`).join(' · ') : '—', cur.brg.map((b, i) => `${i + 1}단 ${fmtN0(b.C)} / ${fmtN0(b.C0)} N · ${b.src}`).join(' · '))}
     ${tr('하중분배 방식', ref?.share || '—', cur.share)}${tr('목표 수명', ref ? fmt(ref.life, 0) + ' h' : '—', fmt(cur.life, 0) + ' h' + (ref && ref.life !== cur.life ? ' (변경)' : ''))}
@@ -784,8 +821,6 @@ function extraHTML(id, ck) {
   if (id === '3-6' && ck.req) return tbl(['단', '현재 m', '필요 m', '지배', '규격'], ck.req.filter(Boolean).map((q, i) => [`${i + 1}단`, q.m, fmt(q.mr, 3), q.mode, `<b class="${q.m >= q.mr ? 'good' : 'bad'}">${q.std}</b>`]));
   if (id === '7-2' && ck.res) return tbl(['단', 'Dw×Lw', 'Z (최대)', 'C / C0 N', '경도 보정', '유성 보어', '유성 림'], ck.res.map((r, i) => r ? [`${i + 1}단`, `${r.Dw}×${fmt(r.Lw, 1)}`, `${r.Z} (${r.Zmax})`, `${fmt(r.C, 0)} / ${fmt(r.C0, 0)}`, `×${fmt(r.fH, 2)}`, `Ø${fmt(r.bore, 2)}`, `<b class="${r.rimOk ? 'good' : 'bad'}">${fmt(r.rim, 2)}</b>`] : [`${i + 1}단`, '기성', '', '', '', '', '']));
   if (id === 'D4' && ck.th) return tbl(['부위', '두께 mm', '최소 mm', ''], ck.th.map(([n, v, mn]) => [n, fmt(v, 2), fmt(mn, 2), v >= mn - 1e-3 ? '<b class="good">✓</b>' : '<b class="bad">✗</b>']));
-  if (id === 'D5' && ck.cost) return tbl(['부품', '소재', '가공', '열처리', '합계 원'], ck.cost.items.map(x => [esc(x.name), Math.round(x.material).toLocaleString('ko-KR'), Math.round(x.mach).toLocaleString('ko-KR'), Math.round(x.heat).toLocaleString('ko-KR'), `<b>${Math.round(x.total).toLocaleString('ko-KR')}</b>`])) + '<p class="note">가공 시간·셋업·열처리 단가는 가정값입니다. 견적 단가로 바꾸면 순위와 합계가 바로 갱신됩니다.</p>';
-  if (id === 'D6' && ck.sug) return ck.sug.length ? `<ul class="sug">${ck.sug.map(s => `<li>${esc(s.t)} <span class="x">약 ${s.v.toLocaleString('ko-KR')} 원/대 절감</span></li>`).join('')}</ul><p class="note">절감안을 적용하면 강도·공차가 바뀔 수 있으니 해당 단계로 돌아가 재검토하세요.</p>` : '';
   if (id === '12-2') return `<div class="row"><button class="btn" data-copy="sw">솔리드웍스 전역변수 복사</button><button class="btn" data-copy="cq">CadQuery 스크립트 복사</button><span class="x" id="copyMsg"></span></div><details><summary class="x">미리보기</summary><pre class="code">${esc(swVars())}</pre></details>`;
   if (id === '12-4') return datasheetHTML();
   if (id === '12-5') return `<ul class="sug">${Object.entries({ 'C1–S2': D.struct.c1s2, 'S1–모터축': D.struct.s1motor, 'C1 지지': D.struct.c1Support, '출력 베어링 위치': D.struct.obPos }).map(([k, v]) => `<li>${k}: <b>${esc(v)}</b></li>`).join('')}<li>가정 대장 ${R.register?.length || 0}개 — <a href="#reg">가정 대장 화면</a></li></ul>`;
@@ -795,7 +830,7 @@ function datasheetHTML() {
   const X = procExtra(), ck = X.CK || {}, v = k => R.verdict.find(x => (x.id || x.k) === k);
   const rows = [['감속비', `${fmt(R.ratio, 3)} : 1`], [`정격 토크 (${BASIS()})`, `${fmt(R.reducerCap, 2)} N·m`], ['시편 예측 P50', MC ? `${fmt(MC.capacity.p50, 1)} N·m` : '가상 검증 실행 후'], ['피크 정적 안전율', fmtV(v('피크 토크 정적 안전율'))],
     ['효율 (정격)', fmtV(v('효율 (정격, 추정)'))], ['출력 최대 백래시 · 조립 판정', `${fmt(R.backlash.range[1],2)} arcmin · ${R.backlash.ok ? '충족' : '미달'}`], ['비틀림 강성', `${fmt(R.stiffness?.NmPerArcmin, 1)} N·m/arcmin`], ['출력 베어링 L10', fmtV(v('출력 베어링 L10'))],
-    ['외경 × 길이', ck['1-6'] ? `Ø${fmt(ck['1-6'].Dout, 1)} × ${fmt(ck['1-6'].Lt, 1)} mm` : '—'], ['중량', X.mass ? `${fmt(X.mass, 0)} g` : '—'], ['정격 운전 온도', ck['10-6'] ? `${fmt(ck['10-6'].T, 1)} °C` : '—'], ['추정 원가', ck.D5?.cost ? `${Math.round(ck.D5.cost.total).toLocaleString('ko-KR')} 원/대` : '—']];
+    ['외경 × 길이', ck['1-6'] ? `Ø${fmt(ck['1-6'].Dout, 1)} × ${fmt(ck['1-6'].Lt, 1)} mm` : '—'], ['중량', X.mass ? `${fmt(X.mass, 0)} g` : '—'], ['정격 운전 온도', ck['10-6'] ? `${fmt(ck['10-6'].T, 1)} °C` : '—']];
   return `<table class="ptbl ds">${rows.map(([k, x]) => `<tr><th>${k}</th><td>${x}</td></tr>`).join('')}</table>`;
 }
 function swVars() {
@@ -831,7 +866,7 @@ function procView() {
   const cnt = { D: 0, C: 0, M: 0, A: 0 }; all.forEach(id => { const k = srcCounts(id); for (const g in k) cnt[g] += k[g]; });
   const rvc = s => all.filter(x => (sts[x] || '') === s).length;
   const bar = ['D', 'C', 'M', 'A'].map(g => `<span class="pbar ${S[g].c}" style="flex:${cnt[g]}">${S[g].t} ${cnt[g]}</span>`).join('');
-  const card = g => `<div class="card pcard"><div class="ph"><h3>${g.n} ${esc(g.n === 'D' ? '가공·원가' : g.name)}</h3><span class="x">${g.items.filter(i => sts[i.id] === 'done').length}/${g.total} 검토</span></div>
+  const card = g => `<div class="card pcard"><div class="ph"><h3>${g.n} ${esc(g.n === 'D' ? '가공성' : g.name)}</h3><span class="x">${g.items.filter(i => sts[i.id] === 'done').length}/${g.total} 검토</span></div>
     <ul class="plist">${g.items.map(i => `<li data-goit="${i.id}" tabindex="0" role="button" title="${i.id} 전용 페이지로"><span class="pid">${i.id}</span><span class="pt">${esc(i.t)}</span><span class="srcs">${srcChips(i.id)}</span>${okMark(itemOk(i.id, c))}${rvBadge(sts[i.id])}</li>`).join('')}</ul>
     <div class="pgate ${gateCls(g.gate.ok)}">게이트 · ${esc(g.gate.t)} ${g.gate.ok === true ? '통과' : g.gate.ok === false ? '미달' : '판정 기준 없음'}</div></div>`;
   return head('설계 공정 체크리스트', `${all.length}개 항목 · 검토 완료 ${rvc('done')} · 재검토 필요 ${rvc('stale')} · 보류 ${rvc('hold')} · 문제 ${rvc('ng')} · 검토 전 ${rvc('')}. 항목을 누르면 전용 페이지로 갑니다. 아래 막대는 전체 데이터 행을 출처별로 센 것입니다.`) +
@@ -842,49 +877,88 @@ const tag = s => `<span class="tag ${s}">${s}</span>`;
 const partLabel = r => `${r.stage}단 ${r.mesh} · ${r.partName}`;
 
 const VIEWS = {
+  // T13 시안 A: 간소화 첫 화면 (입력 5칸 → 추천 3안 → 3D + 판정 요약 + 리포트/저장)
+  design() { return window.PGDSimpleUI ? PGDSimpleUI.html(simpleGearSpecs) : head('설계', '간소화 화면 모듈을 불러오지 못했습니다.'); },
   // 설계 의뢰 → 자동 설계 (최종 목적 흐름, request-ui.js)
   req() { return window.PGDRequestUI ? PGDRequestUI.html() : head('설계 의뢰', '모듈을 불러오지 못했습니다.'); },
-  // 설계 파일 DB: 케이스(요구 조건 · 설계 제원 · 결과 요약 · 전체 설계)를 쌓아 참고·학습에 쓴다. 초안 — 이 브라우저 저장 + 기본 설계.
+  // 1페이지 요약 리포트 · 기어 제원표 · 2D 도면 정합 (D007 정의서 v1)
+  report() {
+    if (!window.PGDReport) return head('1페이지 리포트', '리포트 모듈을 불러오지 못했습니다.');
+    const snap = PGDReport.buildSnapshot(D, R, { PGD: E, PGDChecks: window.PGDChecks, PGD3D: window.PGD3D, PGDDraw: window.PGDDraw, PGDStorage: window.PGDStorage });
+    return PGDReport.renderHTML(snap, { D, R, PGDDraw: window.PGDDraw });
+  },
+  backdrive() {
+    const b = E.backdrive(D, R?.ctx ? { ctx: R.ctx } : {});
+    const input = (key, label, placeholder = '미확정') => num(`backdrive.${key}`, label, { min: 0, placeholder });
+    return head('역구동 · 외부 충격', '출력축에서 모터 쪽으로 전달되는 하중과 역구동 조건') +
+      `<div class="card"><h3>충격 입력</h3><div class="grid">
+        ${input('torque', '충격 토크 (N·m)', '자동: 비상·치 파손 한계 중 작은 값')}
+        ${sel('backdrive.flank', '하중 치면', [['null', '코스트 (기본)'], ['drive', '드라이브']])}
+        ${input('rpmOut', '효율 계산용 출력축 속도 (rpm)', '정격 출력축 속도')}
+        ${input('ext.Fr', '충격 반경력 Fr (N)', '요구사양 Fr')}
+        ${input('ext.Fa', '충격 축력 Fa (N)', '요구사양 Fa')}
+        ${input('ext.M', '충격 기울임 M (N·m)', '요구사양 M')}
+      </div></div>
+      <details class="card"><summary>운전 마찰 및 역구동 시작 조건</summary><div class="grid">
+        ${input('bearingNm', '운전 베어링 마찰 합계 (출력 환산 N·m)')}
+        ${input('bearingF0', '출력 베어링 f₀ (형번·윤활 자료값)')}
+        ${input('sealNm', '운전 씰 마찰 합계 (출력 환산 N·m)')}
+        ${input('startBearingNm', '기동 베어링 마찰 합계 (출력 환산 N·m)')}
+        ${input('startSealNm', '기동 씰 마찰 합계 (출력 환산 N·m)')}
+        ${input('inputHoldNm', '모터 저항 토크 (입력축 N·m)', '0 (모터 개방 가정값)')}
+      </div><p class="note">측정된 베어링 운전값을 우선합니다. f₀ 식은 출력 베어링 한 개에 적용합니다. 씰이 없으면 0을 입력하세요.</p></details>
+      <details class="card"><summary>썬 동심 베어링 지지 위치</summary>
+        ${(R?.ctx?.stages || []).map(({ i }) => `<h4>${i + 1}단</h4><div class="grid">
+          ${input(`support.${i}.span`, 'A–B 지지 간격 (mm)')}
+          ${num(`backdrive.support.${i}.offset`, 'A에서 썬 치폭 중심까지 거리 (mm, B 방향 양수)', { placeholder: '미확정' })}
+          ${sel(`backdrive.support.${i}.locating`, '축방향 고정측', [['null', '미확정'], ['a', 'A'], ['b', 'B']])}
+        </div>`).join('')}
+      </details>
+      <section class="card" id="backdriveResult"><h3>계산 결과</h3>${PGDReport.renderBackdrive(b)}</section>`;
+  },
+  // 설계 파일 DB: IndexedDB 무제한 저장 + 개정(Rev)·확정 잠금 + 백업 파일 복원 + 나란히 비교
   db() {
     const mine = dbMine(), q = (DBQ || '').trim().toLowerCase();
     const fN = (x, d = 1) => x == null || !Number.isFinite(+x) ? '—' : (+x).toFixed(d);
-    const row = (k, x, kind, del) => { const sm = x.summary || {}, rq = x.request || {}; if (q && !JSON.stringify([x.name, sm, rq]).toLowerCase().includes(q)) return '';
+    const allByKey = new Map();
+    mine.forEach(x => allByKey.set('id:' + x.id, x));
+    DBLIB.forEach((x, i) => allByKey.set('lib:' + i, x));
+    const cmpItems = [...DBCMP].map(k => allByKey.get(k)).filter(Boolean);
+    const cmpCard = cmpItems.length >= 2 ? `<div class="card scroll"><h3>선택 설계 비교 (${cmpItems.length}건) <button class="btn" id="dbCmpClear" type="button">선택 해제</button></h3><table>
+      <tr><th class="l">항목</th>${cmpItems.map(x => `<th>${esc(x.name || '')}${x.rev ? ` <small class="note">Rev ${x.rev}${x.locked ? ' · 잠금' : ''}</small>` : ''}</th>`).join('')}</tr>
+      <tr><td class="l">구성</td>${cmpItems.map(x => { const sm = x.summary || {}; return `<td>${sm.stages ? `${sm.stages}단${sm.sharedRing ? ' 공용' : ''} · ${(sm.gears || []).map(g => `m${g.m} ${g.s}/${g.p}/${g.r}×${g.n}`).join(' + ')}` : '—'}</td>`; }).join('')}</tr>
+      <tr><td class="l">감속비</td>${cmpItems.map(x => `<td>${fN(x.summary?.ratio, 3)}</td>`).join('')}</tr>
+      <tr><td class="l">외경 × 길이 (mm)</td>${cmpItems.map(x => `<td>${x.summary?.OD ? `Ø${fN(x.summary.OD)} × ${fN(x.summary.L)}` : '—'}</td>`).join('')}</tr>
+      <tr><td class="l">요구 정격 / 허용 정격</td>${cmpItems.map(x => `<td>${fN(x.request?.Trated)} / <b>${fN(x.summary?.reducerCap)}</b> N·m</td>`).join('')}</tr>
+      <tr><td class="l">출력 베어링</td>${cmpItems.map(x => `<td>${esc(x.summary?.outBearing || '—')}</td>`).join('')}</tr>
+      <tr><td class="l">효율 / 백래시</td>${cmpItems.map(x => `<td>${x.summary?.eff != null ? fN(x.summary.eff * 100, 1) + '%' : '—'} / ${x.summary?.backlash != null ? fN(x.summary.backlash, 1) + '′' : '—'}</td>`).join('')}</tr>
+      <tr><td class="l">지배 부위</td>${cmpItems.map(x => `<td class="l note">${esc(x.summary?.governing || '—')}</td>`).join('')}</tr>
+      <tr><td class="l">판정</td>${cmpItems.map(x => { const vf = x.summary?.verdictFail; return `<td>${vf ? (vf.length ? `<b class="bad">${vf.length}개 미달</b>` : '<b class="good">전 항목 충족</b>') : '—'}</td>`; }).join('')}</tr>
+      </table></div>` : '';
+    const row = (k, x, kind, isMine) => {
+      const sm = x.summary || {}, rq = x.request || {};
+      if (q && !JSON.stringify([x.name, sm, rq, x.memo]).toLowerCase().includes(q)) return '';
       const cfg = sm.stages ? `${sm.stages}단${sm.sharedRing ? ' 공용 링' : ''} · ${(sm.gears || []).map(g => `m${g.m} ${g.s}/${g.p}/${g.r}×${g.n}`).join(' + ')}` : '—';
-      return `<tr><td><b>${esc(x.name || '')}</b><br><small class="note">${kind}${x.saved ? ' · ' + new Date(x.saved).toLocaleString('ko-KR') : ''}</small></td><td>${esc(cfg)}</td><td>${fN(sm.ratio, 3)}</td><td>${sm.OD ? `Ø${fN(sm.OD)} × ${fN(sm.L)}` : '—'}</td>
+      const revBadge = isMine ? ` <span class="tag ${x.locked ? '모델' : ''}">Rev ${x.rev || 1}${x.locked ? ' · 확정 잠금' : ''}</span>` : '';
+      const chk = DBCMP.has(k) ? ' checked' : '';
+      const actions = isMine
+        ? `<button class="btn" data-dbo="${esc(k)}">불러오기</button> <button class="btn" data-dblock="${esc(x.id)}">${x.locked ? '잠금 해제' : '확정 잠금'}</button> <button class="btn" data-dbx="${esc(x.id)}"${x.locked ? ' disabled title="확정 잠금 해제 후 삭제 가능"' : ''}>삭제</button>`
+        : `<button class="btn" data-dbo="${esc(k)}">불러오기</button>`;
+      return `<tr><td><input type="checkbox" data-dbcmp="${esc(k)}" aria-label="비교 선택"${chk}></td><td><b>${esc(x.name || '')}</b>${revBadge}<br><small class="note">${kind}${x.saved ? ' · ' + new Date(x.saved).toLocaleString('ko-KR') : ''}</small></td><td>${esc(cfg)}</td><td>${fN(sm.ratio, 3)}</td><td>${sm.OD ? `Ø${fN(sm.OD)} × ${fN(sm.L)}` : '—'}</td>
         <td>${rq.Trated != null ? fN(rq.Trated) + ' N·m' : '—'}</td><td>${sm.reducerCap != null ? `<b>${fN(sm.reducerCap)}</b> N·m` : '—'}</td><td>${sm.band ? `${fN(sm.band.ideal)} / ${fN(sm.band.iso)}${sm.band.lowLoad ? '<br><small class="note">저하중 ' + fN(sm.band.wm, 0) + ' N/mm</small>' : ''}` : '—'}<br><small class="note">판정 ${esc(rq.basis === 'iso' ? 'ISO' : rq.basis === 'ideal' ? '오차 0' : rq.basis || '')}</small></td><td class="l note">${esc(sm.governing || '')}</td>
         <td>${sm.verdictFail ? (sm.verdictFail.length ? `<b class="bad">${sm.verdictFail.length}개 미달</b>` : '<b class="good">전 항목 충족</b>') : '—'}</td>
-        <td><button class="btn" data-dbo="${k}">불러오기</button>${del != null ? ` <button class="btn" data-dbx="${del}">삭제</button>` : ''}</td></tr>`; };
-    const lib = DBLIB.map((x, i) => row('lib:' + i, x, '기본 설계')).join(''), my = mine.map((x, i) => row('mine:' + i, x, '내 케이스', i)).join('');
-    return head('설계 DB', '설계 케이스를 같은 형식(pgd-case/1: 요구 조건 · 설계 제원 · 결과 요약 · 전체 설계)으로 쌓아 두고 참고하거나 불러옵니다. 초안: 내 케이스는 이 브라우저에 저장되며, 내보낸 파일을 저장소 designs/ 에 모으면 기본 설계로 공유됩니다.') + `
+        <td>${actions}</td></tr>`;
+    };
+    const lib = DBLIB.map((x, i) => row('lib:' + i, x, '기본 설계', false)).join('');
+    const my = mine.map(x => row('id:' + x.id, x, '내 케이스', true)).join('');
+    return head('설계 DB', '작업한 설계를 브라우저 영구 저장소(IndexedDB, 건수 제한 없음)에 보관합니다. 확정 잠금한 설계는 수정·삭제되지 않으며, 불러와 수정한 뒤 저장하면 자동으로 다음 개정(Rev)이 생깁니다.') + `
       <div class="card"><div class="grid"><label class="f">검색 (이름 · 구성 · 지배 부위)<input type="text" id="dbQ" value="${esc(DBQ || '')}"></label></div>
-      <p><button class="btn primary" id="dbSave2">현재 설계를 DB에 저장</button> <button class="btn" id="dbExp2">DB 내보내기 (케이스 JSON)</button> <button class="btn" id="dbImp2">케이스 JSON 가져오기</button>
-      <span class="note">내 케이스 ${mine.length}건 · 기본 설계 ${DBLIB.length}건</span></p></div>
-      <div class="card scroll"><table class="dbt"><tr><th class="l">이름</th><th>구성</th><th>감속비</th><th>외경 × 길이 mm</th><th>요구 정격</th><th>감속기 한계</th><th>기어 용량 N·m<br><small>오차 0 / ISO</small></th><th class="l">지배 부위</th><th>판정</th><th></th></tr>${my}${lib}</table>
+      <p style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><button class="btn primary" id="dbSave2">현재 설계를 DB에 저장</button> <button class="btn" id="dbDl">백업 파일 저장 (.json)</button> <button class="btn" id="dbUpBtn">백업 파일 복원</button><input type="file" id="dbUpFile" accept=".json,application/json" hidden> <button class="btn" id="dbExp2">JSON 복사</button> <button class="btn" id="dbImp2">JSON 붙여넣기</button>
+      <span class="note">내 케이스 ${mine.length}건 (IndexedDB · 제한 없음) · 기본 설계 ${DBLIB.length}건 · 비교 선택 ${DBCMP.size}/3</span></p>
+      ${DBMSG ? `<p class="note" id="dbMsg">${esc(DBMSG)}</p>` : ''}</div>
+      ${cmpCard}
+      <div class="card scroll"><table class="dbt"><tr><th>비교</th><th class="l">이름 · 개정</th><th>구성</th><th>감속비</th><th>외경 × 길이 mm</th><th>요구 정격</th><th>허용 정격</th><th>기어 용량 N·m<br><small>오차 0 / ISO</small></th><th class="l">지배 부위</th><th>판정</th><th></th></tr>${my}${lib}</table>
       ${!my && !lib ? '<p class="note">케이스가 없습니다.</p>' : ''}</div>`;
-  },
-  overviewOld() {
-    if (!R || R.errors?.length) return head('종합 판정', '입력에 오류가 있어 계산하지 못했습니다.') + errBox();
-    const tgt = D.req.Trated, cap = R.capacityLife;
-    const maxV = Math.max(tgt, cap, MC ? MC.capacity.p90 : 0, R.capacityInf) * 1.15 || 1;
-    const pct = v => clampPct(v / maxV * 100);
-    const gov = R.govRated;
-    return head('종합 판정', '실측값 없이, 규격식·물리 모델·명시된 가정만으로 계산합니다. 왼쪽 단계 순서대로 입력을 확정하고, 오른쪽 판정에서 미달 항목을 확인하세요.') +
-      `<div class="card"><h3>정격 출력토크 · 목표 수명 ${D.req.lifeH} h, ${D.req.rpm} rpm 일정 운전</h3>
-       <div class="range" aria-hidden="true">
-        ${MC ? `<div class="bar" style="left:${pct(MC.capacity.p10)}%;width:${pct(MC.capacity.p90) - pct(MC.capacity.p10)}%"></div><div class="mid" style="left:${pct(MC.capacity.p50)}%"></div>` : ''}
-        <div class="iso" style="left:${pct(cap)}%"></div><div class="tgt" style="left:${pct(tgt)}%"></div></div>
-       <div class="legend"><span><i style="background:var(--ink)"></i>${BASIS()} ${fmt(cap, 1)} N·m</span><span><i style="background:var(--brick)"></i>목표 ${tgt} N·m</span>${MC ? `<span><i style="background:var(--accent2)"></i>시편 예측 P10–P90 ${fmt(MC.capacity.p10, 1)}–${fmt(MC.capacity.p90, 1)}, 중앙 ${fmt(MC.capacity.p50, 1)} N·m</span>` : '<span>시편 예측: 14단계에서 실행</span>'}</div>
-       ${D.loads?.basis === 'ideal' ? `<p class="note">이론 판정은 오차 0인 완전한 부품·조립(Kγ = 1, 잇줄 오차 0, 탄성 변형만), 피로강도 99 % 신뢰도, 목표 안전율 SH ${D.req.SH} · SF ${D.req.SF} 기준의 상한입니다. 시편 예측은 공차 안의 무작위 오차를 받은 시편 N개의 분포입니다(11-1).</p>` : `<p class="note">ISO 6336:2019 판정은 KISSsoft와 같은 방법(KHβ 방법 C·fHβ5, 정밀도 등급 공차 기반 Kv·KHα, 치두께 공차를 넣은 치근 형상), 피로강도 99 % 신뢰도, 목표 안전율 SH ${D.req.SH} · SF ${D.req.SF} 기준입니다. 시편 예측은 공차·하중분배·재료 산포를 무작위로 뽑아 중앙값 강도로 계산한 분포입니다.</p>`}</div>
-      <div class="two">
-       <div class="card"><h3>지배 부위</h3><p class="big" style="font-size:24px">${gov ? esc(partLabel(gov.row)) + ' ' + gov.mode : '—'}</p>
-        <table><tr><th>항목</th><th>값</th></tr>
-        <tr><td>무한 수명(10¹⁰회) 한계</td><td>${fmt(R.capacityInf)} N·m</td></tr>
-        <tr><td>정적 한계 (피크)</td><td>${fmt(R.staticCap)} N·m</td></tr>
-        <tr><td>출력 베어링 L10</td><td>${fmtH(R.outBearing.L10h)} h</td></tr>
-        <tr><td>유성 베어링 한계 (목표 수명)</td><td>${R.bearingCap.map(v => fmt(v, 1)).join(' / ')} N·m</td></tr>
-        <tr><td>스펙트럼 수명 (기어 최소)</td><td>${fmtH(R.spectrum.minLife)} h</td></tr></table></div>
-       <div class="card"><h3>먼저 손댈 것</h3>${advice()}</div></div>
-      ${R.warns.length ? `<div class="card"><h3>주의</h3><ul class="warns">${R.warns.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}`;
   },
   overview() { return overviewView(); },
   proc() { return procView(); },
@@ -939,6 +1013,34 @@ function sensHTML() {
 
 // ------------------------------------------------------------------ widgets: detail tables & tools placed on item pages (items.js 'w')
 const nst = () => D.stages.slice(0, D.config.stages);
+
+function simpleGearSpecs(design) {
+  const { stages, ratio } = E.prepare(design);
+  const sharing = stages.length === 1 ? '해당 없음 (1단)' : design.config.sharedRing ? '1·2단 공유' : '단별 분리';
+  const cards = stages.map(({ i, st, geo, carrier }) => {
+    const fields = [
+      ['비틀림각', `${fmt(st.beta, 2)}°`], ['치직각 모듈', `${fmt(st.m, 3)} mm`],
+      ['유성 치폭', `${fmt(st.b, 2)} mm`], ['유성 개수', `${fmt(st.n, 0)}개`],
+      ['단 감속비', `${fmt(geo.ratio, 3)} : 1`], ['유성핀 PCD', `Ø${fmt(2 * geo.meshes[0]?.center, 3)} mm`],
+    ];
+    const dbl = st.pin?.type !== 'single';
+    const carTxt = Number.isFinite(carrier?.width) ? ` · 캐리어 두께 ${fmt(carrier.width, 1)} mm (${dbl ? '양단 b+10m' : '편단 10m'})` : '';
+    const label = `${i + 1}단 기어 제원`;
+    return `<section class="sp-spec-stage" aria-labelledby="spSpecStage${i}">
+      <h4 id="spSpecStage${i}">${label}</h4>
+      <dl class="sp-spec-fields">${fields.map(([key, value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>
+      ${geo.parts.length ? `<div class="ov-scroll" tabindex="0" role="region" aria-label="${label} 치수표">
+        <table aria-labelledby="spSpecStage${i}"><thead><tr><th scope="col">기어</th><th scope="col">잇수</th><th scope="col">PCD</th><th scope="col">이끝원경</th><th scope="col">이뿌리원경</th><th scope="col">리드</th></tr></thead>
+        <tbody>${geo.parts.map(p => `<tr><th scope="row">${esc(p.name)}</th><td>${p.z}</td><td>${fmt(p.d, 3)}</td><td>${fmt(p.da, 3)}</td><td>${fmt(p.df, 3)}</td><td>${geo.br ? fmt(Math.PI * p.d / Math.tan(geo.br), 3) : '∞'}</td></tr>`).join('')}</tbody></table>
+      </div><p class="note sp-spec-units">직경 mm · 리드 mm/rev${carTxt}</p>` : '<p class="note">기어 치수를 계산할 수 없습니다.</p>'}
+    </section>`;
+  }).join('');
+  return `<section class="sp-spec" id="spSpecs" aria-labelledby="spSpecTitle">
+    <div class="sp-spec-head"><h3 id="spSpecTitle">기어 제원</h3><a href="#overview" id="spExpertSpecs">전문가 모드에서 편집</a></div>
+    <dl class="sp-spec-fields"><div><dt>링기어 공유</dt><dd>${sharing}</dd></div><div><dt>총 감속비</dt><dd>${fmt(ratio, 3)} : 1</dd></div></dl>
+    ${cards}
+  </section>`;
+}
 const W = {
   case() {
     const cs = E.CASES, cur = cs[D.req.case], has = !!cur;
@@ -1049,14 +1151,16 @@ const W = {
   },
   limits() {
     if (!R?.ctx || R.errors?.length) return '';
-    return `<div class="card"><h3>한계 토크</h3><table>
+    const bl = bearingM0Nm(D);
+    return `<div class="card"><h3>허용 정격 · 한계 토크</h3><table>
       <tr><td>목표 수명 ${D.req.lifeH} h · ${D.req.rpm} rpm (기어)</td><td><button type="button" class="btn" data-torque-trace>${fmt(R.capacityLife)} N·m · 근거</button></td></tr>
       <tr><td>무한 수명 (10¹⁰회)</td><td>${fmt(R.capacityInf)} N·m</td></tr>
       <tr><td>정적 (피크 기준 SH ${D.req.SHstat} · SF ${D.req.SFstat})</td><td>${fmt(R.staticCap)} N·m</td></tr>
-      <tr><td>유성 베어링 한계 (목표 수명)</td><td>${R.bearingCap.map(v => fmt(v, 1)).join(' / ')} N·m</td></tr>
+      <tr><td>유성 베어링 허용 정격 (목표 수명)</td><td>${R.bearingCap.map(v => fmt(v, 1)).join(' / ')} N·m</td></tr>
       <tr><td>피크 ${D.req.Tpeak} N·m 지배 안전율</td><td class="${R.peakCheck.ok ? '' : 'bad'}">${fmt(R.peakCheck.S, 3)} / ${R.peakCheck.target} · ${R.peakCheck.label}</td></tr>
       <tr><td>비상 ${D.req.Temerg} N·m 지배 안전율</td><td class="${R.emergCheck.ok ? '' : 'bad'}">${fmt(R.emergCheck.S, 3)} / ${R.emergCheck.target} · ${R.emergCheck.label}</td></tr>
-      <tr><td><b>기어·유성 베어링 수명 한계</b></td><td><b>${fmt(R.reducerCap, 2)} N·m</b> · ${esc(R.reducerGov)}</td></tr></table></div>`;
+      <tr><td><b>허용 정격 (기어·유성 베어링)</b></td><td><b>${fmt(R.reducerCap, 2)} N·m</b> · ${esc(R.reducerGov)}</td></tr>
+      ${Number.isFinite(bl) ? `<tr><td><b>출력 베어링 M0 (참고)</b></td><td><b>${fmt(bl, 1)} N·m</b> · ${esc(D.outBearing?.name || '출력 베어링')}</td></tr>` : ''}</table></div>`;
   },
   lube() {
     if (!R?.lube) return '';
@@ -1339,7 +1443,7 @@ const AFTER = {
       env: () => ({ E, C: PGDChecks, P: window.PGDProc, REC: PGDRecommend, PG: PGD3D }),
       render: () => render(true),
       apply: d => dbApply(d, true),
-      saveCase: (d, r) => { const l = dbMine(); l.unshift(caseRecord(d, r)); dbPut(l.slice(0, 200)); dbRender(); },
+      saveCase: async (d, r) => { const res = await dbSaveRecord(caseRecord(d, r)); if (res.ok && res.record) D.meta = Object.assign({}, D.meta, { caseId: res.record.id, familyId: res.record.familyId, rev: res.record.rev }); dbRender(); },
       lib: () => DBLIB || [], mine: () => dbMine(), open: key => dbOpen(key, true),
       // 선택안 3D 미리보기 — 가공 부품(S·P·R·C·핀) 기어 보기, 화면을 다시 그리면 정리된다
       preview: (host, r, d) => {
@@ -1352,15 +1456,132 @@ const AFTER = {
       }
     });
   },
+  design(m) {
+    if (!window.PGDSimpleUI) return;
+    const specLink = m.querySelector('#spExpertSpecs');
+    if (specLink) specLink.onclick = e => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      if (!EXPERT) $('#bExpert').click();
+      OVSTATE.panel = 'spec';
+      go('overview');
+      $('#cadClose')?.focus();
+    };
+    PGDSimpleUI.bind(m, {
+      env: () => ({ E, C: window.PGDChecks, PG: window.PGD3D }),
+      render: () => render(true),
+      go: v => go(v),
+      applySilent: d => {
+        d = JSON.parse(JSON.stringify(d));
+        d.schema = 'pgd/1'; d.config.floatingSun = false;
+        D = migrateLoaded(d);
+        $('#dname').value = D.name || '';
+        save(); compute(); renderVerdict();
+      },
+      saveCurrent: async () => {
+        const res = await dbSaveRecord(caseRecord());
+        if (res.ok && res.record) {
+          D.meta = Object.assign({}, D.meta, { caseId: res.record.id, familyId: res.record.familyId, rev: res.record.rev });
+          save(); dbRender();
+        }
+        return res;
+      },
+    });
+  },
+  report(m) {
+    if (!window.PGDReport) return;
+    const snap = PGDReport.buildSnapshot(D, R, { PGD: E, PGDChecks: window.PGDChecks, PGD3D: window.PGD3D, PGDDraw: window.PGDDraw, PGDStorage: window.PGDStorage });
+    const pBtn = m.querySelector('#repPrint');
+    if (pBtn) pBtn.onclick = () => window.print();
+    const dlBtn = m.querySelector('#repHtmlDl');
+    if (dlBtn) dlBtn.onclick = () => {
+      const html = PGDReport.buildStandaloneHTML(snap, D, R);
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `planetary-gear-report-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}.html`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    const cpBtn = m.querySelector('#repJsonCopy');
+    if (cpBtn) cpBtn.onclick = () => {
+      const txt = JSON.stringify(snap, null, 2);
+      dlg('리포트 스냅샷 JSON (pgd-report/1)', txt, '확정본 계산 결과와 100% 일치하는 리포트 스냅샷입니다.', '복사', async () => {
+        try { await navigator.clipboard.writeText(txt); return '복사했습니다.'; } catch (_) { return '복사 실패: 직접 선택해 복사하세요.'; }
+      });
+    };
+  },
   db(m) {
     const q = m.querySelector('#dbQ'); if (q) q.oninput = () => { DBQ = q.value; const pos = q.selectionStart; render(true); const n = $('#dbQ'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } };
-    m.querySelector('#dbSave2').onclick = () => { const l = dbMine(); l.unshift(caseRecord()); dbPut(l.slice(0, 200)); dbRender(); render(true); };
+    m.querySelector('#dbSave2').onclick = async () => {
+      const res = await dbSaveRecord(caseRecord());
+      if (res.ok && res.record) {
+        D.meta = Object.assign({}, D.meta, { caseId: res.record.id, familyId: res.record.familyId, rev: res.record.rev });
+        save();
+        DBMSG = `저장 완료: "${res.record.name}" (Rev ${res.record.rev})`;
+      }
+      dbRender(); render(true);
+    };
+    m.querySelector('#dbDl').onclick = () => {
+      const payload = window.PGDStorage ? window.PGDStorage.exportBackup() : { schema: 'pgd-backup/1', exportedAt: new Date().toISOString(), count: dbMine().length, cases: dbMine() };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `planetary-gear-db-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      DBMSG = `백업 파일 저장 완료 (${payload.count}건). 새 브라우저에서 "백업 파일 복원"으로 그대로 복구할 수 있습니다.`;
+      render(true);
+    };
+    const upFile = m.querySelector('#dbUpFile');
+    m.querySelector('#dbUpBtn').onclick = () => upFile && upFile.click();
+    if (upFile) upFile.onchange = async () => {
+      const f = upFile.files && upFile.files[0]; if (!f) return;
+      try {
+        const txt = await f.text();
+        const res = await dbImportPayload(txt);
+        if (!res.ok) { showSaveError(res.error); return; }
+        DBMSG = `백업 복원 완료: 신규 ${res.added}건 · 갱신 ${res.updated}건${res.skippedLocked ? ` · 확정 잠금 보호 ${res.skippedLocked}건` : ''} (총 ${res.total}건)`;
+        dbRender(); render(true);
+      } catch (e) { showSaveError('백업 파일 읽기 실패: ' + e.message); }
+      upFile.value = '';
+    };
     m.querySelector('#dbExp2').onclick = () => $('#dbExport').click();
-    m.querySelector('#dbImp2').onclick = () => dlg('케이스 JSON 가져오기', '', 'DB 내보내기로 받은 케이스 JSON(배열 또는 한 건)을 붙여 넣으세요. 내 케이스에 추가됩니다.', '가져오기', () => {
-      try { let a = JSON.parse($('#dlgText').value); if (!Array.isArray(a)) a = [a]; a = a.filter(x => x && x.schema === 'pgd-case/1' && x.D); if (!a.length) throw new Error('pgd-case/1 케이스가 없습니다');
-        dbPut([...a, ...dbMine()].slice(0, 200)); dbRender(); $('#dlg').close(); render(true); return null; } catch (e) { return '가져오기 실패: ' + e.message; } });
+    m.querySelector('#dbImp2').onclick = () => dlg('케이스 JSON 가져오기', '', '백업 JSON(pgd-backup/1) 또는 케이스 JSON(pgd-case/1)을 붙여 넣으세요.', '가져오기', async () => {
+      const res = await dbImportPayload($('#dlgText').value);
+      if (!res.ok) return '가져오기 실패: ' + res.error;
+      DBMSG = `가져오기 완료: 신규 ${res.added}건 · 갱신 ${res.updated}건 (총 ${res.total}건)`;
+      dbRender(); $('#dlg').close(); render(true); return null;
+    });
+    const clr = m.querySelector('#dbCmpClear');
+    if (clr) clr.onclick = () => { DBCMP.clear(); render(true); };
+    m.querySelectorAll('[data-dbcmp]').forEach(cb => cb.onchange = () => {
+      const k = cb.dataset.dbcmp;
+      if (cb.checked) { if (DBCMP.size >= 3) { cb.checked = false; DBMSG = '비교는 최대 3건까지 선택할 수 있습니다.'; render(true); return; } DBCMP.add(k); }
+      else DBCMP.delete(k);
+      render(true);
+    });
     m.querySelectorAll('[data-dbo]').forEach(b => b.onclick = () => dbOpen(b.dataset.dbo, true));
-    m.querySelectorAll('[data-dbx]').forEach(b => b.onclick = () => { if (!confirm('이 케이스를 삭제할까요?')) return; const l = dbMine(); l.splice(+b.dataset.dbx, 1); dbPut(l); dbRender(); render(true); });
+    m.querySelectorAll('[data-dblock]').forEach(b => b.onclick = async () => {
+      const id = b.dataset.dblock;
+      const cur = dbMine().find(x => x.id === id);
+      if (!cur) return;
+      if (cur.locked && !confirm('확정 잠금을 해제할까요? (해제하면 삭제할 수 있게 됩니다)')) return;
+      const res = window.PGDStorage ? await window.PGDStorage.setLocked(id, !cur.locked) : { ok: false, error: '저장소 모듈 없음' };
+      if (res.ok) DBMSG = res.record.locked ? `"${res.record.name}" (Rev ${res.record.rev}) 확정 잠금 완료` : `"${res.record.name}" (Rev ${res.record.rev}) 잠금 해제`;
+      dbRender(); render(true);
+    });
+    m.querySelectorAll('[data-dbx]').forEach(b => b.onclick = async () => {
+      const id = b.dataset.dbx;
+      if (!confirm('이 케이스를 삭제할까요?')) return;
+      const res = window.PGDStorage ? await window.PGDStorage.removeCase(id) : { ok: false, error: '저장소 모듈 없음' };
+      if (!res.ok) { showSaveError(res.error); return; }
+      DBCMP.delete('id:' + id);
+      DBMSG = '케이스를 삭제했습니다.';
+      dbRender(); render(true);
+    });
   },
   map(m) {
     if (!window.PGDMap) return;
@@ -1711,9 +1932,9 @@ function overviewView() {
 </div></div>
             <div data-cad-panel="drawing">${drawingHTML(OVSTATE.sel)}</div>
             <div data-cad-panel="results"><div class="ov-sum">${issues.length ? `<div class="card"><h3>기준 미달·주의 ${issues.length}곳</h3><ol class="iss">${issues.map((g, k) => `<li class="${g.sev}"><button data-iss="${k}">${esc(g.title)}</button></li>`).join('')}</ol></div>` : '<div class="card"><h3 class="good">모든 항목이 기준을 만족합니다</h3></div>'}
-    ${VIEWS.overviewOld().replace(/^<h2>.*?<\/h2><p class="lead">.*?<\/p>/s, '')}${componentsHTML()}</div></div>
+    ${W.limits()}<div class="card"><h3>먼저 손댈 것</h3>${advice()}</div>${R.warns.length ? `<div class="card"><h3>주의</h3><ul class="warns">${R.warns.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}${componentsHTML()}</div></div>
           </div></aside></section></div>
-    <footer class="cad-status"><span>감속비 <b>${fmt(R.ratio,2)} : 1</b></span><span>기어·유성 베어링 한계 <b>${fmt(R.reducerCap,2)} N·m</b></span><span class="note">드래그 회전 · Shift+드래그 이동 · 휠 확대 · 우클릭 보기 설정</span></footer>
+    <footer class="cad-status"><span>감속비 <b>${fmt(R.ratio,2)} : 1</b></span><span>허용 정격 <b>${fmt(R.reducerCap,2)} N·m</b></span>${Number.isFinite(bearingM0Nm(D)) ? `<span>M0 참고 <b>${fmt(bearingM0Nm(D),1)} N·m</b></span>` : ''}<span class="note">드래그 회전 · Shift+드래그 이동 · 휠 확대 · 우클릭 보기 설정</span></footer>
   </section>`;
 }
 
@@ -1920,14 +2141,15 @@ $('#bImport').onclick = () => dlg('JSON 불러오기', '', '이 사이트에서 
   try { const d = JSON.parse($('#dlgText').value); if (d.schema !== 'pgd/1') throw new Error('형식이 다릅니다'); d.config.floatingSun = false; D = migrateLoaded(d); $('#dname').value = D.name || ''; changed(); $('#dlg').close(); return null; } catch (e) { return '불러오지 못했습니다: ' + e.message; }
 });
 // 추천 제원: 외형·목표 감속비·입력축 조건 → 허용 토크 순
-let REC = null, recDesign = '', recRevision = 0, recSeed = null;
+let REC = null, recDesign = '', recRevision = 0, recSeed = null, recAbort = null;
+const abortRec = () => { if (recAbort) { recAbort.abort(); recAbort = null; } };
 function openRecommend(seed = D, target = null) {
   $('#moreMenu').hidden = true;
   const last = D.stages[D.stages.length - 1];
   let L = null; try { if (R?.ctx && !R.errors?.length) L = PGD3D.layout(R, D); } catch (e) { L = null; }
   const key = JSON.stringify(D), reset = key !== recDesign || seed !== D || recSeed !== D;
-  const v = (id, x) => { const el = $('#' + id); if (reset || el.value === '') el.value = x; };
-  if (reset) { recRevision++; REC = null; $('#recOut').textContent = ''; $('#trialOut').textContent = ''; }
+  const v = (id, x) => { const el = $('#' + id); if (el && (reset || el.value === '')) el.value = x; };
+  if (reset) { abortRec(); recRevision++; REC = null; $('#recOut').textContent = ''; $('#trialOut').textContent = ''; }
   recDesign = key; recSeed = seed;
   $('#recRequirements').textContent = `정격 ${fmt(seed.req.Trated, 1)} N·m · 목표 수명 ${fmtN0(seed.req.lifeH)} h · ${fmtN0(seed.req.rpm)} rpm` +
     (seed !== D ? ' · 관절 케이스 가정' : '');
@@ -1986,21 +2208,59 @@ $('#trialGo').onclick = () => {
     <p class="note">링 전위 0.1, 외접 전위합 0.05 간격 · 링 전위별 첫 통과안. 제외 사유 (중복 집계) · ${result.reasons.map(([k,n])=>esc(k)+' '+n+'회').join(' · ') || '없음'}</p>`;
 };
 const recFrac = st => { const n = st.R + st.s, d = st.s, g = (a, b) => b ? g(b, a % b) : a, k = g(n, d); return d / k === 1 ? `${n / k}` : `${n / k}/${d / k}`; };
-$('#recDlg').addEventListener('input', () => { recRevision++; REC = null; $('#recOut').textContent = ''; $('#trialOut').textContent = ''; });
+$('#recDlg').addEventListener('close', abortRec);
+$('#recCancel').onclick = () => { abortRec(); };
+$('#recDlg').addEventListener('input', () => { abortRec(); recRevision++; REC = null; $('#recOut').textContent = ''; $('#trialOut').textContent = ''; });
+function runRecV2(design, spec, opt) {
+  if (typeof Worker !== 'function' || location.protocol === 'file:') {
+    return window.PGDRecommendV2.run(design, spec, {
+      E, C: window.PGDChecks, PG: PGD3D, bearings: window.PGDBearings?.crossRoller,
+    }, opt);
+  }
+  const { signal, onProgress } = opt;
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(signal.reason); return; }
+    const worker = new Worker('recommend-worker.js?v=d010-1');
+    const finish = (callback, value) => {
+      signal.removeEventListener('abort', abort);
+      worker.terminate();
+      callback(value);
+    };
+    const abort = () => finish(reject, signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    worker.onmessage = ({ data }) => {
+      if (data.progress) onProgress(data.progress);
+      else if (data.error) finish(reject, new Error(data.error));
+      else finish(resolve, data.result);
+    };
+    worker.onerror = event => finish(reject, new Error(event.message || '추천 계산 작업을 불러오지 못했습니다.'));
+    try { worker.postMessage({ design, spec, exhaustive: !!opt.exhaustive }); }
+    catch (error) { finish(reject, error); }
+  });
+}
 $('#recGo').onclick = async () => {
   const num = id => +$('#' + id).value, out = $('#recOut');
-  const mods = [...new Set($('#rMods').value.split(/[\s,;/]+/).map(Number).filter(x => x > 0))].sort((a, b) => a - b);
+  const engineSel = $('#rEngine')?.value || 'v2', exhaustive = engineSel === 'v2x', engineMode = exhaustive ? 'v2' : engineSel;
+  // 사용자 2026-11-28: 자동 탐색 모듈은 0.4·0.6만 (그 외 입력은 무시)
+  const modsIn = [...new Set($('#rMods').value.split(/[\s,;/]+/).map(Number).filter(x => [0.4, 0.6].includes(x)))].sort((a, b) => a - b);
+  const mods = modsIn.length ? modsIn : [0.4, 0.6];
   const ns = [...$('#rNs').querySelectorAll('input:checked')].map(x => +x.value);
   const ns2 = [...$('#rNs2').querySelectorAll('input:checked')].map(x => +x.value);
   const modes = Object.fromEntries([...$('#rModes').querySelectorAll('input')].map(x => [x.value, x.checked]));
   const bIn = $('#rB').value.trim();
-  const spec = { OD: num('rOD'), H: num('rH'), ratio: num('rRatio'), ratioTolPct: num('rRatioTol'), minSunPCD: num('rSunPCD'), mods, beta: num('rBeta'), b: bIn === '' ? null : +bIn, ns, ns2, modes, allowShift: $('#rShift').checked };
+  const hIn = $('#rHollow') ? $('#rHollow').value.trim() : '';
+  const betaMode = $('#rBetaMode')?.value || 'auto';
+  const betaVal = num('rBeta');
+  const betas = betaMode === 'auto' ? [...new Set([0, betaVal > 0 ? betaVal : 12])].sort((a, b) => a - b) : [betaVal];
+  const spec = { OD: num('rOD'), H: num('rH'), ratio: num('rRatio'), ratioTolPct: num('rRatioTol'), minSunPCD: num('rSunPCD'), mods, beta: betaVal, betas, b: bIn === '' ? null : +bIn, hollow: hIn === '' ? null : +hIn, ns, ns2, modes, allowShift: $('#rShift').checked };
   const err = !(spec.OD > 0 && spec.H > 0) ? '외경과 높이를 넣어 주세요.' : !(spec.ratio > 2) ? '목표 감속비는 2보다 큰 값으로 넣어 주세요.'
     : !(spec.ratioTolPct >= 0 && spec.ratioTolPct <= 100) ? '감속비 허용 편차는 0~100%로 넣어 주세요.'
     : !(spec.minSunPCD >= 0) ? '1단 썬 PCD는 0 이상으로 넣어 주세요.'
+    : hIn !== '' && !(spec.hollow >= 0) ? '중공 지름은 0 이상으로 넣거나 비워 두세요 (빈칸 = 자동 최대).'
     : !mods.length ? '모듈 후보를 하나 이상 넣어 주세요 (예: 0.5, 0.6, 0.8).' : !(spec.beta >= 0 && spec.beta < 45) ? '비틀림각은 0 ~ 45° 사이로 넣어 주세요.'
     : bIn !== '' && !(spec.b > 0) ? '치폭은 양수로 넣거나 비워 두세요 (자동 배분).' : !ns.length ? '유성 개수를 하나 이상 고르세요.' : !Object.values(modes).some(Boolean) ? '구성을 하나 이상 고르세요.' : '';
   if (err) { out.innerHTML = `<p class="bad">${err}</p>`; return; }
+  abortRec();
   const revision = ++recRevision, design = JSON.parse(JSON.stringify(recSeed || D));
   if (recSeed !== D && Object.hasOwn(E.CASES, design.req.case)) {
     E.applyCase(design, design.req.case, spec.ratio);
@@ -2008,13 +2268,95 @@ $('#recGo').onclick = async () => {
   }
   $('#recRequirements').textContent = `정격 ${fmt(design.req.Trated, 1)} N·m · 목표 수명 ${fmtN0(design.req.lifeH)} h · ${fmtN0(design.req.rpm)} rpm` +
     (recSeed !== D ? ' · 관절 케이스 가정' : '');
-  const go_ = $('#recGo'); go_.disabled = true;
-  out.innerHTML = '<p class="note">조건에 맞는 잇수 조합을 찾는 중…</p>';
+  const go_ = $('#recGo'), cancel_ = $('#recCancel');
+  go_.disabled = true; if (cancel_) cancel_.hidden = false;
+  const ac = new AbortController(); recAbort = ac;
+  const setProg = (txt, pct) => {
+    if (revision !== recRevision) return;
+    out.innerHTML = `<p class="note">${esc(txt)}</p><div class="prog"><i style="width:${Math.max(2, Math.min(100, pct || 0))}%"></i></div>`;
+  };
+  setProg('조건에 맞는 조합을 찾는 중…', 4);
   await new Promise(r => setTimeout(r, 0));
+
+  // ---- D009 추천 알고리즘 v2 경로
+  if (engineMode === 'v2' && window.PGDRecommendV2) {
+    const relaxInteger = ($('#rIntMode')?.value || 'strict') === 'relax';
+    const phaseLabel = { shortlist: '후보 탐색', eval: '정밀 계산·장착 검증', whatif: '개선안(What-if) 시뮬레이션' };
+    let R2;
+    try {
+      const relaxRatio = relaxInteger && !Number.isInteger(+spec.ratio);
+      R2 = await runRecV2(design, {
+        ratio: spec.ratio, OD: spec.OD, H: spec.H, hollow: spec.hollow, mods: spec.mods, betas: spec.betas,
+        modes: spec.modes, relaxInteger: relaxRatio, ratioTolPct: relaxRatio ? Math.min(1, spec.ratioTolPct > 0 ? +spec.ratioTolPct : 1) : 0,
+      }, {
+        signal: ac.signal, exhaustive,
+        onProgress: ev => setProg(`${phaseLabel[ev.phase] || ev.phase}… ${ev.done}/${ev.total} (${ev.pct}%)`, ev.pct),
+      });
+    } catch (e) {
+      if (recAbort === ac) recAbort = null;
+      go_.disabled = false; if (cancel_) cancel_.hidden = true;
+      if (revision === recRevision) out.innerHTML = e.aborted || e.name === 'AbortError'
+        ? '<p class="note">추천 계산을 취소했습니다.</p>'
+        : `<p class="bad">계산 실패: ${esc(e.message)}</p>`;
+      return;
+    }
+    if (recAbort === ac) recAbort = null;
+    go_.disabled = false; if (cancel_) cancel_.hidden = true;
+    if (revision !== recRevision || recDesign !== JSON.stringify(D)) return;
+
+    const recs = R2.recommendations || [];
+    REC = recs;
+    const cov = R2.coverage || { foundCount: 0, targetMin: 3, failReasons: [], relaxations: [] };
+    const typeName = { one: '1단', shared: '2단 링 공유', sep: '2단 링 분리' };
+    const mLab = { pass: '<span class="good">충족</span>', input: '<span class="note">확인 필요</span>', fail: '<span class="bad">미달</span>' };
+    const fmtVal = v => v && typeof v === 'object' ? (v.status === 'unloaded' ? '무부하' : v.status === 'endurance_inf' ? '무한수명' : '—') : fmt(v, 2);
+
+    const bearingsUsed = R2.bearingsUsed || [];
+    const brgBanner = bearingsUsed.length
+      ? `<p class="note"><b>출력 베어링:</b> ${bearingsUsed.length}종 · 각 추천안에서 베어링 M0(참고)·외력 fs와 기울임 강성 확인</p>`
+      : '';
+    const bearingDetails = r => {
+      const { bearing: b, bearingLimits: bl, bearingStiffness: bs } = r;
+      const sup = r.supplyLabel ? ` <span class="tag">${esc(r.supplyLabel)}</span>` : '';
+      return `<b>${esc(b.maker + ' ' + b.model)}</b>${sup}<br><small class="note">d${b.d}×D${b.D}×B${b.B} · dp ${fmt(bl.dp, 1)} mm<br>M0 참고 ${fmt(bl.T_lim, 1)} · 정격 ${fmt(bl.T_rated, 1)} · 피크 ${fmt(bl.T_peak, 1)} · 비상 ${fmt(bl.T_emerg, 1)} N·m<br>Km ${bs?.Km ? fmt(bs.Km, 1) + ' N·m/arcmin' : '계산 불가'} · ${esc(bs?.method || '')}<br>치 파손 한계 토크 ${fmt(r.rootCapacity, 1)} N·m (비상 토크 대비 ${bl.T_emerg > 0 ? fmt(r.rootCapacity / bl.T_emerg, 2) : '—'}배)<br>비상 치근 SF ${fmt(r.rootAtLimit.SF, 2)} · 치면 SH ${fmt(r.rootAtLimit.SH, 2)} (참고)</small>`;
+    };
+    const tierTag = R2.modTierUsed ? ` · 모듈 ${R2.modTierUsed}순위까지 탐색` : '';
+    const covBanner = `<p class="note"><b>탐색 결과:</b> ${cov.satisfied ? `<span class="good">완전 충족 ${cov.foundCount}안 확보 (≥${cov.targetMin}안 달성)</span>` : `<span class="bad">완전 충족 ${cov.foundCount}안 (목표 ≥${cov.targetMin}안 미만)</span>`}${tierTag} · 탐색 ${R2.searched.toLocaleString()} → 정밀평가 ${R2.evaluated} · ${R2.ms} ms${cov.failReasons.length ? `<br>주요 제한: ${esc(cov.failReasons.slice(0, 3).join(' · '))}` : ''}${cov.relaxations.length ? `<br>완화 제안: ${esc(cov.relaxations.join(' · '))}` : ''}</p>`;
+
+    if (!recs.length) {
+      out.innerHTML = brgBanner + '<p class="bad">조건을 만족하는 기어 조합을 찾지 못했습니다.</p>' + covBanner;
+      return;
+    }
+    const requiredOf = r => Math.max(design.req.Trated, r.bearingLimits.T_rated);
+    const scale = Math.max(...recs.map(r => Math.max(requiredOf(r), Number.isFinite(r.cap) ? r.cap : 0)), 1e-6);
+    const capBar = r => {
+      const required = requiredOf(r), cls = r.cap < required ? 'bad' : 'good';
+      return `<b class="${cls}">${fmt(r.cap, 1)}</b><span class="pg-bar pg-candidate limit ${cls}" aria-hidden="true"><i style="width:${100 * r.cap / scale}%"></i><em title="정격 기준 ${fmt(required, 1)} N·m" style="left:${100 * required / scale}%"></em></span>`;
+    };
+    const stgTxt = r => (r.modTierLabel ? `<span class="tag">${esc(r.modTierLabel)}</span><br>` : '') + r.stages.map(s => `${r.stages.length > 1 ? `${s.stage}단 ` : ''}m${s.m} · S${s.s}/P${s.p}/R${s.R}×${s.n} · b${fmt(s.b, 1)} · ${s.grade}급(${s.mat})`).join('<br>');
+    const evDetails = r => {
+      const evRows = (r.evidence || []).filter(e => e.status !== 'ok').map(e => `<li>${esc(e.label)}: 요구 ${esc(fmtVal(e.req))} vs 계산 ${esc(fmtVal(e.calc))} ${esc(e.unit || '')} (${e.status === 'over' ? '오버' : e.status === 'pending' ? '확인필요' : '미달'}${e.deltaPct != null ? ` ${e.deltaPct > 0 ? '+' : ''}${fmt(e.deltaPct, 1)}%` : ''})</li>`).join('');
+      const wfRows = (r.whatIf || []).filter(w => w.applied).map(w => `<tr><td class="l">${esc(w.action)}</td><td>${w.feasible ? '<span class="good">충족</span>' : `<span class="bad">미달 ${w.failCount}</span>`}</td><td>${fmt(w.cap, 1)} (${w.deltaCap >= 0 ? '+' : ''}${fmt(w.deltaCap, 1)})</td><td>${fmt(w.massG, 0)}g (${w.deltaMassG >= 0 ? '+' : ''}${fmt(w.deltaMassG, 0)})</td><td>${mLab[w.mountStatus] || w.mountStatus}</td></tr>`).join('');
+      if (!evRows && !wfRows) return '<span class="good">전 항목 충족</span>';
+      return `<details><summary>${r.fullyFeasible ? '여유/오버 확인' : `미달 ${r.failCount} · 개선안`}</summary>${evRows ? `<ul class="note" style="margin:4px 0;padding-left:16px">${evRows}</ul>` : ''}${wfRows ? `<table><tr><th class="l">개선 조치</th><th>판정</th><th>토크 N·m</th><th>질량</th><th>장착</th></tr>${wfRows}</table>` : ''}</details>`;
+    };
+
+    const missTxt = (R2.missingRoles || []).length ? `<p class="note" data-rec-missing><b>대안 없음:</b> ${esc(R2.missingRoles.map(m => m.title).join(' · '))} — 질량·정격 조건을 동시에 만족하는 서로 다른 조합이 없습니다.</p>` : '';
+    const sepCmp = R2.separateComparison && window.PGDSimpleUI?.comparisonHTML ? window.PGDSimpleUI.comparisonHTML(R2.separateComparison) : '';
+    out.innerHTML = brgBanner + covBanner + missTxt +
+      `<div class="scroll"><table><tr><th>순위</th><th class="l">대표 역할</th><th>구성 · β</th><th>감속비</th><th class="l">제원 (모듈 · 잇수 · 유성 · 치폭 · 등급)</th><th>질량 · 1단 관성</th><th>허용 토크<br><small>N·m · 출력</small></th><th class="l">출력 베어링 · 장착</th><th class="l">근거 · What-if</th><th>외경 × 높이</th><th></th></tr>
+      ${recs.map((r, k) => `<tr class="${k === 0 && r.fullyFeasible ? 'gov' : ''}"><td>${r.rank}</td><td class="l">${esc(r.role)}</td><td>${typeName[r.type]}<br><small class="note">β ${r.beta}°</small></td><td><b>${fmt(r.ratio, 3)}</b></td><td class="l">${stgTxt(r)}</td><td>${fmt(r.mass * 1000, 0)} g<br><small class="note">J ${fmt(r.dynamics.J_eq * 1e3, 5)} g·m²</small></td><td>${capBar(r)}<br><small class="note">밸런스 ${fmt(r.balance * 100, 0)}%</small></td><td class="l">${bearingDetails(r)}<br>${mLab[r.mountStatus] || r.mountStatus}</td><td class="l">${evDetails(r)}</td><td>Ø${fmt(r.OD, 1)} × ${fmt(r.H, 1)}</td><td><button class="btn" type="button" data-rec="${k}">적용</button></td></tr>`).join('')}</table></div>` +
+      sepCmp;
+    out.querySelectorAll('[data-rec]').forEach(btn => btn.onclick = () => { const r = REC[+btn.dataset.rec]; D = JSON.parse(JSON.stringify(r.D)); $('#dname').value = D.name; $('#recDlg').close(); changed(); });
+    return;
+  }
+
+  // ---- 기존 탐색(v1) 경로 유지 (D007 기능 제거 금지 준수)
   let RS;
-  try { RS = await PGDRecommend.run(design, spec, E, PGD3D.layout, (i, n) => { if (revision === recRevision) out.innerHTML = `<p class="note">정밀 계산 중… ${i} / ${n}</p>`; }); }
-  catch (e) { if (revision === recRevision) out.innerHTML = `<p class="bad">계산 실패: ${esc(e.message)}</p>`; go_.disabled = false; return; }
-  go_.disabled = false;
+  try { RS = await PGDRecommend.run(design, spec, E, PGD3D.layout, (i, n) => setProg(`정밀 계산 중… ${i} / ${n}`, Math.round(100 * i / Math.max(1, n)))); }
+  catch (e) { if (recAbort === ac) recAbort = null; if (revision === recRevision) out.innerHTML = `<p class="bad">계산 실패: ${esc(e.message)}</p>`; go_.disabled = false; if (cancel_) cancel_.hidden = true; return; }
+  if (recAbort === ac) recAbort = null;
+  go_.disabled = false; if (cancel_) cancel_.hidden = true;
   if (revision !== recRevision || recDesign !== JSON.stringify(D)) return;
   REC = RS.res;
   const ok = REC.filter(r => r.ok), bad = REC.filter(r => !r.ok), c = RS.counts;
@@ -2036,7 +2378,7 @@ $('#recGo').onclick = async () => {
   const stg = r => r.stages.map((t, i) => `${r.stages.length > 1 ? `${i + 1}단 ` : ''}m${t.m} · S${t.s}/P${t.p}/R${t.R} ×${t.n} · b ${fmt(r.b[i], 1)} · i ${recFrac(t)}${shiftLine(t)}`).join('<br>');
   const caps = r => r.stageCap.map((cc, i) => `${r.stages.length > 1 ? `${i + 1}단 ` : ''}<b>${fmt(cc.out, 1)}</b>${r.stages.length > 1 ? ` <small class="note">(캐리어 ${fmt(cc.own, 1)})</small>` : ''}`).join('<br>');
   out.innerHTML = `<div class="scroll"><table><tr><th>순위</th><th>구성</th><th>실제 감속비<br><small>목표 대비</small></th><th class="l">모듈 · 잇수 · 유성 개수 · 치폭 · 단 감속비 · 전위</th><th>1단 썬 PCD<br><small>mm</small></th><th>단별 허용 토크<br><small>N·m · 출력축 환산</small></th><th>감속기 허용 토크<br><small>N·m · 출력</small></th><th class="l">지배 부위</th><th>외경 × 높이</th><th></th></tr>
-    ${ok.map((r, k) => `<tr class="${k === 0 ? 'gov' : ''}"><td>${k + 1}</td><td>${typeName[r.type]}</td><td>${recRatioHTML(r, spec)}</td><td class="l">${stg(r)}</td><td>${fmt(r.stages[0].s * r.stages[0].m / Math.cos(spec.beta * Math.PI / 180), 3)}</td><td>${caps(r)}</td><td>${candidateTorque(r)}${r.fails ? `<br><small class="bad">미충족 ${r.fails}</small>` : ''}</td><td class="l note">${esc(r.gov)}</td><td>Ø${fmt(r.OD, 1)} × ${fmt(r.H, 1)}</td><td><button class="btn" type="button" data-rec="${REC.indexOf(r)}">적용</button></td></tr>`).join('')}</table></div>
+    ${ok.map((r, k) => `<tr class="${k === 0 ? 'gov' : ''}"><td>${k + 1}</td><td>${typeName[r.type]}</td><td>${recRatioHTML(r, spec)}</td><td class="l">${stg(r)}</td><td>${fmt(r.stages[0].s * r.stages[0].m / Math.cos((r.beta ?? spec.beta) * Math.PI / 180), 3)}</td><td>${caps(r)}</td><td>${candidateTorque(r)}${r.fails ? `<br><small class="bad">미충족 ${r.fails}</small>` : ''}</td><td class="l note">${esc(r.gov)}</td><td>Ø${fmt(r.OD, 1)} × ${fmt(r.H, 1)}</td><td><button class="btn" type="button" data-rec="${REC.indexOf(r)}">적용</button></td></tr>`).join('')}</table></div>
     <p class="note">요구 조건: 정격 ${required} N·m · 수명 ${design.req.lifeH} h · ${design.req.rpm} rpm · SH ${design.req.SH} · SF ${design.req.SF} · ${BASIS()}. 막대는 동일한 축척이며 세로선은 요구 정격입니다. 미충족 수에는 계산 불가 항목이 포함될 수 있습니다.</p>${sum}`;
   out.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => { const r = REC[+b.dataset.rec]; D = JSON.parse(JSON.stringify(r.D)); $('#dname').value = D.name; $('#recDlg').close(); changed(); });
 };
@@ -2045,22 +2387,40 @@ function dlg(title, text, note, okLabel, onOk) {
   $('#dlgOk').onclick = async e => { e.preventDefault(); const msg = await onOk(); if (msg) $('#dlgNote').textContent = msg; };
   $('#dlg').showModal();
 }
-const validView = h => STEPS.some(s => s[0] === h) || h === 'core' || h === 'studio' || (h.startsWith('cg-') && !!window.PGDGroups?.G[h.slice(3)]) || !!VIEW_ITEM[h] || (h.startsWith('st-') && STAGE_KEYS.includes(h.slice(3))) || (h.startsWith('it-') && !!IT()[h.slice(3)]);
+const validView = h => STEPS.some(s => s[0] === h) || ['design', 'core', 'studio', 'db', 'req', 'report', 'backdrive'].includes(h) || (h.startsWith('cg-') && !!window.PGDGroups?.G[h.slice(3)]) || !!VIEW_ITEM[h] || (h.startsWith('st-') && STAGE_KEYS.includes(h.slice(3))) || (h.startsWith('it-') && !!IT()[h.slice(3)]);
 window.addEventListener('hashchange', () => { const [h, a] = location.hash.slice(1).split('/'); if (validView(h) && h !== view) go(h, a); });
 { const [h0, a0] = location.hash.slice(1).split('/'); if (validView(h0)) { view = VIEW_ITEM[h0] ? 'it-' + VIEW_ITEM[h0] : h0.startsWith('st-') && a0 && IT()[a0] ? 'it-' + a0 : h0; if (view.startsWith('it-')) LASTITEM = view.slice(3); } }
 $('#vchip').onclick = () => document.body.classList.toggle('vopen');
 document.addEventListener('click', e => { if (document.body.classList.contains('vopen') && !e.target.closest('#verdict,#vchip')) document.body.classList.remove('vopen'); });
-// 설계 파일 DB (초안): 기본 설계(designs/index.json)와 이 브라우저에 저장한 내 설계. 누르면 JSON 불러오기와 같은 경로로 적용.
+// 설계 파일 DB: IndexedDB 주 저장소(PGDStorage) + 기본 설계(designs/index.json)
 const DBKEY = 'pgd-db-v1';
-const dbMine = () => { try { return JSON.parse(localStorage.getItem(DBKEY)) || []; } catch (e) { return []; } };
-const dbPut = list => { try { localStorage.setItem(DBKEY, JSON.stringify(list)); } catch (e) { } };
+const dbMine = () => window.PGDStorage ? window.PGDStorage.list() : (() => { try { return JSON.parse(localStorage.getItem(DBKEY)) || []; } catch (e) { return []; } })();
+const dbSaveRecord = rec => window.PGDStorage ? window.PGDStorage.saveCase(rec) : Promise.resolve({ ok: false, error: '저장소 모듈을 불러오지 못했습니다.' });
+const dbImportPayload = txt => window.PGDStorage ? window.PGDStorage.importBackup(txt) : Promise.resolve({ ok: false, error: '저장소 모듈을 불러오지 못했습니다.' });
 let DBLIB = [];
 let DBQ = '';
+let DBMSG = '';
+const DBCMP = new Set();
+const saveCloseBtn = $('#saveBannerClose');
+if (saveCloseBtn) saveCloseBtn.onclick = () => { const b = $('#saveBanner'); if (b) b.hidden = true; };
 function dbApply(d, toOverview) { d = JSON.parse(JSON.stringify(d)); d.schema = 'pgd/1'; d.config.floatingSun = false; D = migrateLoaded(d); $('#dname').value = D.name || ''; $('#moreMenu').hidden = true; changed(); if (toOverview) go('overview'); }
 async function dbOpen(key, toOverview) {
   const [k, i] = key.split(':');
   try {
-    if (k === 'mine') return dbApply(dbMine()[+i].D, toOverview);
+    if (k === 'id') {
+      const rec = dbMine().find(x => x.id === i);
+      if (!rec) throw new Error('케이스를 찾을 수 없습니다');
+      const d = JSON.parse(JSON.stringify(rec.D));
+      d.meta = Object.assign({}, d.meta, { caseId: rec.id, familyId: rec.familyId, rev: rec.rev });
+      return dbApply(d, toOverview);
+    }
+    if (k === 'mine') {
+      const rec = dbMine()[+i];
+      if (!rec) throw new Error('케이스를 찾을 수 없습니다');
+      const d = JSON.parse(JSON.stringify(rec.D));
+      d.meta = Object.assign({}, d.meta, { caseId: rec.id, familyId: rec.familyId, rev: rec.rev });
+      return dbApply(d, toOverview);
+    }
     const x = DBLIB[+i]; if (x.D) return dbApply(x.D, toOverview);
     if (x.builtin) return dbApply(E[x.builtin](), toOverview);
   } catch (err) { alert('불러오기 실패: ' + err.message); }
@@ -2077,17 +2437,19 @@ async function dbLoadLib(list) {
   return list;
 }
 function dbRender() {
-  const mine = dbMine(), row = (k, name, sub) => `<div class="dbrow"><button type="button" class="dbload" data-db="${k}">${esc(name)} <small>${esc(sub)}</small></button></div>`;
-  $('#dbList').innerHTML = DBLIB.map((x, i) => row('lib:' + i, x.name, '기본')).join('') + mine.slice(0, 5).map((x, i) => row('mine:' + i, x.name, `${x.summary?.reducerCap ? (+x.summary.reducerCap).toFixed(0) + ' N·m · ' : ''}${new Date(x.saved).toLocaleDateString('ko-KR')}`)).join('') || '<span class="note">없음</span>';
+  const mine = dbMine(), row = (k, name, sub) => `<div class="dbrow"><button type="button" class="dbload" data-db="${esc(k)}">${esc(name)} <small>${esc(sub)}</small></button></div>`;
+  $('#dbList').innerHTML = DBLIB.map((x, i) => row('lib:' + i, x.name, '기본')).join('') + mine.slice(0, 5).map(x => row('id:' + x.id, x.name, `Rev ${x.rev || 1}${x.locked ? ' · 잠금' : ''}${x.summary?.reducerCap ? ' · ' + (+x.summary.reducerCap).toFixed(0) + ' N·m' : ''}`)).join('') || '<span class="note">없음</span>';
   $('#dbList').querySelectorAll('[data-db]').forEach(b => b.onclick = e => { e.stopPropagation(); dbOpen(b.dataset.db); });
 }
+if (window.PGDStorage) window.PGDStorage.init().then(() => { dbRender(); if (view === 'db' || view === 'report') render(true); });
 fetch('designs/index.json?v=std-4').then(r => r.json()).catch(() => [{ name: 'HDS 예제', builtin: 'defaultDesign' }, { name: 'RH065 템플릿', builtin: 'templateDesign' }])
   .then(l => { DBLIB = l; dbRender(); return dbLoadLib(l); }).then(() => { if (view === 'db') render(true); });
 // 케이스 레코드 (pgd-case/1): 나중에 모아서 참고·학습에 쓰도록 요구 조건 · 설계 제원 · 결과 요약을 같은 형식으로 남긴다.
 function caseRecord(D = PGDApp.state().D, R = PGDApp.state().R) {
   const ok = R && !R.errors?.length, S = ok ? R.ctx.stages : [];
   let L = null; try { if (ok) L = PGD3D.layout(R, D); } catch (e) { }
-  return { schema: 'pgd-case/1', id: Date.now().toString(36), name: D.name || '이름 없음', saved: new Date().toISOString(), source: 'site',
+  return { schema: 'pgd-case/1', id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6), name: D.name || '이름 없음', saved: new Date().toISOString(), source: 'site',
+    parentId: D.meta?.caseId || null,
     request: { Trated: D.req.Trated, Tpeak: D.req.Tpeak, Temerg: D.req.Temerg, rpm: D.req.rpm, lifeH: D.req.lifeH, ratio: D.req.ratio ?? null, Dmax: D.req.Dmax ?? null, Lmax: D.req.Lmax ?? null, ext: D.req.ext, duty: D.req.duty, basis: D.loads?.basis },
     summary: ok ? { stages: S.length, sharedRing: !!D.config.sharedRing, ratio: R.ratio,
       gears: S.map(x => ({ s: x.st.s, p: x.st.p, r: x.geo.r, n: x.st.n, m: x.st.m, beta: x.st.beta, b: x.st.b })),
@@ -2096,9 +2458,19 @@ function caseRecord(D = PGDApp.state().D, R = PGDApp.state().R) {
       verdictFail: R.verdict.filter(v => !v.ok).map(v => v.k), band: (() => { try { return E.basisBand(D); } catch (e) { return null; } })() } : { errors: R?.errors || [] },
     D: JSON.parse(JSON.stringify(D)) };
 }
+const bExpertEl = $('#bExpert');
+if (bExpertEl) bExpertEl.onchange = () => {
+  EXPERT = !!bExpertEl.checked;
+  try { localStorage.setItem(EXPERT_KEY, EXPERT ? '1' : '0'); } catch (_) { }
+  document.body.classList.toggle('expert-mode', EXPERT);
+  if (!EXPERT && !['design', 'report', 'db'].includes(view)) go('design');
+  else renderRail();
+};
+$('#bReport').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = true; go('report'); };
+$('#bBackdrive').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = true; go('backdrive'); };
 $('#dbPage').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = true; go('db'); };
-$('#dbSave').onclick = e => { e.stopPropagation(); const l = dbMine(); l.unshift(caseRecord()); dbPut(l.slice(0, 200)); dbRender(); if (view === 'db') render(true); };
-$('#dbExport').onclick = e => { e.stopPropagation(); const txt = JSON.stringify(dbMine(), null, 1); dlg('설계 DB 내보내기', txt, `케이스 ${dbMine().length}건 (pgd-case/1: 요구 조건 · 설계 제원 · 결과 요약 · 전체 설계). 저장소 designs/ 폴더에 모아 두면 기본 DB로 공유됩니다.`, '복사', async () => { try { await navigator.clipboard.writeText(txt); return '복사했습니다.'; } catch (err) { return '복사 실패: 직접 선택해 복사하세요.'; } }); };
+$('#dbSave').onclick = async e => { e.stopPropagation(); const res = await dbSaveRecord(caseRecord()); if (res.ok && res.record) { D.meta = Object.assign({}, D.meta, { caseId: res.record.id, familyId: res.record.familyId, rev: res.record.rev }); save(); DBMSG = `저장 완료: "${res.record.name}" (Rev ${res.record.rev})`; } dbRender(); if (view === 'db') render(true); };
+$('#dbExport').onclick = e => { e.stopPropagation(); const payload = window.PGDStorage ? window.PGDStorage.exportBackup() : { schema: 'pgd-backup/1', count: dbMine().length, cases: dbMine() }; const txt = JSON.stringify(payload, null, 1); dlg('설계 DB 내보내기', txt, `케이스 ${payload.count}건 (pgd-backup/1: 개정·확정 잠금·전체 설계 포함). 복사하거나 "백업 파일 저장"으로 보관하세요.`, '복사', async () => { try { await navigator.clipboard.writeText(txt); return '복사했습니다.'; } catch (err) { return '복사 실패: 직접 선택해 복사하세요.'; } }); };
 $('#bMore').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = !$('#moreMenu').hidden; };
 document.addEventListener('click', e => { if (!e.target.closest('#moreMenu')) $('#moreMenu').hidden = true; });
 window.PGDApp = { go, state: () => ({ D, R }), view: () => view, rvState: id => rvState(id), sig: id => sigOf(id, ictx()), mapSelect: id => MAPV?.select(id), mapState: () => MAPV?.state(), items: () => procEval().flatMap(g => g.items.map(i => i.id)), groups: () => window.PGDGroups?.ORDER || [], studio: () => ({ id: STUDIO.id, parts: studioParts(), dims: studioDims(STUDIO.id).length, mounted: !!PARTV }), studioPick: id => { STUDIO.id = id; STUDIO.view = null; render(true); } };

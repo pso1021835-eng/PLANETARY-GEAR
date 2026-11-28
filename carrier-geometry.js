@@ -65,9 +65,11 @@
     const gap = double ? (carrier.groove ?? b + .6) - b : carrier.axialClearance ?? 0;
     // Carrier thickness (axial, plates + planet seat, boss excluded) is the input. Double support: the plates are
     // symmetric about the centre of the planet seat, each (thickness − seat width) / 2. Single: thickness = the one plate.
-    // Empty → plate 4 mm (legacy pin.wall if set).
-    const plate0 = pin.wall ?? 4, seat = double ? b + gap : 0;
-    const width = positive(carrier.width) ? carrier.width : seat + (double ? 2 : 1) * plate0;
+    // T29 default (when neither carrier.width nor legacy pin.wall is set): double = b + 10·m, single = 10·m.
+    const seat = double ? b + gap : 0;
+    const minRuleWidth = positive(stage.m) ? (double ? b + 10 * stage.m : 10 * stage.m) : null;
+    const defaultWidth = positive(pin.wall) ? seat + (double ? 2 : 1) * pin.wall : (minRuleWidth ?? (seat + (double ? 2 : 1) * 4));
+    const width = positive(carrier.width) ? carrier.width : defaultWidth;
     let wall = double ? (width - seat) / 2 : width, wallShort = false;
     const outerD = carrier.outerD ?? (positive(legacyOD) ? legacyOD : null) ?? 2 * Math.min(orbit + gear.da * .375, geo.parts[2].da / 2 - .6);
     const innerD = carrier.innerD ?? geo.parts[0].da + 1.2;
@@ -90,6 +92,7 @@
     const bossCoversPin = bossT > 0 && rb >= orbit + radius - EPS;
     if (bossT > 0 && rb > orbit - radius + EPS && !bossCoversPin) errors.push('보스 외경이 핀 홀을 부분적으로 가릅니다. 홀을 전부 덮거나 피하도록 보스 외경을 지정하세요.');
     if (double && outerD >= geo.parts[2].da) warnings.push('캐리어 최대외경이 링 이끝 내경 이상입니다. 축방향 교차 구간을 확인하세요.');
+    if (minRuleWidth != null && width < minRuleWidth - 1e-6) warnings.push(`캐리어 두께 ${width.toFixed(1)} mm가 권장 최소 ${minRuleWidth.toFixed(1)} mm(${double ? '양단 b+10m' : '편단 10m'}) 미만입니다.`);
     if (geo.rims?.[1] && geo.rims[1].diameter <= diameter) warnings.push('유성 보어가 핀 지름 이하입니다. 니들 궤도면과 핀 조립을 확인하세요.');
     const left = double ? [-gap / 2 - wall, -gap / 2] : direction < 0 ? [-gap - wall, -gap] : null;
     const right = double ? [b + gap / 2, b + gap / 2 + wall] : direction > 0 ? [b + gap, b + gap + wall] : null;

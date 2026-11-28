@@ -4,6 +4,14 @@
 (function () {
   'use strict';
   const T = () => window.THREE;
+  // three.js 판본 호환 (r128 ↔ r155+): r155부터 광원이 물리 단위 → 같은 밝기는 세기×π,
+  // r152부터 색 관리·출력 색공간 이름이 바뀜. 화면을 r128과 같게 유지하려고 아래 세 곳만 판본별로 분기한다.
+  const MODERN = () => +(T().REVISION) >= 155;
+  const LI = v => MODERN() ? v * Math.PI : v;
+  const colorOut = (TH, r) => { if (TH.SRGBColorSpace && 'outputColorSpace' in r) r.outputColorSpace = TH.SRGBColorSpace; else r.outputEncoding = TH.sRGBEncoding; };
+  const texSRGB = (TH, tx) => { if (TH.SRGBColorSpace && 'colorSpace' in tx) tx.colorSpace = TH.SRGBColorSpace; else tx.encoding = TH.sRGBEncoding; return tx; };
+  // r152+ 기본 색 관리는 16진 색을 sRGB로 보고 선형 변환한다. r128의 색감을 유지하려면 끈다.
+  if (typeof window !== 'undefined' && window.THREE?.ColorManagement && MODERN()) window.THREE.ColorManagement.enabled = false;
   const STEEL = 7.85e-6, ALU = 2.7e-6;
   const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -13,8 +21,11 @@
   function outline(g, at) {
     const z = g.z, rb = g.db / 2, inv = a => Math.tan(a) - a;
     const inner = g.internal ? g.da / 2 : g.df / 2, outer = g.internal ? g.df / 2 : g.da / 2;
-    const half = (Math.PI / 2 + (g.internal ? -2 : 2) * g.x * Math.tan(20 * Math.PI / 180)) / z;
-    const w = r => { const rr = Math.max(r, rb * 1.0000001); return half + inv(at) - inv(Math.acos(Math.min(1, rb / rr))); };
+    // External outline traces the tooth (half-angle = (π/2 + 2x tan αn)/z);
+    // internal outline traces the tooth space (for internal gear, tooth thickness s = m(π/2 − 2x tan αn),
+    // so space width e = πm − s = m(π/2 + 2x tan αn) — the SAME +2x sign!).
+    const half = (Math.PI / 2 + 2 * g.x * Math.tan(20 * Math.PI / 180)) / z;
+    const w = r => { const rr = Math.max(r, rb * 1.0000001); return clamp(half + inv(at) - inv(Math.acos(Math.min(1, rb / rr))), 1e-4, Math.PI / z - 1e-4); };
     const r0 = Math.max(inner, rb), steps = 7, pts = [];
     for (let k = 0; k < z; k++) {
       const c = 2 * Math.PI * k / z + (g.internal ? Math.PI / z : 0);
@@ -74,12 +85,13 @@
       const rh = Math.min((rimDia || 0) / 2, g.df / 2 - .3 * g.m);
       if (rh > .2) { const hole = new TH.Path(); hole.absarc(0, 0, rh, 0, Math.PI * 2, true); shape.holes.push(hole); }
     }
-    const geo = new TH.ExtrudeGeometry(shape, { depth: b, bevelEnabled: false, curveSegments: 96, steps: Math.max(2, Math.round(b)) });
+    const geo = new TH.ExtrudeGeometry(shape, { depth: b, bevelEnabled: false, curveSegments: Math.max(96, g.z * 2), steps: Math.max(2, Math.round(b)) });
     const tb = Math.tan(betaDeg * Math.PI / 180), rp = g.d / 2, pos = geo.attributes.position;
-    // ring gear: the outer diameter is a plain straight cylinder — only the teeth follow the helix
+    // Rotate the entire cross-section rigidly by z·tan(β)/rp: the ring OD stays an exact straight cylinder
+    // while both end caps stay flat and undistorted (no inverted/folded cap triangles on wide helical rings).
     const Rout = internal ? ringOuterRadius(g, rimDia) : Infinity;
     const onOD = i => Math.hypot(pos.getX(i), pos.getY(i)) > Rout - 1e-4;
-    for (let i = 0; i < pos.count; i++) { if (onOD(i)) continue; const x = pos.getX(i), y = pos.getY(i), zz = pos.getZ(i), a = zz * tb / rp, c = Math.cos(a), s = Math.sin(a); pos.setXY(i, x * c - y * s, x * s + y * c); }
+    for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i), zz = pos.getZ(i), a = zz * tb / rp, c = Math.cos(a), s = Math.sin(a); pos.setXY(i, x * c - y * s, x * s + y * c); }
     geo.computeVertexNormals();
     smoothSides(geo);
     if (internal) { const nm = geo.attributes.normal; for (let i = 0; i < pos.count; i++) if (onOD(i) && Math.abs(nm.getZ(i)) < .5) { const x = pos.getX(i), y = pos.getY(i), r = Math.hypot(x, y); nm.setXYZ(i, x / r, y / r, 0); } nm.needsUpdate = true; }
@@ -319,6 +331,9 @@
     const ob = D.outBearing || {}, cat = ob.d > 0 && ob.D > ob.d && ob.B > 0;
     const dp = ob.dp || (cat ? (ob.d + ob.D) / 2 : 60), Dw = ob.Dw || 4, Bw = ov('xroller', 'width', cat ? ob.B : Dw * 1.5);
     const raceIn = cat ? ob.d / 2 : dp / 2 - Dw * 1.1, raceOut = cat ? ob.D / 2 : dp / 2 + Dw * 1.1;
+    const last = S[S.length - 1];
+    const zBossShoulder = last.z0 + (last.carrier?.boss ? last.carrier.boss[0] : last.carrier.axial[1]);
+    const zBearShoulder = [zBossShoulder, zBossShoulder + Bw];
     const zBear = [z + .6, z + .6 + Bw];
     const zFlange = [zBear[1], zBear[1]];
     const ringOD = Math.max(...S.map(x => x.ringOD || 0));
@@ -331,14 +346,14 @@
     const zIn = S[0].carrier.axial[0];
     const zB1 = [zIn, zIn];
     // 출력단 중공축 (rides with the output) and 2단 썬기어 베어링 between it and the last sun bore
-    const last = S[S.length - 1], sunBoreR = Math.max(1, (last.sunBore || 2 * (hollowR + 3)) / 2);
+    const sunBoreR = Math.max(1, (last.sunBore || 2 * (hollowR + 3)) / 2);
     const s2on = false, b2h = 0, b2w = 0, oshaftR = 0, oshaftIR = 0;
     const zOS = [last.z0 - (S.length > 1 ? .2 : 0), zFlange[1]];
     const zB2 = [last.z0 + (last.b - b2w) / 2, last.z0 + (last.b + b2w) / 2];
     // 출력단 커버: retainer ring over the outer race on the output face
     const ocT = 0, ocIR = 0;
     const zOC = [zBear[1] + .15, zBear[1] + .15 + ocT];
-    return { S, zStart, gearEnd, zEnd: z, ob, cat, dp, Dw, Bw, raceIn, raceOut, zBear, zFlange, ringOD, hollowR, shaftR, shaftExt, sealW, sealH, housR, flangeR, hubR, coverBoltR, flangeBoltR, zIn, sh, auto,
+    return { S, zStart, gearEnd, zEnd: z, ob, cat, dp, Dw, Bw, raceIn, raceOut, zBear, zBossShoulder, zBearShoulder, zFlange, ringOD, hollowR, shaftR, shaftExt, sealW, sealH, housR, flangeR, hubR, coverBoltR, flangeBoltR, zIn, sh, auto,
       s1on, b1w, b1h, zB1, s2on, b2h, b2w, zB2, sunBoreR, oshaftR, oshaftIR, zOS, ocT, ocIR, zOC, shared: !!(D.config.sharedRing && S.length > 1) };
   }
 
@@ -414,7 +429,7 @@
     const renderer = new TH.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false });
     const DPR = mobile ? 1 : Math.min(1.5, window.devicePixelRatio || 1); renderer.setPixelRatio(DPR);
     renderer.setSize(W0, H0);
-    renderer.outputEncoding = TH.sRGBEncoding; renderer.toneMapping = TH.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0; renderer.setClearColor(0x000000, 0);
+    colorOut(TH, renderer); renderer.toneMapping = TH.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0; renderer.setClearColor(0x000000, 0);
     renderer.shadowMap.enabled = full && !mobile; renderer.shadowMap.type = TH.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
     renderer.localClippingEnabled = true;
     host.prepend(renderer.domElement);
@@ -431,11 +446,11 @@
     paintBg();
     scene.environment = makeEnv(renderer);
     const camera = new TH.PerspectiveCamera(30, W0 / H0, 1, 6000);
-    const hemi = new TH.HemisphereLight(0xfffaf2, 0x6d6a64, .45); scene.add(hemi);
-    const key = new TH.DirectionalLight(0xfff6ec, 2.2); key.castShadow = renderer.shadowMap.enabled;
+    const hemi = new TH.HemisphereLight(0xfffaf2, 0x6d6a64, LI(.45)); scene.add(hemi);
+    const key = new TH.DirectionalLight(0xfff6ec, LI(2.2)); key.castShadow = renderer.shadowMap.enabled;
     key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -.0004; key.shadow.radius = 9; scene.add(key); scene.add(key.target);
-    const fill = new TH.DirectionalLight(0xe6ecf5, .55); scene.add(fill);
-    const rim = new TH.DirectionalLight(0xffffff, .8); scene.add(rim);
+    const fill = new TH.DirectionalLight(0xe6ecf5, LI(.55)); scene.add(fill);
+    const rim = new TH.DirectionalLight(0xffffff, LI(.8)); scene.add(rim);
 
     const L = layout(R, D);
     const root = new TH.Group(); scene.add(root);
@@ -567,13 +582,13 @@
 
     // ---- housing, cover, input shaft, output bearing, flange, seals, bolts (full mode)
     // cross roller: inner race rides the output, outer race fixed, rollers on a half-speed cage
-    const drawXroller = (outG, fixG, cageG) => {
+    const drawXroller = (outG, fixG, cageG, zRange = L.zBear) => {
       const raceMat = mkMat('race');
       // 카탈로그 형번: 단순 내륜·외륜 링 (내륜 내경·외륜 외경 삽입부 R 표현, 볼트 탭 취부는 후순위)
       const secW = L.raceOut - L.raceIn, Dw = L.cat ? Math.min(L.Dw, secW * .3, L.Bw * .7) : L.Dw, gap = L.cat ? Math.min(Dw * .35, secW * .1) : L.Dw * .35;
       const rI = L.cat ? (L.ob.rIn ?? L.ob.r ?? .5) : 0, rO = L.cat ? (L.ob.rOut ?? L.ob.r ?? .5) : 0;
-      add(new TH.Mesh(L.cat ? ringRounded(L.raceIn, L.dp / 2 - gap, L.zBear[0], L.zBear[1], rI, 0) : ringSolid(L.raceIn, L.dp / 2 - gap, L.zBear[0], L.zBear[1], .3), raceMat), 'xroller', outG, 3, unit * 2.6);
-      add(new TH.Mesh(L.cat ? ringRounded(L.dp / 2 + gap, L.raceOut, L.zBear[0], L.zBear[1], 0, rO) : ringSolid(L.dp / 2 + gap, L.raceOut, L.zBear[0], L.zBear[1], .3), raceMat), 'xroller', fixG, 3, unit * 2.6);
+      add(new TH.Mesh(L.cat ? ringRounded(L.raceIn, L.dp / 2 - gap, zRange[0], zRange[1], rI, 0) : ringSolid(L.raceIn, L.dp / 2 - gap, zRange[0], zRange[1], .3), raceMat), 'xroller', outG, 3, unit * 2.6);
+      add(new TH.Mesh(L.cat ? ringRounded(L.dp / 2 + gap, L.raceOut, zRange[0], zRange[1], 0, rO) : ringSolid(L.dp / 2 + gap, L.raceOut, zRange[0], zRange[1], .3), raceMat), 'xroller', fixG, 3, unit * 2.6);
       const Z = Math.max(8, Math.round(L.ob.Z || (L.cat ? Math.PI * L.dp / (Dw * 1.3) : 40))), Lw = L.cat ? Dw * .9 : L.ob.Lw || Dw * .9;
       const rollers = new TH.InstancedMesh(new TH.CylinderGeometry(Dw / 2, Dw / 2, Lw, 16), mkMat('roller'), Z);
       const m4 = new TH.Matrix4(), q = new TH.Quaternion(), e = new TH.Euler(), sc = new TH.Vector3(1, 1, 1), p = new TH.Vector3();
@@ -582,13 +597,18 @@
         // roller axis in the (radial, axial) plane at ±45°
         const axis = new TH.Vector3(Math.cos(ang) * Math.SQRT1_2, Math.sin(ang) * Math.SQRT1_2, s * Math.SQRT1_2).normalize();
         q.setFromUnitVectors(new TH.Vector3(0, 1, 0), axis);
-        p.set(L.dp / 2 * Math.cos(ang), L.dp / 2 * Math.sin(ang), (L.zBear[0] + L.zBear[1]) / 2);
+        p.set(L.dp / 2 * Math.cos(ang), L.dp / 2 * Math.sin(ang), (zRange[0] + zRange[1]) / 2);
         m4.compose(p, q, sc); rollers.setMatrixAt(j, m4);
       }
       rollers.frustumCulled = false;
       add(rollers, 'xroller', cageG, 3, unit * 2.6);
     };
     let outRot = null, cage = null, inRot = null;
+    // 간소 3D(mode:'gears', showBearing:true): 출력 2단 캐리어 보스 돌출 단(어깨) 위치에 실제 치수 출력 크로스롤러 베어링 표시
+    if (!full && opt.showBearing && partOn(D, 'xroller') && (L.cat || L.ob.dp > 0)) {
+      outRot = new TH.Group(); root.add(outRot); cage = new TH.Group(); root.add(cage);
+      drawXroller(outRot, root, cage, L.zBearShoulder);
+    }
     // 3D 종합판정(가공 부품만)에서도 카탈로그에서 고른 출력 베어링은 구매 부품으로 표시
     if (full && !extras && L.cat && partOn(D, 'xroller')) { outRot = new TH.Group(); root.add(outRot); cage = new TH.Group(); root.add(cage); drawXroller(outRot, root, cage); }
     if (extras) {   // 하우징 · 커버 · 중공축 · 썬 베어링 · 오일 실 · 플랜지 · 볼트 삭제 (BOM-1) — 출력 베어링만
@@ -615,7 +635,7 @@
     ground.rotation.x = -Math.PI / 2; ground.position.y = -maxR * 1.35 - 2; ground.receiveShadow = true; ground.visible = renderer.shadowMap.enabled; scene.add(ground);
     // soft contact shadow (works without shadow maps, e.g. on phones): radial gradient texture under the model
     const blobTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), gr = g.createRadialGradient(128, 128, 0, 128, 128, 128);
-      gr.addColorStop(0, 'rgba(214,160,90,.26)'); gr.addColorStop(.5, 'rgba(214,160,90,.09)'); gr.addColorStop(1, 'rgba(214,160,90,0)'); g.fillStyle = gr; g.fillRect(0, 0, 256, 256); const tx = new TH.CanvasTexture(c); tx.encoding = TH.sRGBEncoding; return tx; })();
+      gr.addColorStop(0, 'rgba(214,160,90,.26)'); gr.addColorStop(.5, 'rgba(214,160,90,.09)'); gr.addColorStop(1, 'rgba(214,160,90,0)'); g.fillStyle = gr; g.fillRect(0, 0, 256, 256); return texSRGB(TH, new TH.CanvasTexture(c)); })();
     const blob = new TH.Mesh(new TH.PlaneGeometry(1, 1), new TH.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, toneMapped: false }));
     blob.rotation.x = -Math.PI / 2; blob.position.y = ground.position.y + .05; blob.scale.set(maxR * 7, len * 2.4 + maxR * 4, 1); blob.renderOrder = -1; scene.add(blob);
     // floor grid: fine amber lines fading with distance, a lit patch under the model
@@ -643,9 +663,9 @@
     const goal = { target: view.target.clone(), az: view.az, el: view.el, dist: view.dist };
     const placeLights = () => {
       const a = (prefs.lightAz || 35) * Math.PI / 180, I = prefs.light ?? 1;
-      key.position.set(S0 * 2 * Math.cos(a), S0 * 2.6, S0 * 2 * Math.sin(a) + S0); key.intensity = 2.2 * I;
+      key.position.set(S0 * 2 * Math.cos(a), S0 * 2.6, S0 * 2 * Math.sin(a) + S0); key.intensity = LI(2.2 * I);
       key.shadow.camera.left = key.shadow.camera.bottom = -S0 * 1.4; key.shadow.camera.right = key.shadow.camera.top = S0 * 1.4; key.shadow.camera.near = 1; key.shadow.camera.far = S0 * 10; key.shadow.camera.updateProjectionMatrix();
-      fill.position.set(-S0 * 2, S0, S0); fill.intensity = .45 * I; rim.position.set(0, S0, -S0 * 3); rim.intensity = .8 * I; hemi.intensity = .25 * I;
+      fill.position.set(-S0 * 2, S0, S0); fill.intensity = LI(.45 * I); rim.position.set(0, S0, -S0 * 3); rim.intensity = LI(.8 * I); hemi.intensity = LI(.25 * I);
       mats.forEach(m => m.envMapIntensity = (m.userData.base.envMapIntensity ?? 1.1) * (.5 + .5 * I));
     };
     placeLights();
@@ -705,8 +725,8 @@
     }
     if (opt.initialView?.section) setSection(true);
 
-    // ---- highlight
-    const HL = { hover: new TH.Color(0x1a1612), sel: new TH.Color(0x5c2208) };
+    // ---- highlight (subtle tint so metallic tooth shading & internal teeth never wash out into a flat blob)
+    const HL = { hover: new TH.Color(0x12100e), sel: new TH.Color(0x24180c) };
     function paint() {
       meshes.forEach(ms => { const m = ms.material; if (!m.emissive) return; m.emissive.setRGB(0, 0, 0); });
       if (st.hover) meshesOf(st.hover).forEach(ms => ms.material.emissive?.copy(HL.hover));
@@ -871,7 +891,7 @@
           sampleStart = now; sampleCount = 0;
         }
       }
-      const rawDt = (now - last) / 1000, dt = Math.min(.05, rawDt); last = now;
+      const rawDt = (now - last) / 1000, dt = clamp(rawDt, 0, .05); last = now;
       // adaptive resolution: drop pixel ratio when frames stay slow, restore when fast again
       if (rawDt > .034) slowFrames++; else if (rawDt < .02) slowFrames = Math.max(0, slowFrames - 1);
       if (slowFrames > 20 && curDPR > 1) { curDPR = Math.max(1, curDPR - .25); renderer.setPixelRatio(curDPR); slowFrames = 0; }
@@ -934,7 +954,15 @@
       setGrid(on) { grid.visible = prefs.grid = on; savePrefs(); },
       dispose, select, focus, resetView, setExplode, setSection, setIssues, setOpacity, showAll, setVisible, isolate,
       get state() { return st; }, getView: () => ({ az: goal.az, el: goal.el, dist: goal.dist, target: goal.target.toArray(), explode: st.explodeTarget, theta: st.theta, playing: st.playing, section: st.section, secAngle: st.secAngle, selected: st.selected }), setSectionAngle: a => { st.secAngle = a; }, togglePlay: () => (st.playing = !st.playing),
-      partIds: () => [...parts.keys()]
+      partIds: () => [...parts.keys()],
+      partBounds: id => {
+        const p = parts.get(id); if (!p) return null;
+        const bb = new TH.Box3();
+        const nonInst = p.objs.filter(o => !o.isInstancedMesh);
+        (nonInst.length ? nonInst : p.objs).forEach(o => bb.expandByObject(o));
+        return { min: bb.min.toArray(), max: bb.max.toArray(), center: p.center?.toArray() };
+      },
+      layoutInfo: () => ({ zBossShoulder: L.zBossShoulder, zBearShoulder: L.zBearShoulder, zBear: L.zBear, rootOffsetZ: root.position.z })
     };
   }
 
@@ -999,13 +1027,13 @@
     const W0 = host.clientWidth || 640, H0 = host.clientHeight || 420;
     const renderer = new TH.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1)); renderer.setSize(W0, H0);
-    renderer.outputEncoding = TH.sRGBEncoding; renderer.toneMapping = TH.ACESFilmicToneMapping; renderer.setClearColor(0x000000, 0);
+    colorOut(TH, renderer); renderer.toneMapping = TH.ACESFilmicToneMapping; renderer.setClearColor(0x000000, 0);
     renderer.localClippingEnabled = true;
     host.prepend(renderer.domElement);
     const scene = new TH.Scene(); scene.environment = makeEnv(renderer);
-    scene.add(new TH.HemisphereLight(0xfffaf2, 0x5d5a54, .55));
-    const key = new TH.DirectionalLight(0xfff3e4, 2.1); key.position.set(70, 90, 140); scene.add(key);
-    const rim = new TH.DirectionalLight(0xd6a05a, .9); rim.position.set(-90, -40, -80); scene.add(rim);
+    scene.add(new TH.HemisphereLight(0xfffaf2, 0x5d5a54, LI(.55)));
+    const key = new TH.DirectionalLight(0xfff3e4, LI(2.1)); key.position.set(70, 90, 140); scene.add(key);
+    const rim = new TH.DirectionalLight(0xd6a05a, LI(.9)); rim.position.set(-90, -40, -80); scene.add(rim);
     const camera = new TH.PerspectiveCamera(28, W0 / H0, .5, 5000);
     const clip = new TH.Plane(new TH.Vector3(0, -1, 0), 0);
     let section = !!opt.section;

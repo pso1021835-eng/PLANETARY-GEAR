@@ -23,7 +23,7 @@ async function run() {
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.route('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
+    await page.route('**/three.min.js',
       route => route.fulfill({ path: require.resolve('three/build/three.min.js'), contentType: 'text/javascript' }));
     await page.goto('http://127.0.0.1:' + server.address().port + '/#overview');
     await page.locator('#viewer canvas').waitFor();

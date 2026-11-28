@@ -10,7 +10,6 @@
   const fx = (x, d = 2) => Number.isFinite(+x) ? String(+(+x).toFixed(d)) : '—';
   const RULE = {
     mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], beta: 12, n: 3, ratioTolPct: 1, grade: 6,
-    kappa: 0.2,          // 목표 출력 토크 / 베어링 허용 모멘트 (C0·dp / 2000·s0). RH065 0.18 · PI82 0.25 실물에서 보정한 가정
     s0: 1.0,             // 베어링 허용 모멘트를 정할 정적 안전율
     ringTeethBand: 2,    // 2단 링 잇수: 롤러 피치원 근처(−2잇)부터 링 외경이 베어링 외경 D에 닿을 때까지
     stageRatio: [3, 10], // 단 감속비 범위
@@ -20,7 +19,7 @@
     shortlist: 14, top: 5, iters: 3,
     src: {
       material: '사용자 제작 조건: SCM440 이온질화 기본 (2026-11-26 재확인). 침탄 연삭은 옵션 — 모듈 0.4와 링기어는 연삭 불가',
-      kappa: '가정 κ 0.2 — 실물 RH065(28 N·m · RAU5005 C0 5500) 0.18, PI82(16.2 N·m · C0 3220) 0.25',
+      torque: '구 베어링 기준 양식 전용 (D009 Q1-A 호환): 베어링 기울임 참고값 M0, 정격 M0/3, 피크 2·M0/3',
       ring: '사용자 결정 AD-2: 2단 링기어 피치원 ≥ 롤러 피치원 근처, 링 외경 ≤ 베어링 외경 (2026-11-26 보완: 피치원 일치만으로는 기어가 베어링보다 훨씬 작아짐)',
       balance: '사용자 결정 AD-2: 1·2단 토크 밸런스 (출력 환산 단별 한계를 같게)',
       basis: 'ISO 6336:2019 (KISSsoft 방식) · SH ≥ 1.0 · SF ≥ 1.4 (AD-1 · SF-1)',
@@ -35,10 +34,23 @@
     return L.find(b => bearingKey(b).toUpperCase() === s) || L.find(b => String(b.model).toUpperCase() === s) || null;
   }
   const dpOf = b => b.dp ?? (b.d + b.D) / 2;
-  // 목표 출력 토크: 베어링 허용 모멘트 M0 = C0 · dp / (2000 · s0) (모멘트만 받을 때 등가 정하중 P0 = 2000·M/dp) × κ
+  // D009 Q1-A/Q2-A (모멘트만 받을 때 등가 정하중 P0 = 2000·M/dp)
   function torqueFromBearing(b, opt = {}) {
-    const s0 = opt.s0 || RULE.s0, kappa = opt.kappa || RULE.kappa, dp = dpOf(b), M0 = b.C0 * dp / (2000 * s0);
-    return { dp, M0, s0, kappa, T: M0 * kappa };
+    const s0 = opt.s0 > 0 ? opt.s0 : RULE.s0, dp = dpOf(b), M0 = b.C0 * dp / (2000 * s0);
+    const Trated = M0 / 3;
+    return { dp, M0, s0, T: Trated, Trated, Tpeak: 2 * Trated };
+  }
+
+  function migrateLegacyLimit(d) {
+    const meta = d.meta?.request, req = d.req;
+    if (d.meta?.method !== 'bearing-first' || meta?.kappa !== 1 || !req || !d.outBearing) return false;
+    const { M0, Trated, Tpeak, s0 } = torqueFromBearing(d.outBearing, { s0: meta.s0 });
+    if (!(M0 > 0) || ![req.Trated, req.Tpeak, req.Temerg, meta.Trated]
+      .every(t => Math.abs(t - M0) < 0.00051)) return false;
+    Object.assign(req, { Trated, Tpeak, Temerg: Tpeak, s0 });
+    Object.assign(meta, { Trated: +Trated.toFixed(3), Tpeak, bearingLimit: M0 });
+    delete meta.kappa;
+    return true;
   }
 
   // ---- 잇수 후보
@@ -117,7 +129,9 @@
 
   function makeDesign(env, spec, cand, bs) {
     const { E, REC } = env, T = E.templateDesign(), base = clone(T);
-    Object.assign(base.req, { case: 'custom', Trated: spec.T, Tpeak: spec.T, Temerg: spec.T, rpm: spec.rpm, lifeH: spec.lifeH, ratio: spec.i, Dmax: null, Lmax: null,
+    const { Trated, Tpeak, M0, s0 } = torqueFromBearing(spec.bearing, { s0: spec.s0 });
+    // Regular duty stops at peak. Root fracture at M0 is checked separately with the static life factor.
+    Object.assign(base.req, { case: 'custom', Trated, Tpeak, Temerg: Tpeak, s0, rpm: spec.rpm, lifeH: spec.lifeH, ratio: spec.i, Dmax: null, Lmax: null,
       ext: clone(spec.ext), duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }], dutyUnits: { torque: 'pct', time: 'pct' }, SH: 1, SF: 1.4 });
     base.loads.basis = spec.basis || 'iso';
     const rspec = { OD: cand.od2 + 4, H: 400, ratio: spec.i, beta: RULE.beta, hollow: spec.hollow > 0 ? spec.hollow : 0 };
@@ -133,7 +147,7 @@
     if (D.stages.length > 1) D.struct.c1Support = 'nested';
     D.struct.obPos = 'outside'; D.struct.obFit = { inner: null };
     D.name = `베어링 기준 · ${bearingKey(spec.bearing)} · i ${spec.i} · ${cand.stages.map(o => `m${o.m} ${o.s}/${o.p}/${o.R}`).join(' + ')}`;
-    D.meta = Object.assign({}, D.meta, { auto: true, method: 'bearing-first', request: { ratio: spec.i, bearing: bearingKey(spec.bearing), gap: spec.gap, shift: spec.shift, shared: spec.shared, hollow: spec.hollow, rpm: spec.rpm, lifeH: spec.lifeH, Trated: +spec.T.toFixed(3), kappa: spec.kappa, s0: spec.s0 } });
+    D.meta = Object.assign({}, D.meta, { auto: true, method: 'bearing-first', request: { ratio: spec.i, bearing: bearingKey(spec.bearing), gap: spec.gap, shift: spec.shift, shared: spec.shared, hollow: spec.hollow, rpm: spec.rpm, lifeH: spec.lifeH, Trated: +Trated.toFixed(3), Tpeak, bearingLimit: M0, s0 } });
     return D;
   }
   function analyze(env, D) {
@@ -176,12 +190,13 @@
     let mass = Infinity; try { mass = env.PG.partsList(R, D).reduce((s, p) => s + (p.mass || 0) * (p.qty || 1), 0); } catch (e) { }
     const hollow = Math.min(...R.ctx.stages.map(s => s.geo.rims?.[0]?.solid ? 0 : (s.geo.rims?.[0]?.diameter || 0)));
     return { ok: true, D, R, bs, cap, hollow, stageCap: sc, balance: sc.length > 1 ? Math.min(...sc) / Math.max(...sc) : 1, OD: a.rings[a.rings.length - 1], ring1: a.rings[0], L, mass, gov: R.reducerGov,
-      ratio: R.ratio, dev: cand.dev, type: cand.type, stages: cand.stages, fails: R.verdict.filter(v => !v.ok).map(v => v.k) };
+      ratio: R.ratio, dev: cand.dev, type: cand.type, stages: cand.stages, fails: R.verdict.filter(v => !v.ok && v.id !== '비상 토크 정적 안전율').map(v => v.k) };
   }
 
-  // 6급으로 목표에 못 미치면 5급(연삭 가능 등급)으로 다시 맞춰 보고, 한계 토크가 오르면 채택 (사용자 결정: 5급은 마지막 수단)
+  // 사용자 확정(2026-11-28): 자동제원계산 전체 ISO 5급 기준 탐색 (별도 상위 등급 지정 시에만 5급 재시도)
   function tuneBest(env, spec, cand, log) {
-    const a = tune(env, spec, cand, log); if (!a.ok || a.cap >= spec.T) return a;
+    const a = tune(env, spec, cand, log);
+    if (!a.ok || a.cap >= spec.T || (spec.grade || RULE.grade) <= 5) return a;
     const b = tune(env, { ...spec, grade: 5 }, cand, log); if (b.ok && b.cap > a.cap * 1.02) { b.grade5 = true; return b; }
     return a;
   }
@@ -189,13 +204,14 @@
   async function run(q, env, onStep) {
     const log = [], t0 = Date.now(), step = async (m, p) => { if (onStep) { onStep(m, p); await new Promise(r => setTimeout(r, 0)); } };
     if (!q || !q.ok) return { status: 'input', errors: (q && q.errors) || [], log };
-    const B = q.bearing, bt = torqueFromBearing(B, { s0: q.s0, kappa: q.kappa });
-    const spec = { basis: env.basis || 'iso', i: q.ratio, bearing: B, dp: bt.dp, T: bt.T, s0: bt.s0, kappa: bt.kappa, gap: q.gap, shift: q.shift, shared: q.shared, carb: !!q.carb, Dout: B.D, hollow: q.hollow == null ? null : q.hollow, rpm: q.rpm, lifeH: q.lifeH, ext: q.ext };
+    const B = q.bearing, bt = torqueFromBearing(B, { s0: q.s0 });
+    const V2 = root.PGDRecommendV2 || require('./recommend-v2.js');
+    const spec = { basis: env.basis || 'iso', i: q.ratio, bearing: B, dp: bt.dp, T: bt.Trated, s0: bt.s0, gap: q.gap, shift: q.shift, shared: q.shared, carb: !!q.carb, Dout: B.D, hollow: q.hollow == null ? null : q.hollow, rpm: q.rpm, lifeH: q.lifeH, ext: q.ext };
     log.push({ kind: '요구', key: '감속비', value: String(q.ratio), why: '의뢰 조건', basis: 'AD-2' });
     log.push({ kind: '요구', key: '중공', value: q.hollow == null ? '가능한 최대 (썬 림 ≥ 1.25·h까지 보어 확대, 두 단 중 작은 값)' : q.hollow > 0 ? `Ø${q.hollow} (썬 보어)` : '중실', why: q.hollow == null ? '의뢰서 빈칸' : '의뢰 조건', basis: 'ISO 6336-3 림 계수 YB (sR/h ≥ 1.2)' });
     log.push({ kind: '베어링', key: '출력 베어링', value: `${bearingKey(B)} · d ${B.d} × D ${B.D} × B ${B.B} · dp ${fx(bt.dp, 2)} · C ${B.C} · C0 ${B.C0} N`, why: '사용자 선택', basis: B.source || '카탈로그' });
     log.push({ kind: '재료', key: '기어 재료', value: q.carb ? '침탄 연삭 (옵션, Eh MQ, HRC 60 / 심부 36, 유효 경화 깊이 0.2 + 0.3·m)' : 'SCM440 이온질화 (NV MQ, 표면 HRC 60)', why: q.carb ? '의뢰서 O3 = Y — 모듈 0.4와 링기어는 연삭 불가(제작 조건)라 이 단은 실제 정밀도 확보를 따로 확인' : '사용자 제작 조건 (기본)', basis: RULE.src.material });
-    log.push({ kind: '베어링', key: '목표 출력 토크', value: `M0 = C0·dp/(2000·s0) = ${fx(bt.M0, 1)} N·m → T = κ ${bt.kappa} × M0 = ${fx(bt.T, 2)} N·m`, why: '베어링 정정격에 맞는 출력 토크 (의뢰서 요구 토크는 쓰지 않음)', basis: RULE.src.kappa });
+    log.push({ kind: '베어링', key: '출력 토크 기준', value: `M0 = C0·dp/(2000·s0) = ${fx(bt.M0, 1)} N·m · 정격 ${fx(bt.Trated, 2)} · 피크 ${fx(bt.Tpeak, 2)} N·m`, why: '출력 베어링 기반 대용값', basis: RULE.src.torque });
     await step('잇수 조합 탐색', 5);
     const cands = search(env.E, env.REC, spec, log);
     if (!cands.length) return { status: 'none', error: `롤러 피치원 Ø${fx(bt.dp, 1)} 근처 링으로 감속비 ${q.ratio}를 만드는 조합이 없습니다${spec.shared ? ' (링 공유 — 공유 해제 또는 전위 탐색을 켜 보세요)' : spec.shift ? '' : ' (전위 탐색을 켜 보세요)'}.`, log, ms: Date.now() - t0, spec };
@@ -213,15 +229,20 @@
       const r = tuneBest(env, spec, pick[k], log); r.cand = pick[k]; res.push(r);
     }
     const ok = res.filter(r => r.ok);
-    ok.sort((a, b) => Math.round(b.cap * 10) - Math.round(a.cap * 10) || b.balance - a.balance || a.L - b.L);
-    const top = ok.slice(0, RULE.top).map((r, k) => ({ ...r, rank: k + 1, tag: `${k + 1}안${r.grade5 ? ' (5급)' : ''} · ${r.type === 'one' ? '1단' : r.type === 'shared' ? '2단 링 공유' : '2단 링 분리'} · ${r.stages.map(o => `m${o.m} ${o.s}/${o.p}/${o.R}`).join(' + ')}` }));
+    for (const row of ok) {
+      row.rootAtLimit = V2.gearRootAtLimit(row.R.ctx, bt.M0, env.E);
+      if (!row.rootAtLimit.ok) row.fails.push('베어링 한계에서 치근 정적 굽힘 미달');
+    }
+    ok.sort((a, b) => Number(b.rootAtLimit.ok) - Number(a.rootAtLimit.ok) ||
+      Math.round(b.cap * 10) - Math.round(a.cap * 10) || b.balance - a.balance || a.L - b.L);
+    const top = ok.slice(0, RULE.top).map((r, k) => ({ ...r, rootCapacity: V2.gearRootCapacity(r.R.ctx, env.E), rank: k + 1, tag: `${k + 1}안${r.grade5 ? ' (5급)' : ''} · ${r.type === 'one' ? '1단' : r.type === 'shared' ? '2단 링 공유' : '2단 링 분리'} · ${r.stages.map(o => `m${o.m} ${o.s}/${o.p}/${o.R}`).join(' + ')}` }));
     log.push({ kind: '선택', key: '비교안', value: `${top.length}안 (정밀 계산 ${res.length} · 성립 ${ok.length})`, why: '감속기 한계 토크 → 밸런스 → 길이 순', basis: RULE.src.balance });
     await step('완료', 100);
     if (!top.length) return { status: 'none', error: '정밀 계산에서 성립한 안이 없습니다: ' + [...new Set(res.map(r => r.why))].slice(0, 3).join(' · '), log, ms: Date.now() - t0, spec };
     return { status: 'ok', spec, bt, top, log, ms: Date.now() - t0, searched: cands.length, checked: res.length };
   }
 
-  const api = { RULE, run, search, tune, makeDesign, analyze, findBearing, bearingList, bearingKey, torqueFromBearing, dpOf };
+  const api = { RULE, run, search, tune, makeDesign, analyze, findBearing, bearingList, bearingKey, torqueFromBearing, dpOf, migrateLegacyLimit };
   root.PGDBearingFirst = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

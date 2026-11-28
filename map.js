@@ -23,7 +23,7 @@
     ['5-10', '10-6', '유막 ↔ 온도'], ['10-6', '10-5', '온도 → 효율'],
     ['11-4', '11-5', '시험 차이 → 역산'], ['11-5', '2-7', '역산 → 지지 강성 재검토'], ['11-5', '5-4', '역산 → KHβ'], ['11-5', '5-6', '역산 → Kγ'],
     ['D3', '5-6', '핀 위치도 → Kγ'], ['D3', '4-5', '공차 ↔ 정밀도 등급'], ['D2', '3-6', '표준 모듈·호브'], ['D2', '3-8', '헬리컬 링 공구'],
-    ['D4', '3-9', '최소 림 두께'], ['D5', '12-4', '원가 → 데이터시트'], ['D6', '3-8', '스퍼 전환 → 비틀림각'],
+    ['D4', '3-9', '최소 림 두께'],
   ];
   const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
@@ -33,7 +33,7 @@
   function mount(host, opt) {
     const E = opt.E, onOpen = opt.onOpen || (() => { });
     host.innerHTML = `<div class="mp sc"><svg class="mp-svg"></svg>
-      <div class="sc-ctl"><select data-a="jump" aria-label="단계로 이동"><option value="">단계로 이동</option>${E.map(g => `<option value="${g.n}">${g.n === 'D' ? 'D 가공·원가' : g.n + ' ' + esc(g.name)}</option>`).join('')}</select><button data-a="all" class="scb">전체 맞춤</button><button data-a="rel" class="scb on" aria-pressed="true"><i></i>연관 선</button></div>
+      <div class="sc-ctl"><select data-a="jump" aria-label="단계로 이동"><option value="">단계로 이동</option>${E.map(g => `<option value="${g.n}">${g.n === 'D' ? 'D 가공성' : g.n + ' ' + esc(g.name)}</option>`).join('')}</select><button data-a="all" class="scb">전체 맞춤</button><button data-a="rel" class="scb on" aria-pressed="true"><i></i>연관 선</button></div>
       <div class="sc-leg"><span><i class="l1"></i>상호작용</span><span><i class="l2"></i>단계 흐름</span><span><i class="d ok"></i>통과</span><span><i class="d bad"></i>미달</span><span><i class="d"></i>판정 없음</span><span class="r">항목에 올리면 연결을 따라갑니다 · 누르면 편집 · 끌어서 이동 · 휠 확대</span></div>
       <aside class="sc-side" hidden></aside></div>`;
     const root = host.querySelector('.mp'), svg = host.querySelector('svg'), side = host.querySelector('.sc-side');
@@ -41,7 +41,7 @@
     const tone = ok => ok === true ? 'ok' : ok === false ? 'bad' : 'na';
 
     // ---------- layout
-    const cols = E.map((g, i) => { const r = Math.floor(i / PERROW), c = i % PERROW; return { key: String(g.n), g, i, name: g.n === 'D' ? '가공·원가' : g.name, x: c * (CW + GX), r }; });
+    const cols = E.map((g, i) => { const r = Math.floor(i / PERROW), c = i % PERROW; return { key: String(g.n), g, i, name: g.n === 'D' ? '가공성' : g.name, x: c * (CW + GX), r }; });
     const rowH = r => HEAD + Math.max(...cols.filter(c => c.r === r).map(c => c.g.items.length)) * (CH + GY) + 70;
     cols.forEach(c => { c.y = c.r ? rowH(0) : 0; });
     const byId = {}, cards = [];

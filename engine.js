@@ -563,7 +563,7 @@
     // Sun centre held by its shaft/bearings (not floating): radial play cs (µm), then support stiffness ks (N/µm).
     // Equilibrium = minimum of the convex energy  Σ ½kp·max(0, u − g_i(s))² − W·u + ½ks·max(0, |s| − cs)²,
     // g_i(s) = gap of path i (planet position error) shifted by the sun displacement s along the planet's tangent.
-    const sup = sunSupportK(D, stg.i);
+    const sup = sunSupportK(D, stg.i, Fmean);
     const ks = Math.max(1e-9, sup.k), cs = Math.max(0, sup.play || 0), kp = kpath;
     const phi = Array.from({ length: n }, (_, j) => 2 * Math.PI * j / n), emax = Math.max(...errs);
     const e0 = errs.map(e => emax - e), dg = phi.map(p => [Math.sin(p), -Math.cos(p)]);
@@ -594,7 +594,11 @@
     const loads = Array.from({ length: n }, (_, j) => kp * Math.max(0, x[0] - gap(x, j)));
     const sx = x[1], sy = x[2];
     const value = Math.min(n, Math.max(...loads) / Fmean);
-    return { value, loads, src: '모델', note: `썬 고정 지지 (강성 ${ks.toFixed(1)} N/µm${sup.src !== '직접 입력' ? ' = ' + sup.src : ''}, 유격 ${cs} µm) · 유성 위치오차 ${delta} µm · 경로 강성 ${kpath.toFixed(0)} N/µm`, sunShift: Math.hypot(sx, sy) };
+    const sunShift = Math.hypot(sx, sy);
+    const supLabel = sup.model
+      ? `썬 동심 베어링 ${sup.model} (강성 ${ks.toFixed(1)} N/µm · 틈새 0 가정(보수) · 이동 ${sunShift.toFixed(1)} µm)`
+      : `썬 고정 지지 (강성 ${ks.toFixed(1)} N/µm${sup.src !== '직접 입력' ? ' = ' + sup.src : ''}, 유격 ${cs} µm)`;
+    return { value, loads, src: '모델', note: `${supLabel} · 유성 위치오차 ${delta} µm · 경로 강성 ${kpath.toFixed(0)} N/µm`, sunShift };
   }
 
   // ------------------------------------------------------------ evaluation at one operating point
@@ -1027,9 +1031,63 @@
     const ktor = 4 * n * kweb * rw * rw / 1000;                                            // N·m/rad: mean pin rotation = ½ far-plate windup
     return { double, kweb, windup, slope, ktor, sigma, Fweb, span, w, h, I, A, fromShape, webShape: wb?.shape };
   }
-  // sun radial support: 썬 지지 베어링은 사이트 범위에서 삭제 (BOM-1 2026-11-26) → 고정 가정 20 N/µm · 유격 0
-  const SUN_SUPPORT = { k: 20, play: 0, src: '가정 (썬 지지 베어링 범위 밖)' };
-  function sunSupportK() { return { ...SUN_SUPPORT }; }
+  // sun concentric support bearing: 기본(미선택)은 기존 고정 가정 20 N/µm · 유격 0 유지(compat 0-diff).
+  // 형번 선택 시 Palmgren (1959) / Harris & Kotzalas Vol.1 Eq.(7.31) 깊은홈 볼 반경 강성 + ISO 5753-1:2009 표 1 반경 내부틈새(Cr/2) 산출.
+  // 출처 구분(TEAM_RULES §3-1): d·D·B는 ISO 15 표준 치수, 6802 C/C0는 NSK 공개 카탈로그(2280/1260 N), 그 외 C/C0 및 전 품번 Dw·Z·Fr 하한(max(0.05·C0, Fmean))은 가정값 명시.
+  const SUN_BEARINGS = [
+    { model: '6800', series: '6800', d: 10, D: 19, B: 5, C: 1720, C0: 840, Dw: 2.381, Z: 10, c0Src: '가정값 (동급 추정)' },
+    { model: '6801', series: '6800', d: 12, D: 21, B: 5, C: 1920, C0: 1040, Dw: 2.381, Z: 11, c0Src: '가정값 (동급 추정)' },
+    { model: '6802', series: '6800', d: 15, D: 24, B: 5, C: 2280, C0: 1260, Dw: 2.381, Z: 13, c0Src: 'NSK 공개 카탈로그 (6802)' },
+    { model: '6803', series: '6800', d: 17, D: 26, B: 5, C: 2230, C0: 1460, Dw: 2.381, Z: 14, c0Src: '가정값 (동급 추정)' },
+    { model: '6804', series: '6800', d: 20, D: 32, B: 7, C: 4000, C0: 2470, Dw: 3.175, Z: 13, c0Src: '가정값 (동급 추정)' },
+    { model: '6805', series: '6800', d: 25, D: 37, B: 7, C: 4300, C0: 2950, Dw: 3.175, Z: 15, c0Src: '가정값 (동급 추정)' },
+    { model: '6806', series: '6800', d: 30, D: 42, B: 7, C: 4550, C0: 3400, Dw: 3.175, Z: 17, c0Src: '가정값 (동급 추정)' },
+    { model: '6900', series: '6900', d: 10, D: 22, B: 6, C: 2700, C0: 1270, Dw: 3.175, Z: 9, c0Src: '가정값 (동급 추정)' },
+    { model: '6901', series: '6900', d: 12, D: 24, B: 6, C: 2890, C0: 1460, Dw: 3.175, Z: 10, c0Src: '가정값 (동급 추정)' },
+    { model: '6902', series: '6900', d: 15, D: 28, B: 7, C: 4350, C0: 2250, Dw: 3.969, Z: 10, c0Src: '가정값 (동급 추정)' },
+    { model: '6903', series: '6900', d: 17, D: 30, B: 7, C: 4600, C0: 2550, Dw: 3.969, Z: 11, c0Src: '가정값 (동급 추정)' },
+    { model: '6904', series: '6900', d: 20, D: 37, B: 9, C: 6350, C0: 3650, Dw: 4.762, Z: 11, c0Src: '가정값 (동급 추정)' },
+    { model: '6905', series: '6900', d: 25, D: 42, B: 9, C: 7000, C0: 4550, Dw: 4.762, Z: 12, c0Src: '가정값 (동급 추정)' },
+    { model: '6000', series: '6000', d: 10, D: 26, B: 8, C: 4550, C0: 1960, Dw: 4.762, Z: 7, c0Src: '가정값 (동급 추정)' },
+    { model: '6001', series: '6000', d: 12, D: 28, B: 8, C: 5100, C0: 2380, Dw: 4.762, Z: 8, c0Src: '가정값 (동급 추정)' },
+    { model: '6002', series: '6000', d: 15, D: 32, B: 9, C: 5600, C0: 2840, Dw: 4.762, Z: 9, c0Src: '가정값 (동급 추정)' },
+    { model: '6003', series: '6000', d: 17, D: 35, B: 10, C: 6000, C0: 3250, Dw: 4.762, Z: 10, c0Src: '가정값 (동급 추정)' },
+    { model: '6004', series: '6000', d: 20, D: 42, B: 12, C: 9400, C0: 5000, Dw: 6.350, Z: 9, c0Src: '가정값 (동급 추정)' },
+  ];
+  // ISO 5753-1:2009 Table 1: radial internal clearance Cr [min, max] (µm) for cylindrical-bore deep groove ball bearings
+  const ISO5753_CR = [
+    { dMax: 10, C2: [0, 7], CN: [2, 13], C3: [8, 23], C4: [14, 29] },
+    { dMax: 18, C2: [0, 9], CN: [3, 18], C3: [11, 25], C4: [18, 33] },
+    { dMax: 24, C2: [0, 10], CN: [5, 20], C3: [13, 28], C4: [20, 36] },
+    { dMax: 30, C2: [1, 11], CN: [5, 20], C3: [13, 28], C4: [23, 41] },
+    { dMax: 40, C2: [1, 11], CN: [6, 20], C3: [15, 33], C4: [28, 46] },
+  ];
+  function sunBearingClearance(d, cls = 'CN') {
+    if (cls === '0' || cls === 'C0' || cls === 'preload') return { min: 0, max: 0, mid: 0, play: 0, cls: '0' };
+    const row = ISO5753_CR.find(r => d <= r.dMax) || ISO5753_CR[ISO5753_CR.length - 1];
+    const key = row[cls] ? cls : 'CN';
+    const [min, max] = row[key];
+    const mid = (min + max) / 2;
+    return { min, max, mid, play: mid / 2, cls: key }; // 편측 반경 유격 cs = Cr/2 (µm)
+  }
+  const SUN_SUPPORT = { k: 20, play: 0, src: '가정 (썬 지지 베어링 미선택)' };
+  function sunSupportK(D, stageIdx = 0, Fmean = 0) {
+    const sb = D?.stages?.[stageIdx]?.sunBearing;
+    const cat = sb?.model ? SUN_BEARINGS.find(b => b.model === sb.model) : null;
+    if (!cat) return { ...SUN_SUPPORT };
+    // 사용자 결정 B: 썬 동심 베어링 내부틈새 = 0 (예압 가정, 보수) — 반경 강성만 Kγ 힘평형에 반영
+    // Palmgren (1959) / Harris Vol.1 Eq.(7.31): δr(mm) = 4.36e-4 · Qmax^(2/3) / Dw^(1/3), Qmax = 5·Fr/Z
+    // 가정: 반경 하중 대용 Fr = max(0.05·C0, Fmean) (치합 평균접선력 Fmean 대용 및 C0×0.05 하한)
+    const Fr = Math.max(0.05 * cat.C0, fin(Fmean) && Fmean > 0 ? Fmean : 0);
+    const Qmax = 5 * Fr / cat.Z;
+    const deltaUm = 4.36e-4 * Math.pow(Qmax, 2 / 3) / Math.pow(cat.Dw, 1 / 3) * 1000;
+    const k = Fr / Math.max(deltaUm, 1e-6); // N/µm (할선 반경 강성)
+    return {
+      k, play: 0, crRange: [0, 0], model: cat.model, clearance: '0',
+      c0Src: cat.c0Src, FrRef: Fr,
+      src: `Palmgren/Harris 반경 강성 (${cat.c0Src} · 틈새 0 가정(보수) · Dw·Z 및 Fr=max(0.05·C0, Fmean) 가정)`,
+    };
+  }
 
   // ------------------------------------------------------------ output main bearing (cross-roller style equivalent load)
   // Output-bearing external loads: the catalogue formulas use magnitudes, so each entry is a size ≥ 0 in its unit.
@@ -1139,6 +1197,154 @@
       return { stage: stg.i + 1, etaMesh, gear, eta };
     });
     return { stages: st, total };
+  }
+
+  // Reverse power flow with the ring held. In the carrier frame the ring drives
+  // P→S. Willis gives ωs/ωc=1+k, and |Tr/Ts|=k/η0 (Actuators 15(7), 396, eq. 16).
+  function backdriveMeshEfficiency(k, eta0) {
+    if (!(k > 0 && eta0 >= 0 && eta0 <= 1)) return null;
+    return eta0 * (1 + k) / (eta0 + k);
+  }
+
+  // Rotations are viewed along +z. SP pushes the planet outward and PR inward.
+  // Equal and opposite mesh forces on the sun give the equivalent support reaction.
+  function backdrivePlanetForces(stg, stage, direction, support) {
+    const { st, geo } = stg, n = st.n;
+    const sum = stage.planetLoads?.reduce((a, b) => a + b, 0);
+    const worst = Math.min(n, Math.max(1, stage.Kg));
+    const loads = sum > 0
+      ? stage.planetLoads.map(f => f / sum * n * stage.Ft)
+      : Array.from({ length: n }, (_, j) => stage.Ft * (j === 0 ? worst : (n - worst) / (n - 1)));
+    const vect = (Fr, Ft, Fa, c, s) => [Fr * c - Ft * s, Fr * s + Ft * c, Fa];
+    const add = (a, b) => a.map((x, i) => x + b[i]);
+    const neg = a => a.map(x => -x);
+    const thrustSign = Math.sign(st.beta) * direction;
+    const planets = loads.map((load, j) => {
+      const angle = j * 2 * Math.PI / n, c = Math.cos(angle), s = Math.sin(angle);
+      const [sp, pr] = geo.meshes.map((m, i) => {
+        const Ft = load * Math.cos(m.aw) / Math.cos(m.at);
+        const Fr = Ft * Math.tan(m.aw);
+        const Fa = Ft * Math.tan(m.bb) / Math.cos(m.aw);
+        const signedFa = (i ? -1 : 1) * thrustSign * Fa;
+        return { Ft, Fr, Fa: signedFa, Fn: Math.hypot(Ft, Fr, signedFa),
+          xyz: vect(i ? -Fr : Fr, direction * Ft, signedFa, c, s) };
+      });
+      const planetForce = add(sp.xyz, pr.xyz);
+      const sun = neg(sp.xyz);
+      const r = geo.parts[0].d / 2 * Math.cos(geo.at) / Math.cos(geo.meshes[0].aw);
+      return { planet: j + 1, angle: angle * 180 / Math.PI, sp, pr, pin: neg(planetForce),
+        pinN: Math.hypot(...planetForce), sun, ring: neg(pr.xyz), sunMoment: [r * s * sun[2], -r * c * sun[2]] };
+    });
+    const sunReaction = neg(planets.reduce((a, p) => add(a, p.sun), [0, 0, 0]));
+    let supportReactions = null;
+    const span = support?.span, offset = support?.offset;
+    if (pos(span) && Number.isFinite(offset)) {
+      const [Mx, My] = planets.reduce((a, p) => add(a, p.sunMoment), [0, 0]);
+      const [x, y, z] = sunReaction;
+      const bx = (offset * x - My) / span, by = (offset * y + Mx) / span;
+      const locating = support.locating;
+      supportReactions = { a: [x - bx, y - by, locating === 'a' ? z : locating === 'b' ? 0 : null],
+        b: [bx, by, locating === 'b' ? z : locating === 'a' ? 0 : null], span, offset, locating };
+    }
+    return { planets, sunReaction, supportReactions, sharingAssumed: !(sum > 0) };
+  }
+
+  function backdrive(D, options = {}) {
+    const p = D.backdrive || {}, ctx = options.ctx || prepare(D);
+    if (ctx.errors?.length || !ctx.stages?.length) return { errors: ctx.errors || ['기어 제원 확인 필요'] };
+    const ob = D.outBearing || {}, s0Req = pos(D.req?.s0) ? D.req.s0 : 1;
+    const limitBearing = pos(ob.C0) && pos(ob.dp) && ob.type === 'roller' ? ob.C0 * ob.dp / (2000 * s0Req) : null;
+    // Rating comparison uses nominal torsion. Shock Fr/Fa/M are carried on a separate support path.
+    // 역구동 Kγ: 기본 규격 표(AGMA 6123-C16 Level 1, n3 1.23·n4 1.32…) 사용, 전문가 모드에서 힘평형 모델 선택 시 모델 적용.
+    const bdLoads = { ...D.loads, basis: D.loads?.basis === 'ideal' ? 'iso' : (D.loads?.basis || 'iso'), kgMode: D.loads?.kgMode === 'model' ? 'model' : 'agma' };
+    const pureD = { ...D, loads: bdLoads, req: { ...D.req, ext: { Fr: 0, Fa: 0, M: 0 } } };
+    const pureCtx = { ...ctx, D: pureD, basis: bdLoads.basis, idealSample: null };
+    const limitTooth = capacity(pureCtx, { rpm: 0, static: true }, { SH: 0, SF: 1 });
+    // 토크 기준 B (T22): 역구동 최대 충격 = min(비상 토크, 치 파손 한계) (limitBearing은 M0 참고값)
+    const limitEmerg = pos(D.req?.Temerg) ? D.req.Temerg : (pos(D.req?.Trated) ? D.req.Trated * 3 : limitBearing);
+    const maxShock = limitEmerg == null ? limitTooth : Math.min(limitEmerg, limitTooth);
+    const torque = p.torque ?? maxShock, rpmOut = p.rpmOut ?? Math.abs(D.req.rpm / ctx.ratio);
+    const errors = [];
+    if (!(Number.isFinite(torque) && torque > 0)) errors.push('충격 토크를 양수로 입력하세요. 자동값은 비상·치 파손 한계가 필요합니다.');
+    if (!(Number.isFinite(rpmOut) && rpmOut >= 0)) errors.push('출력축 회전수는 0 이상의 수를 입력하세요.');
+    for (const k of ['bearingNm', 'sealNm', 'bearingF0', 'startBearingNm', 'startSealNm', 'inputHoldNm']) {
+      if (p[k] != null && !(Number.isFinite(p[k]) && p[k] >= 0)) errors.push(`${k}: 0 이상의 수를 입력하세요.`);
+    }
+    const ext = Object.fromEntries(['Fr', 'Fa', 'M'].map(key => [key, p.ext?.[key] ?? D.req.ext?.[key]]));
+    const validExt = validateExt(ext);
+    if (errors.length) return { errors, limitBearing, limitEmerg, limitTooth, maxShock };
+
+    const shockD = { ...D, loads: bdLoads, req: { ...D.req, Trated: torque, ext } };
+    const shockCtx = { ...ctx, D: shockD, basis: bdLoads.basis, idealSample: null };
+    const direction = p.flank === 'drive' ? 1 : -1;
+    const stat = evaluate(shockCtx, { Tout: direction * torque, rpm: 0, static: true });
+    const running = rpmOut > 0 ? evaluate(shockCtx, { Tout: direction * torque, rpm: rpmOut * ctx.ratio, cycles: () => 1e8 }) : null;
+    const bearing = { ...ext, name: ob.name, errors: validExt.why, s0Required: s0Req };
+    if (validExt.ok && limitBearing != null) {
+      bearing.P0 = ext.Fr + 0.44 * ext.Fa + 2000 * ext.M / ob.dp;
+      bearing.s0 = bearing.P0 ? ob.C0 / bearing.P0 : Infinity;
+      bearing.ok = bearing.s0 >= s0Req;
+      const roll = stat.stages.at(-1).obr;
+      if (roll) { bearing.rollerQmax = roll.Qmax; bearing.rollerS0 = roll.s0; bearing.tiltArcmin = roll.tiltArcmin; }
+    }
+    const staticTargets = { SH: D.req.SHstat, SF: 1 };
+    const stages = ctx.stages.map(stg => {
+      const i = stg.i, so = stat.stages[i], rows = stat.rows.filter(r => r.stage === i + 1);
+      const root = rows.reduce((a, b) => b.SF < a.SF ? b : a);
+      const contact = rows.reduce((a, b) => b.SH < a.SH ? b : a);
+      const data = backdrivePlanetForces(stg, so, direction, p.support?.[i]);
+      let etaMesh = null, etaBack = null;
+      if (running) {
+        const loss = stg.geo.meshes.map((m, j) => {
+          const mu = lubeMesh(shockCtx, shockD, running.stages[i], stg, j).mu;
+          const Hv = Math.PI * Math.abs(1 / m.a.z + m.sign / m.c.z) * (1 - m.ea + m.e1 ** 2 + m.e2 ** 2) / Math.cos(m.bb);
+          return clamp(1 - mu * Hv, 0, 1);
+        });
+        etaMesh = { ringToPlanet: loss[1], planetToSun: loss[0] };
+        etaBack = backdriveMeshEfficiency(Math.abs(stg.geo.parts[2].z) / stg.geo.parts[0].z, loss[0] * loss[1]);
+      }
+      return { stage: i + 1, ratio: stg.geo.ratio, carrierTorque: so.Tout, sunTorque: so.Tin,
+        ringReactionTorque: so.Tout - so.Tin, Kg: so.Kg, KgSource: so.KgSrc, maxPinTangential: so.pinForce,
+        pinStress: so.pin.sigma, carrierStress: so.car.sigma, ...data, SF: root.SF, SH: contact.SH,
+        rootAt: `${root.mesh} ${root.partName}`, contactAt: `${contact.mesh} ${contact.partName}`,
+        rootOK: root.SF >= staticTargets.SF, contactOK: contact.SH >= staticTargets.SH, etaMesh, etaBack };
+    }).reverse();
+
+    const etaMesh = running && stages.every(s => Number.isFinite(s.etaBack))
+      ? stages.reduce((eta, s) => eta * s.etaBack, 1) : null;
+    const nu = viscosityAt(D.lube, D.lube.temp);
+    const nuN = nu * rpmOut;
+    // Schaeffler TPI 176 p.38. f0 미입력 시 그리스 윤활 롤러 베어링 대표 가정값 f0=2.0, 씰 미입력 시 0 N·m(가정값) 적용.
+    const dm = pos(ob.d) && pos(ob.D) ? (ob.d + ob.D) / 2 : ob.dp;
+    const f0Used = p.bearingF0 ?? 2;
+    const bearingNmStatic = pos(dm) ? f0Used * 160 * dm ** 3 * 1e-10 : 0;
+    const bearingNm = p.bearingNm ?? (running && pos(dm) && pos(nu)
+      ? f0Used * (nuN >= 2000 ? nuN ** (2 / 3) : 160) * dm ** 3 * 1e-10 : null);
+    const bearingNmSource = p.bearingNm != null
+      ? '입력'
+      : bearingNm != null
+        ? (p.bearingF0 != null ? 'Schaeffler f₀ 식 (출력 베어링만)' : '가정값: Schaeffler f₀=2.0 (출력 베어링)')
+        : null;
+    const sealNm = p.sealNm ?? 0;
+    const sealNmSource = p.sealNm != null ? '입력' : '가정값 0 (씰 미입력)';
+    const etaBack = etaMesh != null && bearingNm != null
+      ? etaMesh * Math.max(0, 1 - (bearingNm + sealNm) / torque) : null;
+    const startBearingNm = p.startBearingNm ?? +(1.5 * (bearingNm ?? bearingNmStatic)).toFixed(6);
+    const startSealNm = p.startSealNm ?? sealNm;
+    const gearboxStart = startBearingNm + startSealNm;
+    const startFrictionAssumed = p.startBearingNm == null || p.startSealNm == null;
+    const frictionAssumed = p.bearingNm == null || p.sealNm == null;
+    const motorHold = p.inputHoldNm ?? 0; // 가정: 모터 개방
+    const startTorque = motorHold === 0 ? gearboxStart
+      : etaMesh > 0 ? gearboxStart + motorHold * ctx.ratio / etaMesh : null;
+    const meshLock = etaMesh == null ? null : etaMesh <= 0;
+    const omegaOut = rpmOut * Math.PI / 30;
+    return { errors, torque, automatic: p.torque == null, rpmOut, flank: stat.flank, limitBearing, limitEmerg, limitTooth,
+      maxShock, withinLimit: maxShock == null ? null : torque <= maxShock, bearing, stages, staticTargets,
+      etaMesh, etaBack, bearingNm, bearingNmSource, sealNm, sealNmSource, frictionAssumed, startFrictionAssumed,
+      nu, lossPower: bearingNm == null ? null : omegaOut * (bearingNm + sealNm),
+      deliveredInputTorque: etaBack == null ? null : torque / ctx.ratio * etaBack,
+      startTorque, motorHold, meshLock, starts: meshLock === true ? false : startTorque == null ? null : torque > startTorque };
   }
   // ------------------------------------------------------------ tooth thickness → measurement and backlash
   // Asn = [upper e, lower i] normal tooth thickness allowances (mm, ≤ 0). Internal: ours x > 0 = thinner tooth.
@@ -1318,7 +1524,8 @@
     // Each mesh's SH and SF is checked against its own target (SH vs SHstat, SF vs SFstat) — the same criterion
     // capacity()/minSafety() uses for the static limit torque, so the peak verdict and staticCap always agree.
     out.peakCheck = staticCheck(out.peak, stTarget);
-    out.emergCheck = staticCheck(out.emerg, { SH: 1, SF: 1 });
+    // 비상 정적: 치근 SF ≥ SFstat(기본 1.2, 2026-11-28 사용자 Q3), 치면 SH ≥ 1
+    out.emergCheck = staticCheck(out.emerg, { SH: 1, SF: D.req.SFstat ?? 1.2 });
     out.peakS = out.peakCheck.ratio;      // min over meshes of S / target (≥ 1 = pass)
     out.emergS = out.emergCheck.ratio;
     out.govStatic = governing(ctx, { rpm: 0, static: true, Tout: Math.max(out.staticCap, 1e-6) }, stTarget);
@@ -1417,10 +1624,19 @@
     const add = (group, item, value, src, basis) => R.push({ group, item, value, src, basis });
     add('요구', '정격·피크·비상 토크', `${D.req.Trated} / ${D.req.Tpeak} / ${D.req.Temerg} N·m`, '가정', '사용자 입력 · 실제 운전 조건으로 확정 필요');
     add('요구', '부하 스펙트럼', dutyLevels(D).map(l => `${fmtN(l.T)} N·m (${(+l.torque.toFixed(2))}%)×${(l.frac * 100).toFixed(1)}%${l.mode === 'stop' ? ' (정지)' : l.mode === 'set' ? ` @${l.rpm} rpm` : ''}`).join(', '), '가정', D.req.dutyUnits?.time === 's' ? '시간 = 초 단위 입력, 비중 = 구간 시간 / 합 · 음수 토크 = 역방향 하중 치면' : '시간 비율 = 전체 경과 시간 기준 (정지·무부하 구간 포함) · 음수 토크 = 역방향 하중 치면');
-    add('하중', 'KA', D.loads.KA, D.loads.KA === 1 ? '모델' : '가정', '스펙트럼에 피크를 포함하므로 1.0');
+    add('하중', 'KA', D.loads.KA, D.loads.KA === 1 ? '모델' : '가정', D.loads.KA === 1 ? '스펙트럼에 피크를 포함하므로 1.0' : '사용계수 기본 1.25 (로봇 관절 충격 여유, 2026-11-28 사용자 결정)');
     const so = o.rated.stages;
     so.forEach(s => add('하중', `${s.i + 1}단 Kγ`, s.Kg.toFixed(3), s.KgSrc, s.KgNote));
-    add('하중', '썬 지지 (플로팅 아님)', ctx.stages.map(s => { const k = sunSupportK(D, s.i); return `${k.k.toFixed(1)} N/µm · 유격 ${k.play} µm`; }).join(' / '), '가정', '썬 지지 베어링 삭제 (BOM-1) → 고정 가정 · Kγ에 영향');
+    const hasSunBrg = ctx.stages.some(s => !!sunSupportK(D, s.i).model);
+    const kgUsesModel = D.loads?.kgMode === 'model' && ctx.basis !== 'ideal';
+    add('하중', '썬 동심 지지 베어링',
+      ctx.stages.map(s => { const k = sunSupportK(D, s.i); return k.model ? `${k.model}: ${k.k.toFixed(1)} N/µm · 틈새 0 가정(보수)${kgUsesModel ? '' : ` [미적용: Kγ=${D.loads?.kgMode}]`}` : `${k.k.toFixed(1)} N/µm · 틈새 0 가정(보수) (미선택 가정)`; }).join(' / '),
+      '가정',
+      hasSunBrg
+        ? (kgUsesModel
+          ? 'Palmgren(1959)/Harris Vol.1 Eq.(7.31) 반경 강성 · 내부틈새 0 가정(보수, 예압) · 가정: Dw·Z 동급 추정, 반경하중 Fr=max(0.05·C0, Fmean) 대용(6802 외 C0 추정)'
+          : `현재 Kγ 계산 방식(${D.loads?.kgMode})으로 인해 Kγ 힘평형에 미적용 — 2-7 또는 5-6에서 힘평형 모델(model) 선택 시 반영`)
+        : '썬 지지 베어링 미선택 → 고정 가정 20 N/µm · 틈새 0 가정(보수)');
     if (ctx.basis === 'iso') add('하중', 'KHβ 치폭 오차', 'Fβx = |1.33·B1·fsh − B2·fHβ5| (ISO 6336-1:2019 방법 C)', '규격', 'fHβ5 = 5급 잇줄 기울기 공차, B1·B2 = 리드 수정별 · KISSsoft와 같은 방식 · Kv·KHα는 정밀도 등급 공차');
     else if (ctx.basis === 'ideal') add('하중', '오차·공차', '0 (이론 계산)', '이론', '피치·치형·잇줄 오차, 유성 위치 오차, 캐리어 평행도 = 0 · 공차는 시편 시뮬레이션(11-1)에서만 무작위로 반영');
     else add('하중', 'fma (잇줄 오차)', D.loads.fmaMode === 'worst' ? '최악합 (식 64)' : '제곱합 (식 66)', '규격', 'ISO 1328 공차 + 캐리어 핀 구멍 평행도 ' + D.loads.carrierParallel + ' µm');
@@ -1490,7 +1706,7 @@
     });
     // report: carrier torque 16.2 N·m, sun 3010 rpm, 100 h, required SH 1.0 / SF 1.4, KA 1.25, Kγ 1.00
     Object.assign(D.req, { Trated: 16.2, Tpeak: 16.2, Temerg: 16.2, rpm: 3010, lifeH: 100, SH: 1.0, SF: 1.4, ext: { Fr: 0, Fa: 0, M: 0 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }] });
-    Object.assign(D.loads, { KA: 1.25, kgMode: 'fixed', kgFixed: 1.0 });
+    Object.assign(D.loads, { KA: 1.25, kgMode: 'agma', kgFixed: 1.0 });
     return D;
   }
   // Template = RDP-RH065(9N) as drawn (EasternGear 300001–300009, 2026-06). Values not on the drawings are marked 가정 in the register.
@@ -1546,7 +1762,9 @@
     const ideal = run('ideal'), iso = run('iso');
     return ideal && iso ? { ideal: ideal.cap, iso: iso.cap, ratio: iso.cap / ideal.cap, wm: iso.wm, lowLoad: iso.wm < 100, kg: D.loads?.kgMode === 'fixed' ? D.loads.kgFixed : D.loads?.kgMode } : null;
   }
-  const api = { basisBand, shiftMap, shiftCandidates, shiftScore, lubrication, rollerModel, carrierModel, sunSupportK, viscosityAt, CASES, applyCase, outputBearing, carrierPin, sensitivity, analyze, prepare, evaluate, capacity, monteCarlo, geometry, ringTeeth, ringShiftOffset, matchRingShift, sharedStage, sharedRingOf, syncSharedRing, planetShiftFor, centresFor, tolerances, material, FAMILY, hrc2hv, hv2hrc, curve, ZN, YN, defaultDesign, templateDesign, cyclesFor, spectrumDamage, bearingLife, staticCheck, dutyMode, dutyLevels, dutyTorque, setDutyUnit, syncDutyTorque, migrateDuty, validateExt, NAMES };
+  const api = { basisBand, shiftMap, shiftCandidates, shiftScore, lubrication, rollerModel, carrierModel, sunSupportK, SUN_BEARINGS, sunBearingClearance, viscosityAt, CASES, applyCase, outputBearing, carrierPin, sensitivity, analyze, prepare, evaluate, capacity, monteCarlo, geometry, ringTeeth, ringShiftOffset, matchRingShift, sharedStage, sharedRingOf, syncSharedRing, planetShiftFor, centresFor, tolerances, material, FAMILY, hrc2hv, hv2hrc, curve, ZN, YN, defaultDesign, templateDesign, cyclesFor, spectrumDamage, bearingLife, staticCheck, dutyMode, dutyLevels, dutyTorque, setDutyUnit, syncDutyTorque, migrateDuty, validateExt, NAMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.PGD = api;
+  api.backdrive = backdrive;
+  api.backdriveMeshEfficiency = backdriveMeshEfficiency;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
