@@ -53,6 +53,8 @@ jobs:
         run: node release_blockers_test.js
       - name: D010 recommend v3 (stage DB roles)
         run: node recommend_v3_test.js
+      - name: 골든 케이스 3건 + 표시값 재대입 관문
+        run: node golden_v3_test.js
       - name: 설계 DB 저장소 (IndexedDB · 개정 · 확정 잠금 · 백업 무손실)
         run: node storage_test.js
       - name: 1페이지 리포트 · 기어 제원표 · 2D 도면 정합 (D007)
