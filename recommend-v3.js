@@ -77,9 +77,16 @@
     const shared = p.type === 'shared';
     if (roleId === 'standard') return [shared ? 0 : 1, (p.a.n === 3 && p.b.n === 3) ? 0 : 1, moduleKey(role, p.a, p.b), p.shift, p.vol];
     if (roleId === 'light') return [shared ? 1 : 0, moduleKey(role, p.a, p.b), p.shift, p.vol];
-    return [moduleKey(role, p.a, p.b), p.shift, -p.cap, p.vol];
+    return [moduleKey(role, p.a, p.b), p.shift, -p.cap, p.vol];     // 1차 거르기는 2단 큰 모듈 순 (최종 순위는 무게 대비 토크)
   }
   const cmpKey = (x, y) => { for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return x[k] < y[k] ? -1 : 1; return 0; };
+
+  // 보정 후에도 치폭 배분 ±10%p · b ≤ d(썬) 유지 (b ≥ 10m 클램프로 이탈 방지, R-D010B-2)
+  function widthRuleOK(row, p, role) {
+    const [b1, b2] = row.bs, w = b1 / (b1 + b2);
+    if (Math.abs(w - role.split) > RULE.splitTol + 1e-9) return false;
+    return [p.a, p.b].every((r, k) => row.bs[k] <= RULE.bPerD1 * r.m * r.zs / Math.cos(r.beta * RAD) + 1e-9);
+  }
 
   const ringDaOf = r => r.m / Math.cos(r.beta * RAD) * r.zr + (2 * r.xr - 2) * r.m;
 
@@ -102,7 +109,7 @@
           if (a.OD > b.OD + 0.05) continue;
           if (minBore + 1.2 > ringDaOf(b) - 0.6) continue;          // 출력 베어링 보스가 2단 링 안에 들어갈 수 없음
           //                        // 1단 링 외경 ≤ 2단 (사용자: 1단이 2단보다 커지면 안 됨)
-          const shared = a.m === b.m && a.zr === b.zr;
+          const shared = a.m === b.m && a.zr === b.zr && Math.abs(a.xr - b.xr) < 1e-6;   // 공유 링 = 모듈·잇수·링 전위 동일 (R-D010B-2)
           if (role.ring === 'shared' && !shared && roleId === 'standard') { /* 분리도 후순위 허용 */ }
           const w = sizeWidths(a, b, need, role.split);
           if (!w || w.cap > capMax * 1.08) continue;                // b≥10m 강제로 상한 크게 초과 → 과설계
@@ -173,7 +180,7 @@
     for (const roleId of ['light', 'standard', 'high']) {
       const role = ROLES[roleId];
       const prev = roleId === 'light' ? null : roleId === 'standard' ? results.light : (results.standard || results.light);
-      const floorCap = prev ? prev.cap + 1e-3 : -Infinity, floorMass = results.light ? results.light.mass - 1e-12 : -Infinity;
+      const floorCap = prev ? prev.cap + 1e-3 : -Infinity, floorMass = (roleId === 'high' ? (results.standard || results.light) : results.light)?.mass - 1e-12 || -Infinity;  // 질량도 경량 < 표준 < 고토크
       const ODlo = spec.OD * role.env[0], ODhi = spec.OD * role.env[1];
       const Hlo = spec.H * role.env[0], Hhi = spec.H * role.env[1];
       const capLo = T * (1 + role.margin[0]), capHi = T * (1 + role.margin[1]);
@@ -182,7 +189,7 @@
         (!(spec.hollow > 0) || b.d >= spec.hollow - 1e-9))
         .map(b => ({ b, lim: V2.evaluateBearingLimits(b, req) })).filter(x => x.lim.extOk);
       const minBore = brgAll.length ? Math.min(...brgAll.map(x => x.b.d)) : Infinity;
-      const pairs = screen(rows, spec, T, roleId, opt.exhaustive ? RULE.screenKeep * 4 : RULE.screenKeep, minBore);
+      const pairs = screen(rows, spec, T, roleId, (opt.exhaustive ? 4 : 1) * (roleId === 'high' ? 2 : 1) * RULE.screenKeep, minBore);
       tried[roleId] = { screened: pairs.length, evaluated: 0 };
       const ok = [];
       for (const p of pairs) {
@@ -205,8 +212,9 @@
             tried[roleId].evaluated++;
             if (!row.ok || !Number.isFinite(row.cap) || row.cap <= 0) break;
             // 2단 두께 판단: 정격 미달/과설계면 치폭을 비율대로 보정 (b ≥ 10m 유지)
-            const target = T * (1 + (role.margin[0] + role.margin[1]) / 2);
-            if (row.cap >= capLo && row.cap <= capHi) break;
+            const loEff = Math.max(capLo, floorCap);               // 이전 역할보다 정격이 높아야 함 (R-D010B-2)
+            const target = Math.max(T * (1 + (role.margin[0] + role.margin[1]) / 2), Math.min(capHi, loEff * 1.03));
+            if (row.cap >= loEff && row.cap <= capHi) break;
             if (row.cap < 0.5 * capLo) break;                     // 치폭 보정으로 회복 불가 (하중 쏠림 등)
             const f = Math.min(1.5, Math.max(0.67, target / row.cap));
             const nb = [Math.max(RULE.bPerMod * p.a.m, Math.round(bs[0] * f * 2) / 2), Math.max(RULE.bPerMod * p.b.m, Math.round(bs[1] * f * 2) / 2)];
@@ -216,20 +224,20 @@
           if (!row?.ok) continue;
           const inWin = row.fullyFeasible && row.cap >= capLo - 1e-6 && row.cap <= capHi + 1e-6 &&
             (RULE.odLower ? ringODof(row) >= ODlo - 0.05 : true) && ringODof(row) <= ODhi + 0.05 && (RULE.hLower ? row.H >= Hlo - 0.05 : true) && row.H <= Hhi + 0.05 &&
-            row.cap > floorCap && row.mass >= floorMass &&
+            row.cap > floorCap && row.mass >= floorMass && widthRuleOK(row, p, role) &&
             !row.R.ctx.stages.some(st => (st.carrier?.warnings || []).some(w => w.includes('링 이끝 내경')));  // 캐리어-링 간섭 형상 제외
           if (inWin) { ok.push({ ...row, screen: p }); break; }
         }
         done++;
         progress({ phase: 'eval', role: roleId, done, total: pairs.length * 3, pct: Math.min(100, Math.round(done / (RULE.screenKeep * 3) * 100)) });
-        if (ok.length >= (opt.exhaustive ? 12 : 4)) break;
+        if (ok.length >= (opt.exhaustive ? 12 : roleId === 'high' ? 8 : 4)) break;
       }
       const rank = r => {
         const sp = r.screen;
         const outLo = ringODof(r) < ODlo - 0.05 ? 1 : 0;   // 외경 하한은 순위 (창 안 우선)
         if (roleId === 'standard') return [outLo, r.type === 'shared' ? 0 : 1, r.stages.every(s => s.n === 3) ? 0 : 1, moduleKey(role, sp.a, sp.b), r.mass];
         if (roleId === 'light') return [outLo, r.type === 'sep' ? 0 : 1, moduleKey(role, sp.a, sp.b), r.mass];
-        return [outLo, moduleKey(role, sp.a, sp.b), -r.cap, r.mass];
+        return [outLo, -Math.round(r.cap / r.mass * 10) / 10, moduleKey(role, sp.a, sp.b), r.mass];   // 사용자 2-B: 고토크도 무게 대비 토크 우선, 모듈은 그다음
       };
       ok.sort((x, y) => cmpKey(rank(x), rank(y)));
       if (ok[0]) results[roleId] = { ...ok[0], ringOD: ringODof(ok[0]), roleId, role: roleLabel(role.title, ok[0]), marginPct: (ok[0].cap / T - 1) * 100, grade5: grade5Of(ok[0], T, env.E) };
@@ -240,7 +248,7 @@
     for (const roleId of ROLE_ORDER) {
       const r = results[roleId];
       if (!r) continue;
-      const k = r.gearKey + '|' + r.bs.join('/') + '|' + (r.bearing?.model || '');
+      const k = r.gearKey;                                          // 같은 잇수 조합은 역할 중복 금지 (R-D010B-2)
       if (seen.has(k)) { missingRoles.push({ roleId, title: ROLES[roleId].title, reason: '다른 역할과 동일안' }); continue; }
       seen.add(k); recommendations.push(r);
     }
