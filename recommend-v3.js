@@ -24,6 +24,7 @@
     sizeIters: 5,            // 치폭 보정 반복 (탐색 가정값)
     sunRim: 1.25 * 2.25,     // 중공 썬 림 ≥ 1.25·ht (ISO 6336-3 YB=1 경계 + 여유, 가정값)
     odLower: false,          // 외경 하한 미적용(상한만, 하한은 순위로): 하한 강제 시 큰 기어 ↔ 여유율 상한 충돌로 공석 — 사용자 확인 대상
+    mods: [0.4, 0.6],        // 사용자 2026-11-28: 자동 탐색 모듈은 0.4·0.6만 (0.5·0.7·0.8·1.0 제외)
     lightMassGap: 0.20,      // 경량안은 표준안보다 20% 이상 가벼움 (사용자 2026-11-28)
     hLower: false,           // 길이 하한 미적용(상한만): 하한 강제 시 표준안 공석 다발 — 사용자 확인 대상 (2026-11-28)
     hScreen: 1.35,           // 길이 1차 거르기: (b1+b2+10m1+10m2)·계수 ≤ 상한 (가정값, 최종은 엔진 배치 길이)
@@ -205,7 +206,7 @@
     const V2 = env.V2 || root.PGDRecommendV2;
     const db = env.stageDB || root.PGDStageDB;
     if (!V2 || !db) throw new Error('추천 v3: PGDRecommendV2 또는 stage-db 미로딩');
-    const rows = loadRows(db);
+    const rows = loadRows(db).filter(r => RULE.mods.some(m => Math.abs(r.m - m) < 1e-9));
     const T = baseDesign.req.Trated;
     const spec = { ratio: +rawSpec.ratio, OD: +rawSpec.OD, H: +rawSpec.H, hollow: rawSpec.hollow };
     const bearings = env.bearings || root.PGDBearings?.crossRoller || [];

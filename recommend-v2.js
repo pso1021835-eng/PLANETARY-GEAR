@@ -22,8 +22,8 @@
   const VERIFIED_BEARING_STATUS = new Set(['IKO 공식 확인', 'THK 공식 확인']);
 
   const RULE = {
-    mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0],   // 호브 가공 가능 모듈 (사용자 Q15)
-    modTiers: [[0.4, 0.6], [0.5, 0.8], [0.7, 1.0]], // D009 모듈 우선순위: 1순위→2순위→3순위
+    mods: [0.4, 0.6],                        // 사용자 2026-11-28: 자동 탐색 모듈은 0.4·0.6만 (0.5·0.7·0.8·1.0 제외)
+    modTiers: [[0.4, 0.6]],                  // 사용자 2026-11-28: 0.4·0.6만 (이전 D009 2·3순위 {0.5,0.8}·{0.7,1.0} 제외)
     betas: [0, 12],                          // 스퍼 0° + 헬리컬 12° 교차 탐색 (사양 9)
     grade: 6,                                // 사용자 2026-11-28: 기본 ISO 6급 (5급은 추천안별 향상 포인트로만 표기)
     autoGrade5: false,                       // 6급 미달 시 5급 자동 대체 금지 (5급 효과는 row.grade5로 별도 제시)                                // 사용자 확정(2026-11-28): 자동제원계산 전체 ISO 5급 기준 탐색
@@ -1844,7 +1844,8 @@
       OD: rawSpec.OD ?? req.Dmax ?? 0,
       H: rawSpec.H ?? req.Lmax ?? 0,
       hollow: rawSpec.hollow !== undefined ? rawSpec.hollow : null,
-      mods: (rawSpec.mods?.length ? rawSpec.mods : RULE.mods).slice().sort((a, b) => a - b),
+      // 사용자 2026-11-28: 자동 탐색은 RULE.mods(0.4·0.6)만 — 그 외 요청 모듈은 제외
+      mods: (() => { const req = (rawSpec.mods || []).filter(m => RULE.mods.some(v => Math.abs(v - m) < 1e-9)); return (req.length ? req : RULE.mods).slice().sort((a, b) => a - b); })(),
       betas: (rawSpec.betas?.length ? rawSpec.betas : RULE.betas).slice().sort((a, b) => a - b),
       modes: rawSpec.modes || { one: true, shared: true, sep: true },
       strictInteger: !relaxRatio,
