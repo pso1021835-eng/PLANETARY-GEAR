@@ -77,7 +77,54 @@ function serve() {
     await page.click('#spReport');
     await page.waitForSelector('#reportRoot');
 
-    // 5) 전문가 모드 ON → 기존 상세 화면(설계 지도 포함) 복원 및 설계 지도 진입 확인
+    // 5) 3D 링기어 내치 메쉬 회귀 검증 (1단 / 2단 공유 헬리컬 / 2단 분리 양전위 xr=+1.3)
+    const ringChecks = await page.evaluate(() => {
+      const E = window.PGD, C = window.PGDChecks, PG = window.PGD3D;
+      function inspect(label, D) {
+        const d0 = JSON.parse(JSON.stringify(D));
+        C.ensure(d0); C.applyNeedles(d0);
+        const R = E.analyze(d0), L = PG.layout(R, d0);
+        return (L.shared ? [L.S[0]] : L.S).map((x, i) => {
+          const g = x.g.parts[2], depth = L.shared ? L.gearEnd : x.st.b;
+          const pts = PG.outline(g, x.g.at);
+          let backSteps = 0;
+          for (let k = 1; k < pts.length; k++) {
+            let da = Math.atan2(pts[k][1], pts[k][0]) - Math.atan2(pts[k - 1][1], pts[k - 1][0]);
+            if (da < -Math.PI) da += 2 * Math.PI;
+            if (da > Math.PI) da -= 2 * Math.PI;
+            if (da < -1e-6) backSteps++;
+          }
+          const geo = PG.gearGeometry(g, x.g.at, depth, -x.st.beta, true, x.ringOD);
+          const pos = geo.attributes.position;
+          let capFrontBad = 0, capBackBad = 0, minR = Infinity;
+          for (let k = 0; k < pos.count; k++) { const r = Math.hypot(pos.getX(k), pos.getY(k)); if (r < minR) minR = r; }
+          for (let k = 0; k < pos.count; k += 3) {
+            const z0 = pos.getZ(k), z1 = pos.getZ(k + 1), z2 = pos.getZ(k + 2);
+            const cross = (pos.getX(k + 1) - pos.getX(k)) * (pos.getY(k + 2) - pos.getY(k)) - (pos.getY(k + 1) - pos.getY(k)) * (pos.getX(k + 2) - pos.getX(k));
+            if (Math.abs(z0 - depth) < 1e-3 && Math.abs(z1 - depth) < 1e-3 && Math.abs(z2 - depth) < 1e-3 && cross < -1e-6) capFrontBad++;
+            if (Math.abs(z0) < 1e-3 && Math.abs(z1) < 1e-3 && Math.abs(z2) < 1e-3 && cross > 1e-6) capBackBad++;
+          }
+          geo.dispose();
+          return { label, stage: i + 1, z: g.z, faces: pos.count / 3, backSteps, capFrontBad, capBackBad, minR, daHalf: g.da / 2 };
+        });
+      }
+      const d1 = E.defaultDesign();
+      const dSh = E.templateDesign();
+      const dSep = E.templateDesign();
+      dSep.config.sharedRing = false;
+      dSep.stages[0].beta = 0; dSep.stages[0].m = 0.6; dSep.stages[0].b = 7; dSep.stages[0].s = 18; dSep.stages[0].p = 27; dSep.stages[0].r = 72; dSep.stages[0].xs = 0.4; dSep.stages[0].xp = 0.45; dSep.stages[0].autoRingShift = true;
+      dSep.stages[1].beta = 0; dSep.stages[1].m = 0.8; dSep.stages[1].b = 14; dSep.stages[1].s = 18; dSep.stages[1].p = 27; dSep.stages[1].r = 72; dSep.stages[1].xs = 0.4; dSep.stages[1].xp = 0.45; dSep.stages[1].autoRingShift = true;
+      return [...inspect('1-stage', d1), ...inspect('2-stage-shared', dSh), ...inspect('2-stage-sep-posX', dSep)];
+    });
+    for (const rc of ringChecks) {
+      assert.equal(rc.backSteps, 0, `${rc.label} S${rc.stage} 내치 윤곽 자기교차 없음`);
+      assert.equal(rc.capFrontBad, 0, `${rc.label} S${rc.stage} 앞끝면 뒤집힘 없음`);
+      assert.equal(rc.capBackBad, 0, `${rc.label} S${rc.stage} 뒤끝면 뒤집힘 없음`);
+      assert.ok(rc.faces >= rc.z * 20, `${rc.label} S${rc.stage} 내치 메쉬 면 수 충분 (${rc.faces})`);
+      assert.ok(Math.abs(rc.minR - rc.daHalf) < 0.2, `${rc.label} S${rc.stage} 내치 이끝 반경 일치`);
+    }
+
+    // 6) 전문가 모드 ON → 기존 상세 화면(설계 지도 포함) 복원 및 설계 지도 진입 확인
     await page.click('#bExpert');
     const expTabs = await page.$$eval('#tabs button', bs => bs.map(b => b.textContent.trim()));
     assert.ok(expTabs.includes('설계 지도') && expTabs.includes('3D · 종합판정'), '전문가 모드 상세 메뉴 복원');

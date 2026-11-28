@@ -21,8 +21,11 @@
   function outline(g, at) {
     const z = g.z, rb = g.db / 2, inv = a => Math.tan(a) - a;
     const inner = g.internal ? g.da / 2 : g.df / 2, outer = g.internal ? g.df / 2 : g.da / 2;
-    const half = (Math.PI / 2 + (g.internal ? -2 : 2) * g.x * Math.tan(20 * Math.PI / 180)) / z;
-    const w = r => { const rr = Math.max(r, rb * 1.0000001); return half + inv(at) - inv(Math.acos(Math.min(1, rb / rr))); };
+    // External outline traces the tooth (half-angle = (π/2 + 2x tan αn)/z);
+    // internal outline traces the tooth space (for internal gear, tooth thickness s = m(π/2 − 2x tan αn),
+    // so space width e = πm − s = m(π/2 + 2x tan αn) — the SAME +2x sign!).
+    const half = (Math.PI / 2 + 2 * g.x * Math.tan(20 * Math.PI / 180)) / z;
+    const w = r => { const rr = Math.max(r, rb * 1.0000001); return clamp(half + inv(at) - inv(Math.acos(Math.min(1, rb / rr))), 1e-4, Math.PI / z - 1e-4); };
     const r0 = Math.max(inner, rb), steps = 7, pts = [];
     for (let k = 0; k < z; k++) {
       const c = 2 * Math.PI * k / z + (g.internal ? Math.PI / z : 0);
@@ -82,12 +85,13 @@
       const rh = Math.min((rimDia || 0) / 2, g.df / 2 - .3 * g.m);
       if (rh > .2) { const hole = new TH.Path(); hole.absarc(0, 0, rh, 0, Math.PI * 2, true); shape.holes.push(hole); }
     }
-    const geo = new TH.ExtrudeGeometry(shape, { depth: b, bevelEnabled: false, curveSegments: 96, steps: Math.max(2, Math.round(b)) });
+    const geo = new TH.ExtrudeGeometry(shape, { depth: b, bevelEnabled: false, curveSegments: Math.max(96, g.z * 2), steps: Math.max(2, Math.round(b)) });
     const tb = Math.tan(betaDeg * Math.PI / 180), rp = g.d / 2, pos = geo.attributes.position;
-    // ring gear: the outer diameter is a plain straight cylinder — only the teeth follow the helix
+    // Rotate the entire cross-section rigidly by z·tan(β)/rp: the ring OD stays an exact straight cylinder
+    // while both end caps stay flat and undistorted (no inverted/folded cap triangles on wide helical rings).
     const Rout = internal ? ringOuterRadius(g, rimDia) : Infinity;
     const onOD = i => Math.hypot(pos.getX(i), pos.getY(i)) > Rout - 1e-4;
-    for (let i = 0; i < pos.count; i++) { if (onOD(i)) continue; const x = pos.getX(i), y = pos.getY(i), zz = pos.getZ(i), a = zz * tb / rp, c = Math.cos(a), s = Math.sin(a); pos.setXY(i, x * c - y * s, x * s + y * c); }
+    for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i), zz = pos.getZ(i), a = zz * tb / rp, c = Math.cos(a), s = Math.sin(a); pos.setXY(i, x * c - y * s, x * s + y * c); }
     geo.computeVertexNormals();
     smoothSides(geo);
     if (internal) { const nm = geo.attributes.normal; for (let i = 0; i < pos.count; i++) if (onOD(i) && Math.abs(nm.getZ(i)) < .5) { const x = pos.getX(i), y = pos.getY(i), r = Math.hypot(x, y); nm.setXYZ(i, x / r, y / r, 0); } nm.needsUpdate = true; }
@@ -713,8 +717,8 @@
     }
     if (opt.initialView?.section) setSection(true);
 
-    // ---- highlight
-    const HL = { hover: new TH.Color(0x1a1612), sel: new TH.Color(0x5c2208) };
+    // ---- highlight (subtle tint so metallic tooth shading & internal teeth never wash out into a flat blob)
+    const HL = { hover: new TH.Color(0x12100e), sel: new TH.Color(0x24180c) };
     function paint() {
       meshes.forEach(ms => { const m = ms.material; if (!m.emissive) return; m.emissive.setRGB(0, 0, 0); });
       if (st.hover) meshesOf(st.hover).forEach(ms => ms.material.emissive?.copy(HL.hover));
@@ -879,7 +883,7 @@
           sampleStart = now; sampleCount = 0;
         }
       }
-      const rawDt = (now - last) / 1000, dt = Math.min(.05, rawDt); last = now;
+      const rawDt = (now - last) / 1000, dt = clamp(rawDt, 0, .05); last = now;
       // adaptive resolution: drop pixel ratio when frames stay slow, restore when fast again
       if (rawDt > .034) slowFrames++; else if (rawDt < .02) slowFrames = Math.max(0, slowFrames - 1);
       if (slowFrames > 20 && curDPR > 1) { curDPR = Math.max(1, curDPR - .25); renderer.setPixelRatio(curDPR); slowFrames = 0; }
