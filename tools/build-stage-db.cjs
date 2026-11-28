@@ -1,0 +1,112 @@
+// D010-B 1단 사전계산 DB 생성기 (사용자 사양 2026-11-28)
+// 단 감속비 3~10 (0.5 단위) · 모듈별 잇수 조합 전수 · 치폭 10·m · 유성 3/4/5 · 스퍼/12° 분리
+// 링/썬 비는 단 감속비에서 결정 (Zr = (i-1)·Zs). 무전위 배치 불가(유성 잇수 비정수·인접 간섭)일 때만 전위 탐색.
+// 기준(가정값): ISO 6급 · KA 1.25 · 20,000 h · 입력 2000 rpm · 기본 재료. 추천 단계에서 실제 조건으로 재검증.
+// 사용: node tools/build-stage-db.cjs [출력파일=stage-db.json] [--limit N]
+'use strict';
+const path = require('node:path');
+const fs = require('node:fs');
+const root = path.resolve(__dirname, '..');
+const E = require(path.join(root, 'engine.js'));
+globalThis.PGD = E;
+globalThis.PGDBearings = require(path.join(root, 'bearings.js'));
+globalThis.PGDCarrier = require(path.join(root, 'carrier-geometry.js'));
+require(path.join(root, 'viewer3d.js'));
+require(path.join(root, 'checks.js'));
+const V2 = require(path.join(root, 'recommend-v2.js'));
+const BRG = globalThis.PGDBearings.crossRoller.find(b => /RA6008/.test(b.model || b.name || '')) || globalThis.PGDBearings.crossRoller[0];
+const RAD = Math.PI / 180;
+
+const MODS = [0.4, 0.5, 0.6, 0.7, 0.8, 1.0];
+const BETAS = [0, 12];
+const NS = [3, 4, 5];
+const RATIOS = Array.from({ length: 15 }, (_, k) => 3 + k * 0.5);
+const ZMIN = 12, ZR_MAX = 130, ADJ = 2.5, SHIFT_LIMIT = 0.5;
+const BASIS = { grade: 6, KA: 1.25, lifeH: 20000, rpm: 2000, bRule: '10m', kgMode: 'agma', version: 'd010-1' };
+
+const args = process.argv.slice(2);
+const out = path.resolve(args.find(a => !a.startsWith('--')) || path.join(root, 'stage-db.json'));
+const limitIdx = args.indexOf('--limit');
+const LIMIT = limitIdx >= 0 ? +args[limitIdx + 1] : Infinity;
+
+function baseDesign() {
+  const D = E.defaultDesign();
+  D.config.stages = 1; D.config.sharedRing = false;
+  D.stages = [JSON.parse(JSON.stringify(D.stages[0]))];
+  D.materials = D.materials.slice(0, 3);
+  Object.assign(D.req, { Trated: 1, Tpeak: 2, Temerg: 3, lifeH: BASIS.lifeH, rpm: BASIS.rpm, ext: { Fr: 0, Fa: 0, M: 0 },
+    duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }] });
+  D.loads.KA = BASIS.KA; D.loads.kgMode = BASIS.kgMode;
+  return D;
+}
+const BASE = baseDesign();
+
+const geomFails = geo => [...geo.errors, ...geo.checks.filter(c => !c.ok && !c.k.includes('ε')).map(c => c.k)];
+const ringGrid = [0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.4, -0.4, 0.5, -0.5];
+const sumGrid = [0, ...Array.from({ length: 20 }, (_, i) => [(i + 1) / 20, -(i + 1) / 20]).flat()];
+
+function findProfile(st) {
+  for (const xr of ringGrid) for (const sum of sumGrid) {
+    const xp = xr - E.ringShiftOffset(st, sum), xs = sum - xp;
+    if (!Number.isFinite(xp) || Math.max(Math.abs(xs), Math.abs(xp)) > SHIFT_LIMIT + 1e-10) continue;
+    const geo = E.geometry({ ...st, xs, xp, xr });
+    if (!geomFails(geo).length) return { xs, xp, xr };
+  }
+  return null;
+}
+
+function evaluate(st) {
+  // 추천 엔진과 같은 부품 치수 규칙(유성 보어·핀·니들·캐리어 두께)으로 1단 설계 구성 — 단독(출력단) 기준
+  const cand = { beta: st.beta, type: 'sep', bearing: BRG, lim: {},
+    stages: [{ m: st.m, s: st.s, p: st.p, R: st.r, n: st.n, ratio: 1 + st.r / st.s, profile: { xs: st.xs, xp: st.xp, xr: st.xr } }] };
+  const D = V2.buildDesign(BASE, { ratio: 1 + st.r / st.s, OD: 0, H: 0, hollow: 0 }, cand, [st.b], { grade: BASIS.grade }, E);
+  D.req.ext = { Fr: 0, Fa: 0, M: 0 };
+  const R = E.analyze(D);
+  if (R.errors?.length) return null;
+  const s = R.ctx?.stages?.[0];
+  const OD = s?.geo?.rims?.[2]?.diameter;
+  const fatigue = R.capacityLife, stat = R.staticCap;
+  const rated = Math.min(fatigue, stat / 2);            // 피크 = 정격×2 정적 조건
+  return { OD, fatigue, stat, rated };
+}
+
+const rows = [];
+const t0 = Date.now();
+outer:
+for (const beta of BETAS) for (const m of MODS) for (const i of RATIOS) {
+  const k = i - 1;                                       // Zr/Zs
+  for (let S = ZMIN; ; S++) {
+    const Rz = k * S;
+    if (Rz > ZR_MAX) break;
+    if (!Number.isInteger(Math.round(Rz * 1e9) / 1e9)) continue;
+    const Rr = Math.round(Rz);
+    for (const n of NS) {
+      if ((S + Rr) % n !== 0) continue;                  // 등간격 조립 조건
+      const nominal = (Rr - S) / 2;
+      const Ps = Number.isInteger(nominal) ? [nominal] : [Math.floor(nominal), Math.ceil(nominal)];
+      for (const P of Ps) {
+        if (P < ZMIN) continue;
+        const st = { s: S, p: P, r: Rr, n, m, beta, alpha: 20, b: +(10 * m).toFixed(3), xs: 0, xp: 0, xr: 0 };
+        let shift = false;
+        const zeroOK = S + 2 * P === Rr && (S + P) * Math.sin(Math.PI / n) > P + ADJ && !geomFails(E.geometry(st)).length;
+        if (!zeroOK) {
+          const prof = findProfile(st);
+          if (!prof) continue;
+          Object.assign(st, prof); shift = true;
+        }
+        const ev = evaluate(st);
+        if (!ev || !Number.isFinite(ev.rated)) continue;
+        rows.push([i, m, beta, n, S, P, Rr, shift ? 1 : 0, +st.xs.toFixed(3), +st.xp.toFixed(3), +st.xr.toFixed(3),
+          st.b, +ev.OD.toFixed(2), +ev.rated.toFixed(3), +ev.fatigue.toFixed(3), +ev.stat.toFixed(3)]);
+        if (rows.length >= LIMIT) break outer;
+      }
+    }
+  }
+}
+const db = {
+  schema: 'pgd-stage-db/1', basis: BASIS, generatedAt: new Date().toISOString(),
+  cols: ['i', 'm', 'beta', 'n', 'zs', 'zp', 'zr', 'shift', 'xs', 'xp', 'xr', 'b', 'OD', 'Trated', 'Tfatigue', 'Tstatic'],
+  rows,
+};
+fs.writeFileSync(out, JSON.stringify(db));
+console.log(`stage-db: ${rows.length} rows, ${((Date.now() - t0) / 1000).toFixed(1)} s, ${(fs.statSync(out).size / 1024).toFixed(0)} KB → ${out}`);

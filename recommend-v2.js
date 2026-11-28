@@ -2162,6 +2162,7 @@
     evaluateBearingLimits,
     selectBearingCandidates,
     stageOptionsV2,
+    buildDesign,
     computeStage1Dynamics,
     evaluateDesign,
     gearRootAtLimit,
