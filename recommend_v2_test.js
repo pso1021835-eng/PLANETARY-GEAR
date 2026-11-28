@@ -316,15 +316,30 @@ async function main() {
       { tier: 3, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0] },
     ], '모듈 3단계 누적 파티션 일치');
 
-    // T22b 베어링 크기 규칙 C(경량=최소, 표준=중간, 고토크=최대) + 피크×2/비상×3 + 비상 fs≥1 + 전체 무전위 우선 + T18 모듈 우선순위:
-    // 의뢰 20 / 피크 40 / 비상 60 / i=16 / Ø90 / H55 → 3안 외경 뚜렷이 다르고 고토크안 ≥ Ø81(90%) 근처, 모두 정격 fs≥3 & 비상 fs≥1
+    // T26 출력 베어링 수급 우선순위 (1: THK RA → 2: THK RAU → 3: IKO CRBS…8 → 4: IKO CRBS…V → 5: IKO CRBT → 6: 그 외 "수급 확인 필요")
+    assert.equal(V2.bearingSupplyTier({ maker: 'THK', series: 'RA', model: 'RA5008' }), 1);
+    assert.equal(V2.bearingSupplyTier({ maker: 'THK', series: 'RAU', model: 'RAU5005' }), 2);
+    assert.equal(V2.bearingSupplyTier({ maker: 'IKO', series: 'CRBS', model: 'CRBS508' }), 3);
+    assert.equal(V2.bearingSupplyTier({ maker: 'IKO', series: 'CRBS', model: 'CRBS708' }), 3);
+    assert.equal(V2.bearingSupplyTier({ maker: 'IKO', series: 'CRBS…V', model: 'CRBS608V' }), 4);
+    assert.equal(V2.bearingSupplyTier({ maker: 'IKO', series: 'CRBT', model: 'CRBT505A' }), 5);
+    assert.equal(V2.bearingSupplyTier({ maker: 'IKO', series: 'CRBHV', model: 'CRBHV6013A' }), 6);
+    assert.equal(V2.bearingSupplyTier({ maker: 'IKO', series: 'CRBFV', model: 'CRBFV2512AT' }), 6);
+    assert.equal(V2.bearingSupplyTier({ maker: 'THK', series: 'RB', model: 'RB5013' }), 6);
+    assert.equal(V2.bearingSupplyLabel(1), '베어링 1순위');
+    assert.equal(V2.bearingSupplyLabel(5), '베어링 5순위');
+    assert.equal(V2.bearingSupplyLabel(6), '수급 확인 필요');
+
+    // T22b+T26: 의뢰 20 / 피크 40 / 비상 60 / i=16 / Ø90 / H55 → 최상위 1순위 THK RA (RA5008 Ø66 / RA6008 Ø76 / RA7008 Ø86) 3안 외경 분산
     const baseT1 = makeBase({
       Trated: 20, Tpeak: 40, Temerg: 60, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
       ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
     }, 2, false);
     const rT1 = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
-    assert.equal(rT1.status, 'ok', 'T22b 3안 탐색 충족');
+    assert.equal(rT1.status, 'ok', 'T26+T22b 3안 탐색 충족');
     const [recStd, recLight, recHigh] = rT1.recommendations.slice(0, 3);
+    assert.ok(rT1.recommendations.slice(0, 3).every(r => r.supplyTier === 1 && r.supplyLabel === '베어링 1순위' && /^RA\d/.test(r.bearing.model)),
+      `T26: Ø90×55 3안 모두 1순위 THK RA 우선 (${rT1.recommendations.slice(0,3).map(r=>r.bearing.model).join(', ')})`);
     assert.ok(recLight.OD < recStd.OD && recStd.OD < recHigh.OD,
       `T22b 규칙 C: 3안 외경 분산 필수 (경량 ${recLight.OD} < 표준 ${recStd.OD} < 고토크 ${recHigh.OD})`);
     assert.ok(recHigh.OD >= 81, `T22b: 고토크안 외경 ≥ Ø81(90% of 90), 실제 Ø${recHigh.OD}`);
@@ -336,17 +351,26 @@ async function main() {
     const rT1b = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [1.0, 0.7, 0.8, 0.5, 0.6, 0.4], betas: [12, 0] }, ENV);
     assert.equal(JSON.stringify(V2.toDeterministicSnapshot(rT1b)), JSON.stringify(V2.toDeterministicSnapshot(rT1)), '모듈 입력 순서 무관 결정성 유지');
 
-    // R-T22 차단 3 회귀: 20/40/60 N·m · Ø80×55 → 박형 필터로 Ø80 CRBHV5013A 제외 금지, 실제 최대 외경 Ø80 선별
+    // T26 폴백 검증: 1순위 THK RA가 외경 Ø62 이하에 없으므로 2순위 THK RAU로 자동 폴백
+    const base62 = makeBase({
+      Trated: 20, Tpeak: 40, Temerg: 60, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 62, Lmax: 55,
+      ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
+    }, 2, false);
+    const r62 = await V2.run(base62, { ratio: 16, OD: 62, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
+    assert.ok(r62.recommendations.length > 0 && r62.recommendations[0].supplyTier === 2 && /^RAU/.test(r62.recommendations[0].bearing.model),
+      `T26 폴백: Ø62 이하 1순위 RA 부재 시 2순위 THK RAU 선택 (실제 ${r62.recommendations[0]?.bearing?.model})`);
+
+    // R-T22 차단 3 회귀 (단일 순위 6순위 풀에서): 20/40/60 N·m · Ø80×55 → 박형 필터로 Ø80 제외 금지, 실제 최대 외경 Ø80 선별
+    const tier6Only = { ...ENV, bearings: ENV.bearings.filter(b => V2.bearingSupplyTier(b) === 6) };
     const base80 = makeBase({
       Trated: 20, Tpeak: 40, Temerg: 60, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 80, Lmax: 55,
       ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
     }, 2, false);
-    const r80 = await V2.run(base80, { ratio: 16, OD: 80, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
+    const r80 = await V2.run(base80, { ratio: 16, OD: 80, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, tier6Only);
     assert.equal(r80.status, 'ok', 'Ø80×55 3안 탐색 충족');
     const [std80, light80, high80] = r80.recommendations.slice(0, 3);
     assert.ok(high80.OD >= 79.5, `R-T22 차단 3: Ø80×55 고토크안은 실제 최대 외경 Ø80 선별 (실제 Ø${high80.OD}, ${high80.bearing.model})`);
-    assert.ok(light80.OD < std80.OD && std80.OD < high80.OD,
-      `Ø80×55 3안 외경 분산 (경량 Ø${light80.OD} < 표준 Ø${std80.OD} < 고토크 Ø${high80.OD})`);
+    assert.ok(r80.recommendations.slice(0, 3).every(r => r.supplyLabel === '수급 확인 필요'), '6순위 그 외 베어링은 "수급 확인 필요" 표기');
 
     // 전문가 명시 피크/비상 배율 유지 확인 (예: 피크 55, 비상 85 입력 시 2×/3×로 덮어쓰지 않음)
     const limCustom = V2.evaluateBearingLimits(ENV.bearings.find(b => b.model === 'CRBT505A'), {

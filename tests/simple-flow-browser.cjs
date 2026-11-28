@@ -85,7 +85,7 @@ async function checkGearSpecs(page, count, sharing) {
       return { lbl, hasXroller: ids.includes('xroller'), bb, info };
     });
     assert.ok(brg3d.hasXroller, 'T20: 간소 3D에 출력 크로스롤러 베어링(xroller) 메쉬 존재');
-    assert.match(brg3d.lbl, /CRB.*\d+×\d+×\d+/, `T20: 베어링 형번·치수 라벨 표시 (${brg3d.lbl})`);
+    assert.match(brg3d.lbl, /(?:RA|RAU|CRB|RB|RE|RU).*\d+×\d+×\d+/, `T20: 베어링 형번·치수 라벨 표시 (${brg3d.lbl})`);
     assert.ok(brg3d.bb && brg3d.info, 'T20: 베어링 경계 및 보스 단 좌표 조회');
     const brgZMinLocal = brg3d.bb.min[2] - brg3d.info.rootOffsetZ;
     assert.ok(Math.abs(brgZMinLocal - brg3d.info.zBossShoulder) < 0.35,
@@ -106,7 +106,7 @@ async function checkGearSpecs(page, count, sharing) {
       chip: (document.querySelector('#vchip')?.textContent || '').trim(),
     }));
     assert.equal(check.cardMargin, check.sumMargin, '카드와 요약 여유율 통일');
-    assert.match(check.cardFs, /CRB.*fs .*\/ /, `카드 베어링 형번 + 정격/비상 fs 표기: ${check.cardFs}`);
+    assert.match(check.cardFs, /(?:RA|RAU|CRB|RB|RE|RU).*\((?:베어링 [1-5]순위|수급 확인 필요)\).*fs .*\/ /, `카드 베어링 형번 + 수급 순위 + 정격/비상 fs 표기: ${check.cardFs}`);
     assert.match(check.cardTier, /모듈 [123]순위/, '카드 모듈 우선순위 표기');
     assert.match(check.sumTier, /모듈 [123]순위/, '요약 모듈 우선순위 표기');
     assert.ok(check.sumReq.includes('/ 20.0 N·m'), `요약 요구 정격 = 의뢰값 20.0 N·m: ${check.sumReq}`);
