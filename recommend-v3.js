@@ -489,8 +489,10 @@
       const b2 = clone(base);
       Object.assign(b2.req, { Trated: T, Tpeak: 2 * T, Temerg: 3 * T, ext: { Fr: 4 * T, Fa: 1.5 * T, M: 0.5 * T } });
       const espec = { ratio: r.ratio, OD, H, hollow: rawSpec.hollow };
-      const D = V2.buildDesign(b2, espec, r.cand, r.bs, { grade: V2.RULE.grade }, env.E);
-      return V2.evaluateDesign(D, espec, r.cand, r.bs, { grade: V2.RULE.grade }, env);
+      // 출력 베어링 한계도 그 토크·외력으로 다시 계산 (R-T36: T0 값 재사용 시 fs·L10 미검증)
+      const cand = { ...r.cand, lim: V2.evaluateBearingLimits(r.cand.bearing, Object.assign(clone(b2.req), { Dmax: OD, Lmax: H })) };
+      const D = V2.buildDesign(b2, espec, cand, r.bs, { grade: V2.RULE.grade }, env.E);
+      return V2.evaluateDesign(D, espec, cand, r.bs, { grade: V2.RULE.grade }, env);
     };
     const all = [];
     for (const r of all0.slice(0, RULE.exploreVerifyMax)) {

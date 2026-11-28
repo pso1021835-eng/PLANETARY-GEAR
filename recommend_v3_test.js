@@ -101,6 +101,9 @@ function base(T, i, OD, H) {
       Object.assign(D.req, { Trated: T, Tpeak: 2 * T, Temerg: 3 * T, ext: { Fr: 4 * T, Fa: 1.5 * T, M: 0.5 * T } });
       const R = E.analyze(D);
       const bad = (R.verdict || []).filter(v => !v.ok && !/효율|백래시|스커핑/.test(v.k));
+      const lim = V2.evaluateBearingLimits(x.bearing, D.req);   // R-T36: 출력 베어링도 그 토크·외력으로
+      if (!lim.extOk) bad.push({ k: '출력 베어링 외력 fs/L10' });
+      assert.ok(Math.abs((x.bearingLimits?.s0Ext ?? lim.s0Ext) - lim.s0Ext) < 1e-6 * Math.max(1, lim.s0Ext), '표시 베어링 fs = 실제 토크 기준');
       assert.equal(bad.length, 0, `탐색 ${x.role} ${T.toFixed(2)} N·m 재판정 미달: ${bad.map(v => v.k).join(', ')}`);
     }
     const sig = new Set([...ex.recommendations, ...ex.extras].map(r => [r.ratio.toFixed(2), r.cap.toFixed(1), Math.round(r.mass * 1000)].join('|')));
