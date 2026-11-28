@@ -275,15 +275,15 @@ async function main() {
       assert.equal(r.D.req.Tpeak, 16, '피크 = 2× 유지');
       assert.equal(r.D.req.Temerg, 24, '비상 = 3× 유지');
       assert.ok(!r.fails.some(f => /^verdict:비상/.test(f.key)), '비상에서 치면을 포함하는 엔진 집계는 필수 제외');
-      assert.equal(r.failKeys.has('gear:root-at-emerg'), r.rootAtLimit.SF < 1, '비상에서 치근 SF만 필수');
+      assert.equal(r.failKeys.has('gear:root-at-emerg'), r.rootAtLimit.SF < 1.2, '비상에서 치근 SF만 필수');
       if (!r.R.peakCheck.ok) assert.ok(r.fails.some(f => /^verdict:피크/.test(f.key)), '피크 기어 판정 유지');
     }
     const tooth = resQ2.recommendations[0];
     assert.ok(Number.isFinite(tooth.rootCapacity) && tooth.rootCapacity > 0);
-    assert.ok(V2.gearRootAtLimit(tooth.R.ctx, tooth.rootCapacity * 0.999, E).ok, '치 파손 한계 미만');
-    assert.ok(!V2.gearRootAtLimit(tooth.R.ctx, tooth.rootCapacity * 1.001, E).ok, '치 파손 한계 초과');
-    const contactFails = { evaluate: () => ({ rows: [{ SF: 1, SH: 0.8 }] }) };
-    assert.ok(V2.gearRootAtLimit(null, 106.1, contactFails).ok, 'SF=1 충족 시 비상에서의 SH 미달은 참고');
+    assert.ok(V2.gearRootAtLimit(tooth.R.ctx, tooth.rootCapacity * 0.999, E, 1).ok, '치 파손 한계 미만');
+    assert.ok(!V2.gearRootAtLimit(tooth.R.ctx, tooth.rootCapacity * 1.001, E, 1).ok, '치 파손 한계 초과');
+    const contactFails = { evaluate: () => ({ rows: [{ SF: 1.2, SH: 0.8 }] }) };
+    assert.ok(V2.gearRootAtLimit(null, 106.1, contactFails).ok, 'SF≥1.2 충족 시 비상에서의 SH 미달은 참고');
     // 무부하 외력(ext=0) 시 ob_s0는 'unloaded'로 직렬화 확인
     const baseZeroExt = makeBase({
       Trated: 8, rpm: 1500, lifeH: 5000, ratio: 4, Dmax: 45, Lmax: 30,

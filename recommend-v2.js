@@ -989,11 +989,11 @@
     return v.id !== '비상 토크 정적 안전율' && !/효율|백래시|스커핑/.test(v.k);
   }
 
-  function gearRootAtLimit(ctx, M0, E) {
+  function gearRootAtLimit(ctx, M0, E, target = 1.2) {
     const rows = E.evaluate(ctx, { Tout: M0, rpm: 0, static: true }).rows;
     const SF = rows.length ? Math.min(...rows.map(r => r.SF)) : NaN;
     const SH = rows.length ? Math.min(...rows.map(r => r.SH)) : NaN;
-    return { SF, SH, ok: SF >= 1 };
+    return { SF, SH, target, ok: SF >= target };
   }
 
   function gearRootCapacity(ctx, E) {
@@ -1088,11 +1088,11 @@
     const failMap = new Map();
     const addFail = (key, label, need, have, unit, bound, basis) => failMap.set(key, { key, label, need, have, unit, bound, basis });
 
-    // 토크 기준 B: 비상 토크(기본 3×)에서 치근 정적 굽힘 SF ≥ 1.0 필수 (치면 SH 참고)
-    const rootAtLimit = gearRootAtLimit(R.ctx, D.req.Temerg > 0 ? D.req.Temerg : cand.lim.T_emerg, E);
+    // 비상 토크(기본 3×)에서 치근 정적 굽힘 SF ≥ SFstat(기본 1.2) 필수 (치면 SH 참고)
+    const rootAtLimit = gearRootAtLimit(R.ctx, D.req.Temerg > 0 ? D.req.Temerg : cand.lim.T_emerg, E, D.req.SFstat ?? 1.2);
     if (!rootAtLimit.ok) {
       addFail('gear:root-at-emerg', '비상 토크 치근 정적 굽힘',
-        1, rootAtLimit.SF, '', 'min', 'ISO 6336-3 정적 YNT · 토크 기준 B');
+        rootAtLimit.target, rootAtLimit.SF, '', 'min', 'ISO 6336-3 정적 YNT · 비상 SF ≥ 1.2 (사용자 Q3)');
     }
 
     for (const v of R.verdict) {

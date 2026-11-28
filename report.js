@@ -175,7 +175,7 @@
       Math.max(3, Number(D.req?.s0) || 0), hasBearing ? `정격 P₀ ${f(p0, 1)} N` : '출력 베어링 정정격·외력 확인', !!hasBearing);
     const emergency = check('out-bearing-emergency-fs', '출력 베어링 비상 fs', ob?.s0emerg, 1,
       hasBearing ? `${f(D.req?.Temerg, 1)} N·m 비상 외력` : '출력 베어링 정정격·외력 확인', !!hasBearing);
-    const rootCheck = check('gear-emergency-root', '비상 토크 치근 SF', rootSafety, 1,
+    const rootCheck = check('gear-emergency-root', '비상 토크 치근 SF', rootSafety, Number(D.req?.SFstat) || 1.2,
       root ? `${f(D.req?.Temerg, 1)} N·m · ${root.stage}단 ${root.mesh} ${root.partName}` : '비상 치근 평가 없음', D.req?.Temerg > 0);
     const labels = {
       '정격 토크 · 목표 수명 (기어)': '정격 피로 · 목표 수명 (기어)',

@@ -44,8 +44,8 @@ function checkCase(label, D, expectConfig) {
   }
   const root = byId('gear-emergency-root'), rated = byId('out-bearing-rated-fs'), emergency = byId('out-bearing-emergency-fs');
   assert.equal(root.value, Math.min(...R.emerg.rows.map(r => r.SF)));
-  assert.equal(root.target, 1);
-  assert.equal(root.ok, root.value >= 1);
+  assert.equal(root.target, 1.2); // 비상 SF ≥ 1.2 (사용자 Q3)
+  assert.equal(root.ok, root.value >= 1.2);
   const { C0, dp, ext } = R.outBearing;
   assert.equal(rated.value, C0 / (ext.Fr + 2000 * ext.M / dp + .44 * ext.Fa));
   assert.equal(rated.target, Math.max(3, D.req.s0));

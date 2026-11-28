@@ -91,7 +91,7 @@ function serve() {
     assert.match(await page.textContent('[data-rep-torques]'), /피크 40\.0 · 비상 60\.0 N·m/);
     assert.match(await page.textContent('[data-rep-design-method]'), /모듈 [123]순위.*(?:무전위|전위 적용).*Kγ.*Kv.*AGMA 6123-C16/);
     assert.match(await page.textContent('[data-rep-bearing-m0]'), /기울임 M0 참고/);
-    assert.equal((await page.locator('[data-rep-v="gear-emergency-root"] td').nth(2).textContent()).trim(), '1.00');
+    assert.equal((await page.locator('[data-rep-v="gear-emergency-root"] td').nth(2).textContent()).trim(), '1.20'); // 비상 치근 SF ≥ 1.2 (사용자 Q3)
     assert.equal((await page.locator('[data-rep-v="out-bearing-rated-fs"] td').nth(2).textContent()).trim(), '3.00');
     assert.equal((await page.locator('[data-rep-v="out-bearing-emergency-fs"] td').nth(2).textContent()).trim(), '1.00');
     assert.doesNotMatch(await page.textContent('.rep-page1'), /한계\(베어링\)/);

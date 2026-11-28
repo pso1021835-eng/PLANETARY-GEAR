@@ -1524,7 +1524,8 @@
     // Each mesh's SH and SF is checked against its own target (SH vs SHstat, SF vs SFstat) — the same criterion
     // capacity()/minSafety() uses for the static limit torque, so the peak verdict and staticCap always agree.
     out.peakCheck = staticCheck(out.peak, stTarget);
-    out.emergCheck = staticCheck(out.emerg, { SH: 1, SF: 1 });
+    // 비상 정적: 치근 SF ≥ SFstat(기본 1.2, 2026-11-28 사용자 Q3), 치면 SH ≥ 1
+    out.emergCheck = staticCheck(out.emerg, { SH: 1, SF: D.req.SFstat ?? 1.2 });
     out.peakS = out.peakCheck.ratio;      // min over meshes of S / target (≥ 1 = pass)
     out.emergS = out.emergCheck.ratio;
     out.govStatic = governing(ctx, { rpm: 0, static: true, Tout: Math.max(out.staticCap, 1e-6) }, stTarget);
@@ -1623,7 +1624,7 @@
     const add = (group, item, value, src, basis) => R.push({ group, item, value, src, basis });
     add('요구', '정격·피크·비상 토크', `${D.req.Trated} / ${D.req.Tpeak} / ${D.req.Temerg} N·m`, '가정', '사용자 입력 · 실제 운전 조건으로 확정 필요');
     add('요구', '부하 스펙트럼', dutyLevels(D).map(l => `${fmtN(l.T)} N·m (${(+l.torque.toFixed(2))}%)×${(l.frac * 100).toFixed(1)}%${l.mode === 'stop' ? ' (정지)' : l.mode === 'set' ? ` @${l.rpm} rpm` : ''}`).join(', '), '가정', D.req.dutyUnits?.time === 's' ? '시간 = 초 단위 입력, 비중 = 구간 시간 / 합 · 음수 토크 = 역방향 하중 치면' : '시간 비율 = 전체 경과 시간 기준 (정지·무부하 구간 포함) · 음수 토크 = 역방향 하중 치면');
-    add('하중', 'KA', D.loads.KA, D.loads.KA === 1 ? '모델' : '가정', '스펙트럼에 피크를 포함하므로 1.0');
+    add('하중', 'KA', D.loads.KA, D.loads.KA === 1 ? '모델' : '가정', D.loads.KA === 1 ? '스펙트럼에 피크를 포함하므로 1.0' : '사용계수 기본 1.25 (로봇 관절 충격 여유, 2026-11-28 사용자 결정)');
     const so = o.rated.stages;
     so.forEach(s => add('하중', `${s.i + 1}단 Kγ`, s.Kg.toFixed(3), s.KgSrc, s.KgNote));
     const hasSunBrg = ctx.stages.some(s => !!sunSupportK(D, s.i).model);

@@ -45,7 +45,7 @@ const near = (a, b, t, m) => assert(Math.abs(a - b) <= t, `${m}: ${a} vs ${b}`);
     near(x.D.req.Temerg, x.D.req.Tpeak, 1e-9, '적용안 최대 판정 하중은 피크');
     near(x.D.meta.request.bearingLimit, r.bt.M0, 1e-9, '적용안 베어링 상한');
     assert(x.rootCapacity > 0);
-    assert.strictEqual(x.fails.includes('베어링 한계에서 치근 정적 굽힘 미달'), x.rootAtLimit.SF < 1);
+    assert.strictEqual(x.fails.includes('베어링 한계에서 치근 정적 굽힘 미달'), x.rootAtLimit.SF < 1.2); // 비상 SF ≥ 1.2 (사용자 Q3)
   }
   for (let k = 1; k < r.top.length; k++) {
     const a = r.top[k - 1], b = r.top[k];
