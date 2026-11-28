@@ -1469,10 +1469,15 @@
   }
 
   // ---- Stage 5-C: 대표안 3축 선택 (Q5-A: ① 표준 n=3 균형 ② 저관성·고효율·경량 ③ 고토크·고강성)
+  // Q2-A: 최소 충족 베어링(bearingRank 낮은 순)을 모듈 순위·균형·토크보다 우선해 과설계 방지
   function cmpStandard(a, b) {
     if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
     if (a.failCount !== b.failCount) return a.failCount - b.failCount;
     if (a.mountPending !== b.mountPending) return Number(a.mountPending) - Number(b.mountPending);
+    if (a.fullyFeasible && b.fullyFeasible) {
+      const brDiff = (a.bearingRank ?? 99) - (b.bearingRank ?? 99);
+      if (brDiff !== 0) return brDiff;
+    }
     const mtDiff = (a.modTier || 9) - (b.modTier || 9);
     if (mtDiff !== 0) return mtDiff;
     const nA = a.stages.reduce((v, s) => v + s.n, 0);
@@ -1489,6 +1494,10 @@
     if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
     if (a.failCount !== b.failCount) return a.failCount - b.failCount;
     if (a.mountPending !== b.mountPending) return Number(a.mountPending) - Number(b.mountPending);
+    if (a.fullyFeasible && b.fullyFeasible) {
+      const brDiff = (a.bearingRank ?? 99) - (b.bearingRank ?? 99);
+      if (brDiff !== 0) return brDiff;
+    }
     const mtDiff = (a.modTier || 9) - (b.modTier || 9);
     if (mtDiff !== 0) return mtDiff;
     const mDiff = compareQuantized(a.mass, b.mass, 1e5);
@@ -1504,6 +1513,10 @@
     if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
     if (a.failCount !== b.failCount) return a.failCount - b.failCount;
     if (a.mountPending !== b.mountPending) return Number(a.mountPending) - Number(b.mountPending);
+    if (a.fullyFeasible && b.fullyFeasible) {
+      const brDiff = (a.bearingRank ?? 99) - (b.bearingRank ?? 99);
+      if (brDiff !== 0) return brDiff;
+    }
     const mtDiff = (a.modTier || 9) - (b.modTier || 9);
     if (mtDiff !== 0) return mtDiff;
     const cDiff = compareQuantized(b.cap, a.cap, 1e4);
@@ -1700,16 +1713,17 @@
       return distinct.filter(r => r.fullyFeasible).length >= RULE.topMin;
     };
 
-    // 모듈 우선순위 단계 탐색: 1순위 {0.4, 0.6} → 부족 시 2순위 {0.5, 0.8} 추가 → 부족 시 3순위 {0.7, 1.0} 추가
+    // Q2-A 최소 충족 베어링 우선 + 각 베어링 내에서 모듈 우선순위(1:{0.4,0.6} → 2:{0.5,0.8} → 3:{0.7,1.0}) 단계 탐색
+    // 큰 베어링은 최소 충족 베어링으로 충족 3안 미확보 시에만 확장한다.
     const tierStages = buildModTierStages(spec.mods);
     let modTierUsed = tierStages[0]?.tier ?? 1;
 
-    for (const tierStage of tierStages) {
-      checkAbort(signal);
-      modTierUsed = tierStage.tier;
-      const tierSpec = { ...spec, mods: tierStage.mods };
-      for (let bi = 0; bi < bearingPool.length; bi++) {
-        const bEntry = bearingPool[bi];
+    for (let bi = 0; bi < bearingPool.length; bi++) {
+      const bEntry = bearingPool[bi];
+      for (const tierStage of tierStages) {
+        checkAbort(signal);
+        modTierUsed = Math.max(modTierUsed, tierStage.tier);
+        const tierSpec = { ...spec, mods: tierStage.mods };
         for (const pass of passes) {
           checkAbort(signal);
           const baseKeep = pass.keep || opt.groupKeep || RULE.groupKeep;
@@ -1736,8 +1750,9 @@
             checkAbort(signal);
             const cand = toEval[i];
             const row = await tuneAndRework(baseDesign, tierSpec, cand, { strictInteger: spec.strictInteger }, evalEnv, checkpoint);
-            if (row.deferred) deferred.push({ ...row, cand });
+            if (row.deferred) deferred.push({ ...row, cand, bearingRank: bi });
             if (row.ok) {
+              row.bearingRank = bi;
               const invErrs = verifyInvariants(row, tierSpec, spec.strictInteger, evalEnv);
               if (!invErrs.length) allEvaluated.push(row);
               else noteReject('불변량 오류: ' + invErrs.join('; '));
@@ -1757,11 +1772,14 @@
     }
 
     // Keep enough rated near-misses to explain a shortfall without rating every identical seat failure.
-    for (const entry of deferred.sort((a, b) => compareShortlist(a.cand, b.cand))) {
+    for (const entry of deferred.sort((a, b) => (a.bearingRank - b.bearingRank) || compareShortlist(a.cand, b.cand))) {
       if (dedupeByGearCombo(allEvaluated).length >= spec.topN) break;
       await checkpoint();
       const row = evaluateDesign(entry.D, spec, entry.cand, entry.bs, { strictInteger: spec.strictInteger, fastStageCap: true }, evalEnv);
-      if (row.ok && !verifyInvariants(row, spec, spec.strictInteger, evalEnv).length) allEvaluated.push(row);
+      if (row.ok && !verifyInvariants(row, spec, spec.strictInteger, evalEnv).length) {
+        row.bearingRank = entry.bearingRank;
+        allEvaluated.push(row);
+      }
     }
 
     const distinct = dedupeByGearCombo(allEvaluated);

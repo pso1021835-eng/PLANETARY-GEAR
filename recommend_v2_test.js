@@ -309,21 +309,33 @@ async function main() {
       { tier: 3, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0] },
     ], '모듈 3단계 누적 파티션 일치');
 
-    // 1순위 {0.4, 0.6}만으로 ≥3안 충족 시 2·3순위 확장 중단 + 모든 상위안이 모듈 1순위
+    // Q2-A 최소 베어링 우선 + T18 모듈 우선순위:
+    // 의뢰 20 / i=16 / Ø90 / H55 → 3안 모두 최소 충족 베어링(CRBT505A급, T_lim≤100 N·m, 과설계 CRBS508 미선택)
     const baseT1 = makeBase({
       Trated: 20, Tpeak: 40, Temerg: 40, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
       ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
     }, 2, false);
     const rT1 = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
-    assert.equal(rT1.status, 'ok', '1순위 탐색 충족');
-    assert.equal(rT1.modTierUsed, 1, '1순위 {0.4, 0.6}만으로 ≥3안 확보 시 2순위 미확장');
-    assert.ok(rT1.recommendations.slice(0, 3).every(r => r.modTier === 1 && r.modTierLabel === '모듈 1순위'), '상위 3안 모두 모듈 1순위');
+    assert.equal(rT1.status, 'ok', '최소 베어링 우선 탐색 충족');
+    assert.ok(rT1.recommendations.slice(0, 3).every(r => r.bearing.model === 'CRBT505A' && r.bearingLimits.T_lim <= 100),
+      `Q2-A 회귀: 의뢰20/i16/Ø90/55 상위 3안 모두 최소 충족 베어링 CRBT505A급 필수 (${rT1.recommendations.slice(0, 3).map(r => r.bearing.model).join(', ')})`);
+    assert.equal(rT1.recommendations[0].modTier, 1, '표준 균형안은 최소 베어링 내 모듈 1순위 우선');
     assert.ok(rT1.recommendations[0].evidence.some(e => e.id === 'mod_tier' && /모듈 1순위/.test(e.calc)), '근거에 모듈 우선순위 표기');
     const rT1b = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [1.0, 0.7, 0.8, 0.5, 0.6, 0.4], betas: [12, 0] }, ENV);
     assert.equal(JSON.stringify(V2.toDeterministicSnapshot(rT1b)), JSON.stringify(V2.toDeterministicSnapshot(rT1)), '모듈 입력 순서 무관 결정성 유지');
 
+    // 최소 베어링 1순위 {0.4, 0.6}만으로 ≥3안 충족 시 2·3순위 미확장 (CRBS508 기준 정격 45 N·m)
+    const baseT1Only = makeBase({
+      Trated: 45, Tpeak: 90, Temerg: 90, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
+      ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
+    }, 2, false);
+    const rT1Only = await V2.run(baseT1Only, { ratio: 16, OD: 90, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
+    assert.equal(rT1Only.status, 'ok');
+    assert.equal(rT1Only.modTierUsed, 1, '최소 베어링에서 1순위 {0.4, 0.6}만으로 ≥3안 확보 시 2순위 미확장');
+    assert.ok(rT1Only.recommendations.slice(0, 3).every(r => r.modTier === 1 && r.modTierLabel === '모듈 1순위'), '상위 3안 모두 모듈 1순위');
+
     // 1순위 제외([0.5, 0.8, 0.7, 1.0]) → 2순위 {0.5, 0.8} 우선 탐색·선정 (3순위 미확장)
-    const rT2 = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [0.5, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
+    const rT2 = await V2.run(baseT1Only, { ratio: 16, OD: 90, H: 55, mods: [0.5, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
     assert.equal(rT2.status, 'ok', '2순위 탐색 충족');
     assert.equal(rT2.modTierUsed, 2, '2순위 {0.5, 0.8}만으로 ≥3안 확보 시 3순위 미확장');
     assert.ok(rT2.recommendations.slice(0, 3).every(r => r.modTier === 2 && r.modTierLabel === '모듈 2순위'), '상위 3안 모두 모듈 2순위');
@@ -332,7 +344,7 @@ async function main() {
     const rT3 = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [0.7, 1.0], betas: [0, 12] }, ENV);
     assert.equal(rT3.modTierUsed, 3, '3순위 도달 확인');
     assert.ok(rT3.recommendations.length > 0 && rT3.recommendations.every(r => r.modTier === 3 && r.modTierLabel === '모듈 3순위'), '3순위 표기 일치');
-    console.log('10) T18 module priority tiers (1:{0.4,0.6} -> 2:{0.5,0.8} -> 3:{0.7,1.0}, sorting, evidence, determinism): PASS');
+    console.log('10) Q2-A min-bearing-first + T18 module priority tiers (1:{0.4,0.6} -> 2:{0.5,0.8} -> 3:{0.7,1.0}, determinism): PASS');
   }
 
   console.log('recommend_v2_test: ALL 10 SUITES PASSED');
