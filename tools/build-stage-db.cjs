@@ -2,7 +2,7 @@
 // 단 감속비 3~10 (0.5 단위) · 모듈별 잇수 조합 전수 · 치폭 10·m · 유성 3/4/5 · 스퍼/12° 분리
 // 링/썬 비는 단 감속비에서 결정 (Zr = (i-1)·Zs). 무전위 배치 불가(유성 잇수 비정수·인접 간섭)일 때만 전위 탐색.
 // 기준(가정값): ISO 6급 · KA 1.25 · 20,000 h · 입력 2000 rpm · 기본 재료. 추천 단계에서 실제 조건으로 재검증.
-// 사용: node tools/build-stage-db.cjs [출력파일=stage-db.json] [--limit N]
+// 사용: node tools/build-stage-db.cjs [출력파일=stage-db.js] [--limit N]
 'use strict';
 const path = require('node:path');
 const fs = require('node:fs');
@@ -25,7 +25,7 @@ const ZMIN = 12, ZR_MAX = 130, ADJ = 2.5, SHIFT_LIMIT = 0.5;
 const BASIS = { grade: 6, KA: 1.25, lifeH: 20000, rpm: 2000, bRule: '10m', kgMode: 'agma', version: 'd010-1' };
 
 const args = process.argv.slice(2);
-const out = path.resolve(args.find(a => !a.startsWith('--')) || path.join(root, 'stage-db.json'));
+const out = path.resolve(args.find(a => !a.startsWith('--')) || path.join(root, 'stage-db.js'));
 const limitIdx = args.indexOf('--limit');
 const LIMIT = limitIdx >= 0 ? +args[limitIdx + 1] : Infinity;
 
@@ -108,5 +108,10 @@ const db = {
   cols: ['i', 'm', 'beta', 'n', 'zs', 'zp', 'zr', 'shift', 'xs', 'xp', 'xr', 'b', 'OD', 'Trated', 'Tfatigue', 'Tstatic'],
   rows,
 };
-fs.writeFileSync(out, JSON.stringify(db));
+// 브라우저·워커·Node 공용 (정적 서버가 .js만 허용) — root.PGDStageDB
+const body = JSON.stringify(db);
+fs.writeFileSync(out, out.endsWith('.json') ? body : `/* 자동 생성: node tools/build-stage-db.cjs — 직접 수정 금지 */
+(function (root) { const db = ${body};
+  if (typeof module !== 'undefined') module.exports = db; else root.PGDStageDB = db; })(typeof self !== 'undefined' ? self : this);
+`);
 console.log(`stage-db: ${rows.length} rows, ${((Date.now() - t0) / 1000).toFixed(1)} s, ${(fs.statSync(out).size / 1024).toFixed(0)} KB → ${out}`);
