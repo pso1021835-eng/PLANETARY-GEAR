@@ -2218,7 +2218,7 @@ function runRecV2(design, spec, opt) {
   const { signal, onProgress } = opt;
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(signal.reason); return; }
-    const worker = new Worker('recommend-worker.js?v=t18-2');
+    const worker = new Worker('recommend-worker.js?v=t26-2');
     const finish = (callback, value) => {
       signal.removeEventListener('abort', abort);
       worker.terminate();

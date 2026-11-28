@@ -119,7 +119,7 @@
     return 6;
   }
   function bearingSupplyLabel(tier) {
-    return tier >= 1 && tier <= 5 ? `베어링 ${tier}순위` : '수급 확인 필요';
+    return tier >= 1 && tier <= 5 ? `베어링 ${tier}순위` : '목록 외 (수동)';
   }
 
   // ---- Stage 1-A: 베어링 치수·강성 산출 (단계 2 · Q4-C)
@@ -260,78 +260,77 @@
       }
     }
 
-    const all = list.filter(b => b.C0 > 0 && b.d >= hollow - 1e-9 && b.D <= Dmax + 1e-9 && b.B <= Bmax + 1e-9)
-      .map(b => {
-        const supplyTier = bearingSupplyTier(b);
-        return { b, lim: evaluateBearingLimits(b, req), ver: isVerifiedBearing(b), supplyTier, supplyLabel: bearingSupplyLabel(supplyTier) };
-      });
+    // T26 사용자 확정: ① 베어링 외경 D < 최대 외경 (엄격 미만) ② 목록 외 시리즈(6순위) 자동 탐색 후보 완전 제외 (DB 보존·전문가 수동 지정만 허용)
+    const all = list.filter(b => {
+      if (!(b.C0 > 0) || b.d < hollow - 1e-9 || b.B > Bmax + 1e-9) return false;
+      if (Number.isFinite(Dmax) && !(b.D < Dmax - 1e-9)) return false;
+      return bearingSupplyTier(b) <= 5;
+    }).map(b => {
+      const supplyTier = bearingSupplyTier(b);
+      return { b, lim: evaluateBearingLimits(b, req), ver: isVerifiedBearing(b), supplyTier, supplyLabel: bearingSupplyLabel(supplyTier) };
+    });
     if (!all.length) return [];
 
-    // 동일 (수급순위, 물리 치수 d×D×B) 중 대표 1종 선택 (공식 확인 → C0 큰 순 → 결정적 ID)
+    // 외력·수명 충족 후보만 유지한 뒤, 동일 물리 치수(d×D×B)는 상위 수급 순위(작은 supplyTier) 1종으로 대표 압축
     const byDim = new Map();
     for (const item of all) {
-      const dk = `${item.supplyTier}|${item.b.d}x${item.b.D}x${item.b.B}`;
+      if (!item.lim.extOk) continue;
+      const dk = `${item.b.d}x${item.b.D}x${item.b.B}`;
       const prev = byDim.get(dk);
-      const better = !prev || (Number(item.ver) - Number(prev.ver) || (item.b.C0 - prev.b.C0) || prev.b.model.localeCompare(item.b.model)) > 0;
+      const better = !prev
+        || (item.supplyTier !== prev.supplyTier ? item.supplyTier < prev.supplyTier
+          : ((Number(item.ver) - Number(prev.ver)) || (item.b.C0 - prev.b.C0) || prev.b.model.localeCompare(item.b.model)) > 0);
       if (better) byDim.set(dk, item);
     }
-    const uniqAll = [...byDim.values()];
+    const qualifying = [...byDim.values()];
+    if (!qualifying.length) return [];
 
-    const qualifying = uniqAll.filter(x => x.lim.extOk);
-    if (qualifying.length) {
-      const picked = [], seenId = new Set();
-      const pushUniq = item => {
-        if (!item) return;
-        const id = bearingId(item.b);
-        if (seenId.has(id)) return;
-        seenId.add(id);
-        picked.push(item);
-      };
-      // 명시적 선호 베어링이 있으면 맨 앞
-      if (opt.bearing) {
-        const t = String(opt.bearing).trim().toUpperCase().replace(/\s+/g, ' ');
-        const pref = qualifying.find(x => bearingName(x.b).toUpperCase() === t || String(x.b.model).toUpperCase() === t);
-        if (pref) pushUniq({ ...pref, sizeRole: 'standard' });
-      }
-      // 수급 우선순위 1→2→3→4→5→6 순서대로 각 순위 안에서 규칙 C (최소·중간·최대 외경) 적용
-      for (let tier = 1; tier <= 6; tier++) {
-        const tierList = qualifying.filter(x => x.supplyTier === tier).sort((x, y) => {
-          const xSlim = (x.b.d / x.lim.dp) >= 0.78, ySlim = (y.b.d / y.lim.dp) >= 0.78;
-          return (x.b.D - y.b.D) || (Number(ySlim) - Number(xSlim)) || (x.b.B - y.b.B) || (y.b.C0 - x.b.C0) || bearingId(x.b).localeCompare(bearingId(y.b));
-        });
-        if (!tierList.length) continue;
-        const byOD = [];
-        const seenOD = new Set();
-        for (const q of tierList) {
-          if (seenOD.has(q.b.D)) continue;
-          seenOD.add(q.b.D);
-          byOD.push(q);
-        }
-        const minEntry = { ...byOD[0], sizeRole: 'light' };
-        const maxEntry = { ...byOD[byOD.length - 1], sizeRole: 'high' };
-        const targetMidD = (minEntry.b.D + maxEntry.b.D) / 2;
-        const midCands = byOD.filter(x => x.b.D > minEntry.b.D && x.b.D < maxEntry.b.D);
-        const midPick = midCands.length
-          ? midCands.slice().sort((a, b) => Math.abs(a.b.D - targetMidD) - Math.abs(b.b.D - targetMidD) || a.b.B - b.b.B || bearingId(a.b).localeCompare(bearingId(b.b)))[0]
-          : null;
-        const midEntry = midPick ? { ...midPick, sizeRole: 'standard' } : null;
-        pushUniq(minEntry);
-        pushUniq(midEntry);
-        pushUniq(maxEntry);
-        // 장착 불가 대비 해당 순위 여분 1종 추가
-        for (const q of byOD) {
-          if (picked.filter(p => p.supplyTier === tier).length >= 4) break;
-          pushUniq({ ...q, sizeRole: 'extra' });
-        }
-      }
-      return picked;
+    const picked = [], seenId = new Set();
+    const pushUniq = item => {
+      if (!item) return;
+      const id = bearingId(item.b);
+      if (seenId.has(id)) return;
+      seenId.add(id);
+      picked.push(item);
+    };
+    // 명시적 선호 베어링이 있으면 맨 앞
+    if (opt.bearing) {
+      const t = String(opt.bearing).trim().toUpperCase().replace(/\s+/g, ' ');
+      const pref = qualifying.find(x => bearingName(x.b).toUpperCase() === t || String(x.b.model).toUpperCase() === t);
+      if (pref) pushUniq({ ...pref, sizeRole: 'standard' });
     }
-
-    // 충족 베어링 없음 → 수급 순위 우선 + s0Ext 최대 → C0 최대 순으로 반환
-    const maxB = Math.max(5, opt.maxBearings || RULE.maxBearings);
-    return uniqAll.sort((x, y) => (x.supplyTier - y.supplyTier) || (y.lim.s0Ext - x.lim.s0Ext) || (y.b.C0 - x.b.C0) || (x.b.B - y.b.B) || bearingId(x.b).localeCompare(bearingId(y.b)))
-      .slice(0, maxB)
-      .map((x, idx) => ({ ...x, sizeRole: idx === 0 ? 'light' : idx === 1 ? 'standard' : 'high' }));
+    // 수급 우선순위 1→2→3→4→5 순서대로 각 순위 안에서 규칙 C (최소·중간·최대 외경) 적용
+    for (let tier = 1; tier <= 5; tier++) {
+      const tierList = qualifying.filter(x => x.supplyTier === tier).sort((x, y) => {
+        const xSlim = (x.b.d / x.lim.dp) >= 0.78, ySlim = (y.b.d / y.lim.dp) >= 0.78;
+        return (x.b.D - y.b.D) || (Number(ySlim) - Number(xSlim)) || (x.b.B - y.b.B) || (y.b.C0 - x.b.C0) || bearingId(x.b).localeCompare(bearingId(y.b));
+      });
+      if (!tierList.length) continue;
+      const byOD = [];
+      const seenOD = new Set();
+      for (const q of tierList) {
+        if (seenOD.has(q.b.D)) continue;
+        seenOD.add(q.b.D);
+        byOD.push(q);
+      }
+      const minEntry = { ...byOD[0], sizeRole: 'light' };
+      const maxEntry = { ...byOD[byOD.length - 1], sizeRole: 'high' };
+      const targetMidD = (minEntry.b.D + maxEntry.b.D) / 2;
+      const midCands = byOD.filter(x => x.b.D > minEntry.b.D && x.b.D < maxEntry.b.D);
+      const midPick = midCands.length
+        ? midCands.slice().sort((a, b) => Math.abs(a.b.D - targetMidD) - Math.abs(b.b.D - targetMidD) || a.b.B - b.b.B || bearingId(a.b).localeCompare(bearingId(b.b)))[0]
+        : null;
+      const midEntry = midPick ? { ...midPick, sizeRole: 'standard' } : null;
+      pushUniq(minEntry);
+      pushUniq(midEntry);
+      pushUniq(maxEntry);
+      // 장착 불가 대비 해당 순위 여분 1종 추가
+      for (const q of byOD) {
+        if (picked.filter(p => p.supplyTier === tier).length >= 4) break;
+        pushUniq({ ...q, sizeRole: 'extra' });
+      }
+    }
+    return picked;
   }
 
   // ---- Stage 2 & 3 기하 헬퍼
@@ -1296,6 +1295,25 @@
       }
     }
 
+    // 단별 정격 강도만으로 잡은 치폭이 수명에 모자라면 유성 3개 후보의 약한 단에 남은 축방향 공간을 쓴다.
+    if (cand.stages.every(s => s.n === 3)) {
+      const lifeKey = 'verdict:부하 스펙트럼 수명 (기어)';
+      const ratingKey = 'verdict:정격 토크 · 목표 수명 (기어)';
+      for (let it = 0; it < RULE.maxBalanceIters && !best.fullyFeasible; it++) {
+        const { gov, minLife } = best.R.spectrum;
+        if (!gov || !best.failKeys.has(lifeKey) || best.fails.some(f => f.key !== lifeKey && f.key !== ratingKey)) break;
+        const weak = gov.stage - 1;
+        const headroom = spec.H > 0 ? f05(spec.H + 0.05 - best.H) : RULE.whatIfWidthDelta;
+        const nb = bs.slice();
+        nb[weak] = clampB(cand.stages[weak], bs[weak] + Math.min(RULE.whatIfWidthDelta, headroom));
+        if (nb[weak] <= bs[weak]) break;
+        const alt = await buildEval(nb, curOpts);
+        if (!alt.ok || !sameTeethAndRatio(best, alt) || !noRegression(best, alt) || !(alt.R.spectrum.minLife > minLife)) break;
+        best = alt;
+        bs = nb;
+      }
+    }
+
     // 3) 단계 22 재검토 (최대 maxReworkIters회): 미충족 후보(실현가능권 cap ≥ 0.55·Ttarget)에 대해 전위 최적화 → 5급 → 침탄(외치, m>0.4)
     let reworkCount = 0;
     const canImprove = () => !best.fullyFeasible && best.cap >= Ttarget * 0.55;
@@ -1516,8 +1534,11 @@
     if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
     if (a.failCount !== b.failCount) return a.failCount - b.failCount;
     if (a.mountPending !== b.mountPending) return Number(a.mountPending) - Number(b.mountPending);
-    if (a.fullyFeasible && b.fullyFeasible && Boolean(a.shiftApplied) !== Boolean(b.shiftApplied)) {
-      return Number(Boolean(a.shiftApplied)) - Number(Boolean(b.shiftApplied));
+    if (a.fullyFeasible && b.fullyFeasible) {
+      const shiftDiff = Number(Boolean(a.shiftApplied)) - Number(Boolean(b.shiftApplied));
+      if (shiftDiff) return shiftDiff;
+      const threeDiff = Number(b.stages.every(s => s.n === 3)) - Number(a.stages.every(s => s.n === 3));
+      if (threeDiff) return threeDiff;
     }
     const mtDiff = (a.modTier || 9) - (b.modTier || 9);
     if (mtDiff !== 0) return mtDiff;
@@ -1573,7 +1594,13 @@
     const bestByGear = new Map();
     for (const r of rows) {
       const prev = bestByGear.get(r.gearKey);
-      if (!prev || cmpStandard(r, prev) < 0) bestByGear.set(r.gearKey, r);
+      if (!prev) { bestByGear.set(r.gearKey, r); continue; }
+      // R-T26: 충족 여부 최우선 → 상위 수급 순위(작은 supplyTier) 보존 → 표준 비교기 (하위 순위가 상위 충족안을 대체 금지)
+      const better =
+        (r.fullyFeasible !== prev.fullyFeasible) ? r.fullyFeasible
+          : ((r.supplyTier || 6) !== (prev.supplyTier || 6)) ? ((r.supplyTier || 6) < (prev.supplyTier || 6))
+            : (cmpStandard(r, prev) < 0);
+      if (better) bestByGear.set(r.gearKey, r);
     }
     return [...bestByGear.values()];
   }
@@ -1581,15 +1608,43 @@
   function pickRepresentativeTop(distinctRows, topN) {
     const used = new Set();
     const feas = distinctRows.filter(r => r.fullyFeasible);
-    let primaryPool = feas.length ? feas : distinctRows;
 
-    // T26: 최상위 수급 순위 시리즈 안에서 먼저 규칙 C(경량/표준/고토크) 적용
+    // R-T26: 상위 수급 순위 충족안을 먼저 보존하고, 빈 슬롯(3안 미만)만 하위 순위에서 채움
+    let primaryPool = distinctRows;
     if (feas.length) {
-      const bestTier = Math.min(...feas.map(r => r.supplyTier || 6));
-      const bestTierFeas = feas.filter(r => (r.supplyTier || 6) === bestTier);
-      if (bestTierFeas.length >= RULE.topMin) {
-        primaryPool = bestTierFeas;
+      const tierLocked = [];
+      const lockedKeys = new Set();
+      for (let tier = 1; tier <= 6; tier++) {
+        const tierFeas = feas.filter(r => (r.supplyTier || 6) === tier);
+        if (!tierFeas.length) continue;
+        if (tierLocked.length === 0 && tierFeas.length >= RULE.topMin) {
+          primaryPool = tierFeas;
+          break;
+        }
+        const need = RULE.topMin - tierLocked.length;
+        if (need <= 0) break;
+        if (tierFeas.length <= need) {
+          for (const r of tierFeas) {
+            if (!lockedKeys.has(r.gearKey)) { lockedKeys.add(r.gearKey); tierLocked.push(r); }
+          }
+        } else {
+          // 빈 슬롯(need=1 또는 2)을 해당 순위에서 규칙 C 축(경량·고토크·표준)으로 보충
+          const cands = tierFeas.filter(r => !lockedKeys.has(r.gearKey));
+          const addOne = item => { if (item && !lockedKeys.has(item.gearKey) && tierLocked.length < RULE.topMin) { lockedKeys.add(item.gearKey); tierLocked.push(item); } };
+          if (need === 2) {
+            addOne(cands.slice().sort(cmpLightweight)[0]);
+            addOne(cands.filter(r => !lockedKeys.has(r.gearKey)).sort(cmpHighTorque)[0]);
+            addOne(cands.filter(r => !lockedKeys.has(r.gearKey)).sort(cmpStandard)[0]);
+          } else {
+            addOne(cands.slice().sort(cmpStandard)[0]);
+          }
+        }
+        if (tierLocked.length >= RULE.topMin) {
+          primaryPool = tierLocked;
+          break;
+        }
       }
+      if (primaryPool === distinctRows) primaryPool = tierLocked.length ? tierLocked : feas;
     }
 
     // 규칙 C (장착·외력 통과 실제 최소/중간/최대 외경 기준):
@@ -1624,7 +1679,14 @@
     }
 
     const chosen = [];
-    if (pickStd) chosen.push({ ...pickStd, role: '표준 균형 (n=3 우선)' });
+    if (pickStd) {
+      const counts = pickStd.stages.map(s => s.n);
+      const countText = counts.every(n => n === counts[0]) ? `n=${counts[0]}` : `단별 n=${counts.join('/')}`;
+      const sameODThree = distinctRows.filter(r => Math.abs(r.OD - pickStd.OD) <= 0.05 && r.stages.every(s => s.n === 3));
+      const fallback = pickStd.fullyFeasible && counts.some(n => n !== 3) &&
+        sameODThree.length > 0 && sameODThree.every(r => !r.fullyFeasible) ? ': 동일 외경 n=3 미달' : '';
+      chosen.push({ ...pickStd, role: `표준 균형 (${countText}${fallback})` });
+    }
     if (pickLight) chosen.push({ ...pickLight, role: '저관성·고효율·경량' });
     if (pickHigh) chosen.push({ ...pickHigh, role: '고토크·고강성' });
 
@@ -1762,9 +1824,9 @@
         recommendations: [],
         coverage: {
           targetMin: RULE.topMin, foundCount: 0, satisfied: false,
-          constraints: [`OD≤${spec.OD}`, `H≤${spec.H}`, `hollow=${spec.hollow}`],
-          failReasons: ['외경·길이·중공 조건에 맞는 크로스롤러 베어링이 카탈로그에 없음'],
-          relaxations: ['최대 외경·길이 완화 또는 중공 지름 축소'],
+          constraints: [`OD<${spec.OD}`, `H≤${spec.H}`, `hollow=${spec.hollow}`, '베어링 수급 1~5순위'],
+          failReasons: ['수급 우선순위(1~5순위: THK RA·RAU, IKO CRBS…8·CRBS…V·CRBT) 내 외경(D < 최대외경)·길이·중공·외력 조건을 충족하는 크로스롤러 베어링이 없음'],
+          relaxations: ['최대 외경(Ø) 확대, 길이 완화, 중공 지름 축소, 또는 전문가 모드에서 목록 외 베어링 수동 지정'],
         },
         ms: Date.now() - t0,
       };
@@ -2009,6 +2071,8 @@
     buildModTierStages,
     bearingSupplyTier,
     bearingSupplyLabel,
+    dedupeByGearCombo,
+    pickRepresentativeTop,
     isVerifiedBearing,
     bearingStiffness,
     evaluateBearingLimits,

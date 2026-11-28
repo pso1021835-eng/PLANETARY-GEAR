@@ -76,6 +76,21 @@ async function checkGearSpecs(page, count, sharing) {
     // 2) 자동 추천 3안 카드 생성 및 3D 캔버스 + T20 출력 크로스롤러 베어링(캐리어 보스 단 안착) 확인
     await page.waitForSelector('[data-sp-pick="2"]', { timeout: 25000 });
     await page.waitForSelector('#spViewer canvas', { timeout: 15000 });
+    const standard = await page.evaluate(() => {
+      const { recs } = window.PGDSimpleUI.state();
+      const { D, H, fullyFeasible } = recs[0];
+      const assessment = window.PGD.analyze(structuredClone(D));
+      return {
+        ODs: recs.map(rec => rec.OD), H, fullyFeasible,
+        gears: D.stages.map(s => [s.s, s.p, s.r, s.m, s.n]),
+        cap: assessment.reducerCap, rated: D.req.Trated, lifeOK: assessment.spectrum.minLife >= D.req.lifeH,
+      };
+    });
+    assert.deepEqual(standard.ODs, [76, 66, 86], 'T26 1순위 THK RA 표준/경량/고토크 외경 분산 유지 (모두 D < 90)');
+    assert.ok(standard.gears.every(g => g[4] === 3), `표준안 두 단 모두 유성 3개 우선: ${JSON.stringify(standard.gears)}`);
+    assert.equal(standard.rated, 20);
+    assert.ok(standard.fullyFeasible && standard.H <= 55.05 && standard.cap >= 20 && standard.lifeOK, '유성 3개가 길이·정격·수명 요구 충족');
+    assert.equal(await page.locator('[data-sp-pick="0"] .sp-role').textContent(), '표준 균형 (n=3)');
     const brg3d = await page.evaluate(() => {
       const v = window.PGDSimpleUI.state().view3d;
       const lbl = (document.querySelector('[data-sp-brg-label]')?.textContent || '').trim();
@@ -106,7 +121,7 @@ async function checkGearSpecs(page, count, sharing) {
       chip: (document.querySelector('#vchip')?.textContent || '').trim(),
     }));
     assert.equal(check.cardMargin, check.sumMargin, '카드와 요약 여유율 통일');
-    assert.match(check.cardFs, /(?:RA|RAU|CRB|RB|RE|RU).*\((?:베어링 [1-5]순위|수급 확인 필요)\).*fs .*\/ /, `카드 베어링 형번 + 수급 순위 + 정격/비상 fs 표기: ${check.cardFs}`);
+    assert.match(check.cardFs, /(?:RA|RAU|CRB).*\(베어링 [1-5]순위\).*fs .*\/ /, `카드 베어링 형번 + 수급 순위(1~5) + 정격/비상 fs 표기: ${check.cardFs}`);
     assert.match(check.cardTier, /모듈 [123]순위/, '카드 모듈 우선순위 표기');
     assert.match(check.sumTier, /모듈 [123]순위/, '요약 모듈 우선순위 표기');
     assert.ok(check.sumReq.includes('/ 20.0 N·m'), `요약 요구 정격 = 의뢰값 20.0 N·m: ${check.sumReq}`);

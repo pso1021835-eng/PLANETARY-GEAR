@@ -47,7 +47,7 @@
 
   const capOf = r => r.cap ?? r.reducerCap ?? 0;
   const massGOf = r => Math.round((r.mass ?? 0) * 1000);
-  const roleOf = (r, i) => r.role || ['표준 균형 (n=3 우선)', '저관성·고효율·경량', '고토크·고강성'][i] || `추천 ${i + 1}안`;
+  const roleOf = (r, i) => r.role || ['표준 균형', '저관성·고효율·경량', '고토크·고강성'][i] || `추천 ${i + 1}안`;
   const failOf = r => r.fullyFeasible ? 0 : (r.failCount ?? 1);
   const modeOf = r => ({ one: '1단', shared: '2단 공유', sep: '2단 분리' }[r.type] || '');
   const brgFsOf = r => {
@@ -97,7 +97,7 @@
       const modLbl = r.modTierLabel || (r.modTier ? `모듈 ${r.modTier}순위` : '');
       const modStr = (r.stages || []).map(s => `m${s.m}`).join('+');
       const brgModel = r.bearing?.model || r.D?.outBearing?.name || '—';
-      const supplyTag = r.supplyLabel || (r.supplyTier >= 1 && r.supplyTier <= 5 ? `베어링 ${r.supplyTier}순위` : '수급 확인 필요');
+      const supplyTag = r.supplyLabel || (r.supplyTier >= 1 && r.supplyTier <= 5 ? `베어링 ${r.supplyTier}순위` : '목록 외');
       const shiftTag = r.shiftApplied ? ' · 전위 적용' : '';
       return `<article class="sp-opt ${i === S.pick ? 'sel' : ''}" data-sp-pick="${i}" tabindex="0" role="button" aria-pressed="${i === S.pick}">
         <div class="sp-opt-top"><span class="sp-role">${esc(roleOf(r, i))}</span><span class="sp-light ${cls}"><i></i>${esc(lbl)}</span></div>
@@ -109,13 +109,13 @@
           <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}${shiftTag}</b></div>
         </div>
       </article>`;
-    }).join('') : `<div class="sp-empty note">${S.busy ? esc(S.prog || '추천 제원을 계산하고 있습니다…') : '요구 조건 5항목을 입력하고 [추천 제원 찾기]를 누르면 최적 3안이 표시됩니다.'}</div>`;
+    }).join('') : `<div class="sp-empty note">${S.busy ? esc(S.prog || '추천 제원을 계산하고 있습니다…') : esc(S.msg || '요구 조건 5항목을 입력하고 [추천 제원 찾기]를 누르면 최적 3안이 표시됩니다.')}</div>`;
 
     const sel = S.recs[S.pick];
     let sumHTML = '<p class="note">위에서 추천안을 선택하면 3D 형상과 판정 요약이 표시됩니다.</p>';
     if (sel) {
       const cap = capOf(sel), fails = failOf(sel), ok = fails === 0, m = marginPctOf(sel, reqT), fs = brgFsOf(sel), fsE = brgEmergFsOf(sel), m0 = brgM0Of(sel);
-      const selSupply = sel.supplyLabel || (sel.supplyTier >= 1 && sel.supplyTier <= 5 ? `베어링 ${sel.supplyTier}순위` : '수급 확인 필요');
+      const selSupply = sel.supplyLabel || (sel.supplyTier >= 1 && sel.supplyTier <= 5 ? `베어링 ${sel.supplyTier}순위` : '목록 외');
       sumHTML = `
         <div>
           <div class="sp-sum-head">
@@ -213,12 +213,19 @@
       S.busy = false; S.prog = ''; S.worker = null;
       S.recs = (res?.recommendations || []).slice(0, 3);
       S.pick = 0;
-      if (S.recs[0]) hooks.applySilent(applyReqToDesign(S.recs[0]));
+      if (S.recs[0]) {
+        S.msg = '';
+        hooks.applySilent(applyReqToDesign(S.recs[0]));
+      } else {
+        const why = res?.coverage?.failReasons?.[0] || '충족 베어링 없음';
+        const fix = res?.coverage?.relaxations?.length ? `개선안: ${res.coverage.relaxations.join(' · ')}` : '';
+        S.msg = [why, fix].filter(Boolean).join(' — ');
+      }
       hooks.render();
     };
     if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
       try {
-        const w = new Worker('recommend-worker.js?v=t26-1');
+        const w = new Worker('recommend-worker.js?v=t26-2');
         S.worker = w;
         w.onmessage = ({ data }) => {
           if (data.progress) {

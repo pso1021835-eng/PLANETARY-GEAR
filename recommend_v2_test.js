@@ -151,14 +151,18 @@ async function main() {
     console.log(`4) GC-01 strict(none) & Q3-A relaxed(±1%): PASS (strict=0, relaxed=${relaxRes.recommendations.length}, feasible=${relaxRes.coverage.foundCount}, ${relaxRes.ms}ms)`);
   }
 
-  // 5) GC-02 (i=20, 2단 분리 정수비 4×5) 성능 ≤4초 & What-if 재판정
+  // 5) GC-02 (i=20, 2단 분리 정수비 4×5): OD=62는 1~5순위 수명 충족 베어링 부재 → none+개선안, OD=70(RA5008 Ø66<70) 성능 ≤4초 & What-if 재판정
   {
     const base2 = makeBase({
       Trated: 28, Tpeak: 70, Temerg: 95, rpm: 3500, lifeH: 8000, ratio: 20, Dmax: 62, Lmax: 32,
       ext: { Fr: 88.40, Fa: 92.40, M: 21.00 },
       duty: [{ torque: 100, time: 20, rpm: 0, mode: 'rated' }, { torque: 60, time: 35, rpm: 0, mode: 'rated' }, { torque: 30, time: 30, rpm: 0, mode: 'rated' }, { torque: 70, time: 15, rpm: 0, mode: 'stop' }],
     }, 2, false);
-    const res2 = await V2.run(base2, { ratio: 20, OD: 62, H: 32, mods: [0.4, 0.5, 0.6, 0.7], betas: [0, 12] }, ENV);
+    const res2Tight = await V2.run(base2, { ratio: 20, OD: 62, H: 32, mods: [0.4, 0.5, 0.6, 0.7], betas: [0, 12] }, ENV);
+    assert.equal(res2Tight.status, 'none', 'GC-02 OD=62: 1~5순위 L10/fs 충족 베어링 부재 시 none 반환');
+    assert.ok(res2Tight.coverage.relaxations.some(s => /외경/.test(s)), 'GC-02 OD=62: 외경 확대 개선안 제시');
+
+    const res2 = await V2.run(base2, { ratio: 20, OD: 70, H: 32, mods: [0.4, 0.5, 0.6, 0.7], betas: [0, 12] }, ENV);
     assert.ok(res2.ms <= 4000, `GC-02 실행시간 ≤4000ms 목표, 실제 ${res2.ms}ms`);
     assert.ok(res2.recommendations.length > 0, 'GC-02 정수비(4×5 등) 후보 도출');
     for (const r of res2.recommendations) {
@@ -170,7 +174,7 @@ async function main() {
         }
       }
     }
-    console.log(`5) GC-02 (i=20 integer 4x5 + What-if + ≤4s): PASS (found=${res2.coverage.foundCount}, top=${res2.recommendations.length}, ${res2.ms}ms)`);
+    console.log(`5) GC-02 (OD62 none+relax, OD70 i=20 integer 4x5 + What-if + ≤4s): PASS (found=${res2.coverage.foundCount}, top=${res2.recommendations.length}, ${res2.ms}ms)`);
   }
 
   // 6) GC-03 (i=6, 1단 QDD 정수비) & 기존 GC-01/02/03 JSON 장착 상태(input/fail) 판별 회귀
@@ -328,9 +332,9 @@ async function main() {
     assert.equal(V2.bearingSupplyTier({ maker: 'THK', series: 'RB', model: 'RB5013' }), 6);
     assert.equal(V2.bearingSupplyLabel(1), '베어링 1순위');
     assert.equal(V2.bearingSupplyLabel(5), '베어링 5순위');
-    assert.equal(V2.bearingSupplyLabel(6), '수급 확인 필요');
+    assert.equal(V2.bearingSupplyLabel(6), '목록 외 (수동)');
 
-    // T22b+T26: 의뢰 20 / 피크 40 / 비상 60 / i=16 / Ø90 / H55 → 최상위 1순위 THK RA (RA5008 Ø66 / RA6008 Ø76 / RA7008 Ø86) 3안 외경 분산
+    // T22b+T26: 의뢰 20 / 피크 40 / 비상 60 / i=16 / Ø90 / H55 → 최상위 1순위 THK RA (RA5008 Ø66 / RA6008 Ø76 / RA7008 Ø86, 모두 D < 90)
     const baseT1 = makeBase({
       Trated: 20, Tpeak: 40, Temerg: 60, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
       ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
@@ -338,8 +342,8 @@ async function main() {
     const rT1 = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
     assert.equal(rT1.status, 'ok', 'T26+T22b 3안 탐색 충족');
     const [recStd, recLight, recHigh] = rT1.recommendations.slice(0, 3);
-    assert.ok(rT1.recommendations.slice(0, 3).every(r => r.supplyTier === 1 && r.supplyLabel === '베어링 1순위' && /^RA\d/.test(r.bearing.model)),
-      `T26: Ø90×55 3안 모두 1순위 THK RA 우선 (${rT1.recommendations.slice(0,3).map(r=>r.bearing.model).join(', ')})`);
+    assert.ok(rT1.recommendations.slice(0, 3).every(r => r.supplyTier === 1 && r.supplyLabel === '베어링 1순위' && /^RA\d/.test(r.bearing.model) && r.bearing.D < 90),
+      `T26: Ø90×55 3안 모두 1순위 THK RA 우선 & D < 90 (${rT1.recommendations.slice(0,3).map(r=>`${r.bearing.model}(D${r.bearing.D})`).join(', ')})`);
     assert.ok(recLight.OD < recStd.OD && recStd.OD < recHigh.OD,
       `T22b 규칙 C: 3안 외경 분산 필수 (경량 ${recLight.OD} < 표준 ${recStd.OD} < 고토크 ${recHigh.OD})`);
     assert.ok(recHigh.OD >= 81, `T22b: 고토크안 외경 ≥ Ø81(90% of 90), 실제 Ø${recHigh.OD}`);
@@ -351,26 +355,58 @@ async function main() {
     const rT1b = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [1.0, 0.7, 0.8, 0.5, 0.6, 0.4], betas: [12, 0] }, ENV);
     assert.equal(JSON.stringify(V2.toDeterministicSnapshot(rT1b)), JSON.stringify(V2.toDeterministicSnapshot(rT1)), '모듈 입력 순서 무관 결정성 유지');
 
-    // T26 폴백 검증: 1순위 THK RA가 외경 Ø62 이하에 없으므로 2순위 THK RAU로 자동 폴백
-    const base62 = makeBase({
-      Trated: 20, Tpeak: 40, Temerg: 60, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 62, Lmax: 55,
+    // T26 엄격 미만(D < Dmax) 검증: Dmax=66이면 D=66인 RA5008 제외 → 2순위 THK RAU(D=61 < 66) 자동 폴백
+    const base66 = makeBase({
+      Trated: 20, Tpeak: 40, Temerg: 60, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 66, Lmax: 55,
       ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
     }, 2, false);
-    const r62 = await V2.run(base62, { ratio: 16, OD: 62, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
-    assert.ok(r62.recommendations.length > 0 && r62.recommendations[0].supplyTier === 2 && /^RAU/.test(r62.recommendations[0].bearing.model),
-      `T26 폴백: Ø62 이하 1순위 RA 부재 시 2순위 THK RAU 선택 (실제 ${r62.recommendations[0]?.bearing?.model})`);
+    const r66 = await V2.run(base66, { ratio: 16, OD: 66, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
+    assert.ok(r66.recommendations.length > 0 && r66.recommendations[0].supplyTier === 2 && r66.recommendations[0].bearing.D < 66,
+      `T26 엄격 미만: Dmax=66에서 D=66 RA5008 제외 후 2순위 THK RAU(D<66) 선택 (실제 ${r66.recommendations[0]?.bearing?.model} D=${r66.recommendations[0]?.bearing?.D})`);
 
-    // R-T22 차단 3 회귀 (단일 순위 6순위 풀에서): 20/40/60 N·m · Ø80×55 → 박형 필터로 Ø80 제외 금지, 실제 최대 외경 Ø80 선별
+    // T26 목록 외 시리즈 제외 검증: 1~5순위 외 시리즈만 있는 풀에서는 자동 탐색 status='none' + 개선안 제시 (전문가 수동 lockBearing은 허용)
     const tier6Only = { ...ENV, bearings: ENV.bearings.filter(b => V2.bearingSupplyTier(b) === 6) };
     const base80 = makeBase({
       Trated: 20, Tpeak: 40, Temerg: 60, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 80, Lmax: 55,
       ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
     }, 2, false);
-    const r80 = await V2.run(base80, { ratio: 16, OD: 80, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, tier6Only);
-    assert.equal(r80.status, 'ok', 'Ø80×55 3안 탐색 충족');
-    const [std80, light80, high80] = r80.recommendations.slice(0, 3);
-    assert.ok(high80.OD >= 79.5, `R-T22 차단 3: Ø80×55 고토크안은 실제 최대 외경 Ø80 선별 (실제 Ø${high80.OD}, ${high80.bearing.model})`);
-    assert.ok(r80.recommendations.slice(0, 3).every(r => r.supplyLabel === '수급 확인 필요'), '6순위 그 외 베어링은 "수급 확인 필요" 표기');
+    const rNone = await V2.run(base80, { ratio: 16, OD: 80, H: 55, mods: [0.4, 0.5, 0.6], betas: [0, 12] }, tier6Only);
+    assert.equal(rNone.status, 'none', '목록 외 시리즈만 존재 시 자동 탐색 후보 완전 제외(status=none)');
+    assert.equal(rNone.recommendations.length, 0);
+    assert.ok(rNone.coverage.relaxations.some(s => /외경/.test(s)), '충족 베어링 없음 시 외경 완화 등 개선안 제시');
+    const rManual = await V2.run(base80, { ratio: 16, OD: 80, H: 55, bearing: 'IKO CRBHV5013A', lockBearing: true, mods: [0.4, 0.6], betas: [0, 12] }, tier6Only);
+    assert.ok(rManual.recommendations.length > 0 && rManual.recommendations[0].bearing.model === 'CRBHV5013A', '전문가 수동 지정(lockBearing)은 목록 외 베어링 유지');
+
+    // R-T26 회귀 1: 1순위 충족안 1개(Ø76) + 2순위 충족안 3개(Ø51/61/76, 더 높은 cap) → 1순위 충족안 반드시 보존(빈 슬롯 2개만 2순위)
+    const mkRow = (id, supplyTier, OD, cap, gearKey = id) => ({
+      gearKey, canonicalKey: id, fullyFeasible: true, failCount: 0, mountPending: false,
+      supplyTier, shiftApplied: false, modTier: 1, OD, mass: OD / 100, cap, balance: 0.9,
+      stages: [{ n: 3 }, { n: 3 }], dynamics: { J_eq: OD * 1e-6, eta1: 0.95, stiffnessOut: OD },
+    });
+    const mix1 = [
+      mkRow('t1-76', 1, 76, 20.5, 'g-t1-76'),
+      mkRow('t2-51', 2, 51, 21.0, 'g-t2-51'),
+      mkRow('t2-61', 2, 61, 22.0, 'g-t2-61'),
+      mkRow('t2-76', 2, 76, 35.0, 'g-t2-76'),
+    ];
+    const pickedMix1 = V2.pickRepresentativeTop(mix1, 3);
+    assert.equal(pickedMix1.length, 3);
+    assert.ok(pickedMix1.some(r => r.canonicalKey === 't1-76' && r.supplyTier === 1),
+      `R-T26: 1순위 충족안 1개가 2순위 3안에 밀려 사라지면 안 됨 (${pickedMix1.map(r => r.canonicalKey).join(', ')})`);
+
+    // R-T26 회귀 2: 1순위 충족안 2개 + 2순위 3개 → 1순위 2개 모두 보존 + 빈 슬롯 1개만 2순위
+    const mix2 = [mkRow('t1-66', 1, 66, 20.1, 'g-t1-66'), ...mix1];
+    const pickedMix2 = V2.pickRepresentativeTop(mix2, 3);
+    assert.equal(pickedMix2.filter(r => r.supplyTier === 1).length, 2,
+      `R-T26: 1순위 충족안 2개 모두 보존 (${pickedMix2.map(r => r.canonicalKey).join(', ')})`);
+
+    // R-T26 회귀 3: 동일 기어 조합 중복 제거에서 2순위 높은 cap이 1순위 충족안을 대체 금지
+    const duped = V2.dedupeByGearCombo([
+      mkRow('t2-same', 2, 76, 40.0, 'same-gear'),
+      mkRow('t1-same', 1, 76, 21.0, 'same-gear'),
+    ]);
+    assert.equal(duped.length, 1);
+    assert.equal(duped[0].canonicalKey, 't1-same', 'R-T26: 동일 기어 조합 중복 제거 시 상위 수급 순위 충족안 보존');
 
     // 전문가 명시 피크/비상 배율 유지 확인 (예: 피크 55, 비상 85 입력 시 2×/3×로 덮어쓰지 않음)
     const limCustom = V2.evaluateBearingLimits(ENV.bearings.find(b => b.model === 'CRBT505A'), {
