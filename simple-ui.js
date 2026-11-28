@@ -31,7 +31,7 @@
     D.config.stages = 2;
     D.config.sharedRing = false;
     D.stages = [JSON.parse(JSON.stringify(D.stages[0])), JSON.parse(JSON.stringify(D.stages[0]))];
-    D.stages.forEach(s => { s.grade = 5; });
+    D.stages.forEach(s => { s.grade = 6; }); // 사용자 2026-11-28: 기본 ISO 6급(5급 효과는 리포트에 별도 표기)
     D.materials = [...D.materials.slice(0, 3), ...D.materials.slice(0, 3)];
     const T = Math.max(0.5, +S.input.Trated || 20);
     D.req.Trated = T;
@@ -41,11 +41,12 @@
     D.req.ratio = Math.max(2, +S.input.ratio || 16);
     D.req.Dmax = Math.max(20, +S.input.OD || 90);
     D.req.Lmax = Math.max(15, +S.input.H || 55);
-    D.req.lifeH = 5000;
+    D.req.lifeH = 20000; // 사용자 Q5: 정격 수명 기본 20,000 h
     D.req.rpm = 2000;
     D.req.ext = { Fr: 80, Fa: 30, M: 10 };
     D.req.duty = [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }];
     D.loads.kgMode = 'agma';
+    D.loads.KA = 1.25; // 사용자 Q1: 사용계수 KA 기본 1.25 (로봇 관절 충격)
     return D;
   }
 
@@ -144,6 +145,8 @@
             <div class="sp-kpi"><span>정격 fs · 비상 fs (M0 점검)</span><b data-sp-sum-fs>정격 ${fmtFs(fs)} · 비상 ${fmtFs(fsE)}${fin(m0) ? ` · M0 ${m0.toFixed(1)}` : ''}</b></div>
           </div>
           <p class="sp-gov note" data-sp-sum-tier>감속비 <b>${sel.ratio.toFixed(2)}:1</b> · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · <b>${massGOf(sel)}g</b> · 지배: <b>${esc(sel.gov || '—')}</b> · 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')} (${esc(selSupply)})</b>${sel.modTierLabel ? ` · <b>${esc(sel.modTierLabel)}</b> (${esc((sel.stages || []).map(s => 'm' + s.m).join('+'))})` : ''}${sel.shiftApplied ? ' · <b>전위 적용</b>' : ''}</p>
+          ${sel.grade5 && Number.isFinite(sel.grade5.cap) ? `<p class="note" data-sp-grade5>ISO 5급 적용 시: 허용 정격 <b>${sel.grade5.cap.toFixed(1)} N·m</b> (${sel.grade5.capGainPct >= 0 ? '+' : ''}${(sel.grade5.capGainPct ?? 0).toFixed(1)}%) · 여유율 ${(sel.grade5.marginPct ?? 0) >= 0 ? '+' : ''}${(sel.grade5.marginPct ?? 0).toFixed(1)}%</p>` : ''}
+          <p class="note" data-sp-basis>적용 기준(가정값): ISO 6급 · 사용계수 KA 1.25 · 정격 수명 20,000 h · 관절 외력 Fr 80 N · Fa 30 N · M 10 N·m (기본 표) · 피크·비상 정적 SF ≥ 1.2</p>
           ${S.msg ? `<p class="note good" id="spMsg">${esc(S.msg)}</p>` : ''}
         </div>
         <div class="sp-actions">

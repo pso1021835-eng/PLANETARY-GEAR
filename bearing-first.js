@@ -9,7 +9,7 @@
   const RAD = Math.PI / 180, r05 = v => Math.round(v * 2) / 2;
   const fx = (x, d = 2) => Number.isFinite(+x) ? String(+(+x).toFixed(d)) : '—';
   const RULE = {
-    mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], beta: 12, n: 3, ratioTolPct: 1, grade: 5,
+    mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], beta: 12, n: 3, ratioTolPct: 1, grade: 6,
     s0: 1.0,             // 베어링 허용 모멘트를 정할 정적 안전율
     ringTeethBand: 2,    // 2단 링 잇수: 롤러 피치원 근처(−2잇)부터 링 외경이 베어링 외경 D에 닿을 때까지
     stageRatio: [3, 10], // 단 감속비 범위

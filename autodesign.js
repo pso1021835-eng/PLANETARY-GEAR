@@ -7,7 +7,7 @@
   const clone = o => JSON.parse(JSON.stringify(o));
   const fx = (x, d = 2) => Number.isFinite(+x) ? String(+(+x).toFixed(d)) : '—';
   const RULE = {
-    mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], beta: 12, planets: [3], ratioTolPct: 1, grade: 5, basis: 'iso',
+    mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], beta: 12, planets: [3], ratioTolPct: 1, grade: 6, basis: 'iso',
     pool: 6, prescreen: 24, iters: 12, info: ['5-10', '10-6'],   // 윤활 유막·발열: 윤활 사양과 운전률이 정해지지 않아 판정 정보로만 (§6)
     advisory: ['3-8', '5-4'],   // 권장 기준 (εβ ≥ 1, KHβ ≤ 2): 강도식에 이미 반영된 계수라 미달로 세지 않고 '권장 미충족'으로 보고
     mirror: ['3-6', '5-7', '5-8', '5-11', '10-1', '10-2'],   // 엔진 판정(verdict)과 같은 내용 — 중복 집계 방지

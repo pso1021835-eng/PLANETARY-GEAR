@@ -25,7 +25,8 @@
     mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0],   // 호브 가공 가능 모듈 (사용자 Q15)
     modTiers: [[0.4, 0.6], [0.5, 0.8], [0.7, 1.0]], // D009 모듈 우선순위: 1순위→2순위→3순위
     betas: [0, 12],                          // 스퍼 0° + 헬리컬 12° 교차 탐색 (사양 9)
-    grade: 5,                                // 사용자 확정(2026-11-28): 자동제원계산 전체 ISO 5급 기준 탐색
+    grade: 6,                                // 사용자 2026-11-28: 기본 ISO 6급 (5급은 추천안별 향상 포인트로만 표기)
+    autoGrade5: false,                       // 6급 미달 시 5급 자동 대체 금지 (5급 효과는 row.grade5로 별도 제시)                                // 사용자 확정(2026-11-28): 자동제원계산 전체 ISO 5급 기준 탐색
     planetPrimary: [3],                      // 유성 3개 최우선 (사양 13)
     planetExtended: [4, 5, 6],               // 토크·3안 부족 시 확장 (사양 14)
     stageRatio: [3, 10],                     // 단 감속비 범위 (AD-2)
@@ -1378,7 +1379,7 @@
 
     // 6급으로 강도 미달 시 5급(호브+이온질화 Q15 한계) 대안 비교
     const hasGearFail = () => best.fails.some(f => f.key.startsWith('verdict:') && !/베어링|핀/.test(f.key));
-    if (canImprove() && hasGearFail() && (curOpts.grade ?? best.D.stages[0].grade) > 5 && reworkCount < RULE.maxReworkIters) {
+    if (RULE.autoGrade5 && canImprove() && hasGearFail() && (curOpts.grade ?? best.D.stages[0].grade) > 5 && reworkCount < RULE.maxReworkIters) {
       reworkCount++;
       const o5 = { ...curOpts, grade: 5 };
       const alt = await buildEval(bs, o5);
@@ -1791,6 +1792,7 @@
       },
       evidence: r.evidence,
       whatIf: r.whatIf,
+      grade5: r.grade5 ? { cap: q4(r.grade5.cap), capGainPct: q4(r.grade5.capGainPct), marginPct: q4(r.grade5.marginPct), failCount: r.grade5.failCount } : null,
     });
     return {
       schema: 'pgd-rec-v2/1',
@@ -2038,6 +2040,18 @@
     const top = pickRepresentativeTop(allEvaluated, spec.topN);
     const missingRoles = recommendationRoles.filter(([roleId]) => !top.some(r => r.roleId === roleId))
       .map(([roleId, title]) => ({ roleId, title }));
+
+    // 사용자 2026-11-28: 기본 6급, 각 추천안에 '5급 적용 시 향상 포인트' 산출(허용 정격·여유율)
+    for (const row of top) {
+      await checkpoint();
+      if (row.D.stages.every(s => (s.grade ?? 6) <= 5)) { row.grade5 = null; continue; }
+      try {
+        const Dt = clone(row.D); Dt.stages.forEach(s => { s.grade = 5; });
+        const alt = evaluateDesign(Dt, spec, row.cand, Dt.stages.map(x => x.b), { ...row.opts, grade: 5, fastStageCap: true }, evalEnv);
+        const req = row.D.req.Trated || 0;
+        row.grade5 = alt && alt.ok ? { cap: alt.cap, capGainPct: row.cap > 0 ? (alt.cap / row.cap - 1) * 100 : null, marginPct: req > 0 ? (alt.cap / req - 1) * 100 : null, failCount: alt.failCount } : null;
+      } catch (_) { row.grade5 = null; }
+    }
 
     const used = new Map();
     // 최종 상위안의 단별 한계·근거·What-if 산출

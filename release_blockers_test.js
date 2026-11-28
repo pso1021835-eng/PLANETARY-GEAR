@@ -7,6 +7,8 @@ globalThis.PGDCarrier = require('./carrier-geometry.js');
 require('./viewer3d.js');
 require('./checks.js');
 const V2 = require('./recommend-v2.js');
+require('node:assert/strict').equal(V2.RULE.grade, 6, '기본 정밀도 ISO 6급');
+V2.RULE.grade = 5; // 이 테스트의 시나리오(모듈 순위·대표안 로직)는 5급 기준 수치로 작성됨
 const ENV = { E, C: globalThis.PGDChecks, PG: globalThis.PGD3D, bearings: globalThis.PGDBearings.crossRoller };
 
 // simple-ui.js buildBaseDesign 과 동일
@@ -143,9 +145,9 @@ const synthRow = (overrides) => ({
     const REC = require('./recommend.js');
     const AD = require('./autodesign.js');
     const BF = require('./bearing-first.js');
-    assert.equal(V2.RULE.grade, 5, 'recommend-v2 기본 등급 5급');
-    assert.equal(AD.RULE.grade, 5, 'autodesign 기본 등급 5급');
-    assert.equal(BF.RULE.grade, 5, 'bearing-first 기본 등급 5급');
+    // recommend-v2 기본 6급은 파일 상단에서 확인(시나리오용 5급 고정 전)
+    assert.equal(AD.RULE.grade, 6, 'autodesign 기본 등급 6급');
+    assert.equal(BF.RULE.grade, 6, 'bearing-first 기본 등급 6급');
     const base7 = base(15, 20, 66, 35);
     base7.stages.forEach(s => { s.grade = 7; });
     const res7 = await V2.run(base7, { ratio: 20, OD: 66, H: 35, hollow: null, mods: [0.4, 0.6], betas: [0, 12] }, ENV);

@@ -10,6 +10,8 @@ globalThis.PGDCarrier = require('./carrier-geometry.js');
 require('./viewer3d.js');
 require('./checks.js');
 const V2 = require('./recommend-v2.js');
+require('node:assert/strict').equal(V2.RULE.grade, 6, '기본 정밀도 ISO 6급');
+V2.RULE.grade = 5; // 이 테스트의 시나리오(모듈 순위·대표안 로직)는 5급 기준 수치로 작성됨
 
 const ENV = { E, C: globalThis.PGDChecks, PG: globalThis.PGD3D, bearings: globalThis.PGDBearings.crossRoller };
 
