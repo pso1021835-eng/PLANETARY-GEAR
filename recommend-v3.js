@@ -24,6 +24,7 @@
     sizeIters: 5,            // 치폭 보정 반복 (탐색 가정값)
     sunRim: 1.25 * 2.25,     // 중공 썬 림 ≥ 1.25·ht (ISO 6336-3 YB=1 경계 + 여유, 가정값)
     odLower: false,          // 외경 하한 미적용(상한만, 하한은 순위로): 하한 강제 시 큰 기어 ↔ 여유율 상한 충돌로 공석 — 사용자 확인 대상
+    lightMassGap: 0.20,      // 경량안은 표준안보다 20% 이상 가벼움 (사용자 2026-11-28)
     hLower: false,           // 길이 하한 미적용(상한만): 하한 강제 시 표준안 공석 다발 — 사용자 확인 대상 (2026-11-28)
     hScreen: 1.35,           // 길이 1차 거르기: (b1+b2+10m1+10m2)·계수 ≤ 상한 (가정값, 최종은 엔진 배치 길이)
   };
@@ -177,10 +178,9 @@
     let done = 0;
 
     // 3안 일관성(사용자 D010): 경량 먼저 → 표준은 경량보다 정격↑·질량↑ → 고토크는 표준(없으면 경량)보다 정격↑
-    for (const roleId of ['light', 'standard', 'high']) {
+    // 역할 1개 탐색 → 창·하한(floorCap·floorMass) 충족안을 역할 순위로 정렬해 반환
+    async function searchRole(roleId, floorCap, floorMass, keepOk) {
       const role = ROLES[roleId];
-      const prev = roleId === 'light' ? null : roleId === 'standard' ? results.light : (results.standard || results.light);
-      const floorCap = prev ? prev.cap + 1e-3 : -Infinity, floorMass = (roleId === 'high' ? (results.standard || results.light) : results.light)?.mass - 1e-12 || -Infinity;  // 질량도 경량 < 표준 < 고토크
       const ODlo = spec.OD * role.env[0], ODhi = spec.OD * role.env[1];
       const Hlo = spec.H * role.env[0], Hhi = spec.H * role.env[1];
       const capLo = T * (1 + role.margin[0]), capHi = T * (1 + role.margin[1]);
@@ -230,7 +230,7 @@
         }
         done++;
         progress({ phase: 'eval', role: roleId, done, total: pairs.length * 3, pct: Math.min(100, Math.round(done / (RULE.screenKeep * 3) * 100)) });
-        if (ok.length >= (opt.exhaustive ? 12 : roleId === 'high' ? 8 : 4)) break;
+        if (ok.length >= (opt.exhaustive ? 12 : keepOk)) break;
       }
       const rank = r => {
         const sp = r.screen;
@@ -240,9 +240,38 @@
         return [outLo, -Math.round(r.cap / r.mass * 10) / 10, moduleKey(role, sp.a, sp.b), r.mass];   // 사용자 2-B: 고토크도 무게 대비 토크 우선, 모듈은 그다음
       };
       ok.sort((x, y) => cmpKey(rank(x), rank(y)));
-      if (ok[0]) results[roleId] = { ...ok[0], ringOD: ringODof(ok[0]), roleId, role: roleLabel(role.title, ok[0]), marginPct: (ok[0].cap / T - 1) * 100, grade5: grade5Of(ok[0], T, env.E) };
-      else missingRoles.push({ roleId, title: role.title, reason: pairs.length ? (prev ? '역할 창 안에서 ' + (roleId === 'standard' ? '경량안' : '표준안') + '보다 정격 높은 안 없음' : '역할 창(여유율·외경·길이) 충족안 없음') : 'DB 조합 중 조건 충족 없음' });
+      ok.screened = pairs.length;
+      return ok;
     }
+    const finalize = (roleId, r) => ({ ...r, ringOD: ringODof(r), roleId, role: roleLabel(ROLES[roleId].title, r), marginPct: (r.cap / T - 1) * 100, grade5: grade5Of(r, T, env.E) });
+    const miss = (roleId, reason) => missingRoles.push({ roleId, title: ROLES[roleId].title, reason });
+
+    // 3안 일관성(사용자 D010): 경량 < 표준 < 고토크 (정격·질량), 경량은 표준보다 RULE.lightMassGap(20%) 이상 가벼움
+    const lights = await searchRole('light', -Infinity, -Infinity, 6);
+    if (lights.length) {
+      const minCap = Math.min(...lights.map(r => r.cap)), minMass = Math.min(...lights.map(r => r.mass));
+      const stds = await searchRole('standard', minCap + 1e-3, minMass / (1 - RULE.lightMassGap) - 1e-9, 8);
+      // 경량 순위대로, 조건(정격↑·20% 이상 무거움)을 만족하는 표준이 있는 첫 경량안 채택
+      let pair = null;
+      for (const L of lights) {
+        const S = stds.find(s => s.cap > L.cap + 1e-3 && L.mass <= (1 - RULE.lightMassGap) * s.mass + 1e-12);
+        if (S) { pair = [L, S]; break; }
+      }
+      if (pair) { results.light = finalize('light', pair[0]); results.standard = finalize('standard', pair[1]); }
+      else {
+        results.light = finalize('light', lights[0]);
+        miss('standard', stds.length ? '경량안보다 20% 이상 무겁고 정격 높은 표준안 없음' : '역할 창 안에서 경량안보다 정격 높은 안 없음');
+      }
+    } else {
+      miss('light', '역할 창(여유율 0~5%·외경·길이) 충족안 없음');
+      const stds = await searchRole('standard', -Infinity, -Infinity, 4);
+      if (stds[0]) results.standard = finalize('standard', stds[0]); else miss('standard', '역할 창 충족안 없음');
+    }
+    const prev = results.standard || results.light;
+    const highs = await searchRole('high', prev ? prev.cap + 1e-3 : -Infinity, prev ? prev.mass - 1e-12 : -Infinity, 8);
+    if (highs[0]) results.high = finalize('high', highs[0]);
+    else miss('high', prev ? '역할 창 안에서 ' + (results.standard ? '표준안' : '경량안') + '보다 정격 높은 안 없음' : '역할 창 충족안 없음');
+
     // 같은 설계가 두 역할에 뽑히면 뒤 역할은 공석
     const seen = new Set(), recommendations = [];
     for (const roleId of ROLE_ORDER) {
