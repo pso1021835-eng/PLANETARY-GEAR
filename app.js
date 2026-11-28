@@ -2206,7 +2206,7 @@ function runRecV2(design, spec, opt) {
   const { signal, onProgress } = opt;
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(signal.reason); return; }
-    const worker = new Worker('recommend-worker.js?v=rated-2');
+    const worker = new Worker('recommend-worker.js?v=t18-2');
     const finish = (callback, value) => {
       signal.removeEventListener('abort', abort);
       worker.terminate();
@@ -2302,7 +2302,8 @@ $('#recGo').onclick = async () => {
       const { bearing: b, bearingLimits: bl, bearingStiffness: bs } = r;
       return `<b>${esc(b.maker + ' ' + b.model)}</b><br><small class="note">d${b.d}×D${b.D}×B${b.B} · dp ${fmt(bl.dp, 1)} mm<br>대용 한계 M0 ${fmt(bl.T_lim, 1)} · 정격 ${fmt(bl.T_rated, 1)} · 피크 ${fmt(bl.T_peak, 1)} N·m<br>Km ${bs?.Km ? fmt(bs.Km, 1) + ' N·m/arcmin' : '계산 불가'} · ${esc(bs?.method || '')}<br>치 파손 한계 토크 ${fmt(r.rootCapacity, 1)} N·m (베어링 한계 대비 ${fmt(r.rootCapacity / bl.T_lim, 2)}배)<br>한계 치근 SF ${fmt(r.rootAtLimit.SF, 2)} · 치면 SH ${fmt(r.rootAtLimit.SH, 2)} (참고)</small>`;
     };
-    const covBanner = `<p class="note"><b>탐색 결과:</b> ${cov.satisfied ? `<span class="good">완전 충족 ${cov.foundCount}안 확보 (≥${cov.targetMin}안 달성)</span>` : `<span class="bad">완전 충족 ${cov.foundCount}안 (목표 ≥${cov.targetMin}안 미만)</span>`} · 탐색 ${R2.searched.toLocaleString()} → 정밀평가 ${R2.evaluated} · ${R2.ms} ms${cov.failReasons.length ? `<br>주요 제한: ${esc(cov.failReasons.slice(0, 3).join(' · '))}` : ''}${cov.relaxations.length ? `<br>완화 제안: ${esc(cov.relaxations.join(' · '))}` : ''}</p>`;
+    const tierTag = R2.modTierUsed ? ` · 모듈 ${R2.modTierUsed}순위까지 탐색` : '';
+    const covBanner = `<p class="note"><b>탐색 결과:</b> ${cov.satisfied ? `<span class="good">완전 충족 ${cov.foundCount}안 확보 (≥${cov.targetMin}안 달성)</span>` : `<span class="bad">완전 충족 ${cov.foundCount}안 (목표 ≥${cov.targetMin}안 미만)</span>`}${tierTag} · 탐색 ${R2.searched.toLocaleString()} → 정밀평가 ${R2.evaluated} · ${R2.ms} ms${cov.failReasons.length ? `<br>주요 제한: ${esc(cov.failReasons.slice(0, 3).join(' · '))}` : ''}${cov.relaxations.length ? `<br>완화 제안: ${esc(cov.relaxations.join(' · '))}` : ''}</p>`;
 
     if (!recs.length) {
       out.innerHTML = brgBanner + '<p class="bad">조건을 만족하는 기어 조합을 찾지 못했습니다.</p>' + covBanner;
@@ -2314,7 +2315,7 @@ $('#recGo').onclick = async () => {
       const required = requiredOf(r), cls = r.cap < required ? 'bad' : 'good';
       return `<b class="${cls}">${fmt(r.cap, 1)}</b><span class="pg-bar pg-candidate limit ${cls}" aria-hidden="true"><i style="width:${100 * r.cap / scale}%"></i><em title="정격 기준 ${fmt(required, 1)} N·m" style="left:${100 * required / scale}%"></em></span>`;
     };
-    const stgTxt = r => r.stages.map(s => `${r.stages.length > 1 ? `${s.stage}단 ` : ''}m${s.m} · S${s.s}/P${s.p}/R${s.R}×${s.n} · b${fmt(s.b, 1)} · ${s.grade}급(${s.mat})`).join('<br>');
+    const stgTxt = r => (r.modTierLabel ? `<span class="tag">${esc(r.modTierLabel)}</span><br>` : '') + r.stages.map(s => `${r.stages.length > 1 ? `${s.stage}단 ` : ''}m${s.m} · S${s.s}/P${s.p}/R${s.R}×${s.n} · b${fmt(s.b, 1)} · ${s.grade}급(${s.mat})`).join('<br>');
     const evDetails = r => {
       const evRows = (r.evidence || []).filter(e => e.status !== 'ok').map(e => `<li>${esc(e.label)}: 요구 ${esc(fmtVal(e.req))} vs 계산 ${esc(fmtVal(e.calc))} ${esc(e.unit || '')} (${e.status === 'over' ? '오버' : e.status === 'pending' ? '확인필요' : '미달'}${e.deltaPct != null ? ` ${e.deltaPct > 0 ? '+' : ''}${fmt(e.deltaPct, 1)}%` : ''})</li>`).join('');
       const wfRows = (r.whatIf || []).filter(w => w.applied).map(w => `<tr><td class="l">${esc(w.action)}</td><td>${w.feasible ? '<span class="good">충족</span>' : `<span class="bad">미달 ${w.failCount}</span>`}</td><td>${fmt(w.cap, 1)} (${w.deltaCap >= 0 ? '+' : ''}${fmt(w.deltaCap, 1)})</td><td>${fmt(w.massG, 0)}g (${w.deltaMassG >= 0 ? '+' : ''}${fmt(w.deltaMassG, 0)})</td><td>${mLab[w.mountStatus] || w.mountStatus}</td></tr>`).join('');

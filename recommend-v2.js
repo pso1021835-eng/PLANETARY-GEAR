@@ -23,6 +23,7 @@
 
   const RULE = {
     mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0],   // 호브 가공 가능 모듈 (사용자 Q15)
+    modTiers: [[0.4, 0.6], [0.5, 0.8], [0.7, 1.0]], // D009 모듈 우선순위: 1순위→2순위→3순위
     betas: [0, 12],                          // 스퍼 0° + 헬리컬 12° 교차 탐색 (사양 9)
     planetPrimary: [3],                      // 유성 3개 최우선 (사양 13)
     planetExtended: [4, 5, 6],               // 토크·3안 부족 시 확장 (사양 14)
@@ -54,8 +55,35 @@
       sfsh: 'ISO 6336:2019 (KISSsoft 방식) · 정격 SH≥1.0/SF≥1.4 · 피크·비상 SH≥1.0/SF≥1.2 (SF-1 사용자 합의 기준)',
       rim: 'ISO 6336-3 림 계수 YB=1 경계 sR/ht ≥ 1.2 (여유 1.25·ht 가정값)',
       q15: '사용자 Q15: 호브+이온질화 5~6급, m≥0.4, 침탄 연삭은 m>0.4 외치만 (링 연삭 불가)',
+      modPriority: 'D009 사용자 모듈 우선순위: 1순위 {0.4, 0.6} → 2순위 {0.5, 0.8} → 3순위 {0.7, 1.0}',
     },
   };
+
+  function moduleTier(m) {
+    for (let i = 0; i < RULE.modTiers.length; i++) {
+      if (RULE.modTiers[i].some(v => Math.abs(v - m) < 1e-9)) return i + 1;
+    }
+    return RULE.modTiers.length + 1;
+  }
+  function designModTier(stages) {
+    return stages?.length ? Math.max(...stages.map(s => moduleTier(s.m))) : RULE.modTiers.length + 1;
+  }
+  function modTierLabel(tier) {
+    return tier >= 1 && tier <= RULE.modTiers.length ? `모듈 ${tier}순위` : '사용자 지정 모듈';
+  }
+  function buildModTierStages(mods) {
+    const uniq = [...new Set((mods || []).filter(m => m > 0))].sort((a, b) => a - b);
+    const stages = [];
+    const acc = [];
+    for (let t = 1; t <= RULE.modTiers.length + 1; t++) {
+      const added = uniq.filter(m => moduleTier(m) === t);
+      if (added.length) {
+        acc.push(...added);
+        stages.push({ tier: t, mods: acc.slice().sort((a, b) => a - b) });
+      }
+    }
+    return stages.length ? stages : [{ tier: 1, mods: uniq }];
+  }
 
   // ---- 직렬화: Infinity 원인별 명시 상태 (R-T7 재검토 반영)
   function serializeMetric(v, kind) {
@@ -414,7 +442,7 @@
 
   // ---- Stage 2–3 비동기 탐색 (청크 진행률 + AbortSignal + 전순서 top-K)
   async function searchShortlistAsync(spec, bearingEntry, passCfg, E, opt = {}) {
-    const { signal, onProgress, chunkSize = RULE.chunkSize } = opt;
+    const { signal, onProgress, chunkSize = RULE.chunkSize, exactModTier = 0 } = opt;
     const { b: bearing, lim } = bearingEntry;
     const dp = lim.dp; // = 2 * r_pw
     const target = spec.ratio;
@@ -451,7 +479,7 @@
 
     const ringODEst = (m, R, beta) => (m / Math.cos(beta * RAD)) * R + 10.5 * m;
 
-    const lightLimit = Math.max(2, Math.floor(keepPerBin / 2));
+    const lightLimit = Math.max(1, Math.floor(keepPerBin / 2));
 
     const makeCandRaw = (type, beta, stages, dev2, od2, od1) => {
       const bGuess = stages.map(s => Math.min(RULE.bPerD1 * (s.m / Math.cos(beta * RAD)) * Math.min(s.s, s.p), 12));
@@ -478,6 +506,7 @@
     };
 
     const tryPushCand = (type, beta, rawStages, dev2, od2, od1, resolveFn) => {
+      if (exactModTier && designModTier(rawStages) !== exactModTier) return;
       totalMatched++;
       const pre = makeCandRaw(type, beta, rawStages, dev2, od2, od1);
       if (!canEnterAnyBin(pre)) return;
@@ -550,8 +579,10 @@
 
       // 분리 링 1단 후보를 미리 수집·비율 정렬해 O(log N) 이진 탐색으로 매칭
       const sepFirstByMod = new Map();
+      const canPairSep = (m1, m2) => m1 <= m2 + 1e-9 && (!exactModTier || Math.max(moduleTier(m1), moduleTier(m2)) === exactModTier);
       if (modes.sep) {
         for (const m1 of mods) {
+          if (!mods.some(m2 => canPairSep(m1, m2))) continue;
           const mt1 = m1 / cosB;
           const R1cap = Math.floor((Dcap - 10.5 * m1) / mt1);
           const arr = [];
@@ -577,6 +608,9 @@
 
       for (const m2 of mods) {
         checkAbort(signal);
+        const m2MatchesTier = !exactModTier || moduleTier(m2) === exactModTier;
+        const m2HasSep = modes.sep && mods.some(m1 => canPairSep(m1, m2));
+        if (!m2MatchesTier && !m2HasSep) { doneTasks++; continue; }
         const mt2 = m2 / cosB;
         const Rt = dp * cosB / m2;
         const R2lo = Math.max(RULE.minRingTeeth, Math.round(Rt) - RULE.ringTeethBand);
@@ -595,7 +629,7 @@
             const i2 = o2.ratio;
 
             // 1단 후보
-            if (modes.one && target <= RULE.stageRatio[1] + 1e-6 && i2 >= lo && i2 <= hi) {
+            if (modes.one && m2MatchesTier && target <= RULE.stageRatio[1] + 1e-6 && i2 >= lo && i2 <= hi) {
               tryPushCand('one', beta, [o2], dev2, od2, od2, () => { const r2 = resolveOne(o2); return r2 ? [r2] : null; });
             }
 
@@ -604,7 +638,7 @@
             if (h1 < RULE.stageRatio[0] - 1e-9 || l1 > RULE.stageRatio[1] + 1e-9) continue;
 
             // ① 링 공유 (단계 16)
-            if (modes.shared) {
+            if (modes.shared && m2MatchesTier) {
               for (const o1 of opts2) {
                 const pause = maybeYield();
                 if (pause) await pause;
@@ -615,11 +649,11 @@
             }
 
             // ② 링 분리 (단계 17-18 · Q6-A 항상 병행 검토 · 이진 탐색 O(log N) + 분기한정)
-            if (modes.sep) {
+            if (m2HasSep) {
               let r2Cached = undefined;
               const getR2 = () => { if (r2Cached === undefined) r2Cached = resolveOne(o2); return r2Cached; };
               for (const m1 of mods) {
-                if (m1 > m2 + 1e-9) continue;
+                if (!canPairSep(m1, m2)) continue;
                 const arr = sepFirstByMod.get(m1);
                 if (!arr || !arr.length) continue;
                 for (let idx = lowerBound(arr, l1 - 1e-9); idx < arr.length && arr[idx].o1.ratio <= h1 + 1e-9; idx++) {
@@ -1061,6 +1095,8 @@
       failCount: fails.length,
       opts: { grade: opts.grade ?? D.stages[0].grade, carburize: !!opts.carburize, strictInteger: !!opts.strictInteger, hollowState: hollowStateOf(spec.hollow) },
     };
+    row.modTier = designModTier(row.stages);
+    row.modTierLabel = modTierLabel(row.modTier);
     row.gearKey = gearComboKey(row);
     row.canonicalKey = canonicalKeyOf(row);
     return row;
@@ -1324,6 +1360,13 @@
 
     // 1단 속도 (상한)
     push('vt1', '1단 피치선속도 vt1', 'max', RULE.vt1Max, r.dynamics.vt1, 'm/s', r.dynamics.vt1 > RULE.vt1Max ? 'over_limit' : 'ok', '가정값 (10 m/s)');
+
+    // 모듈 우선순위 (D009 추가 규칙)
+    items.push({
+      id: 'mod_tier', label: '모듈 우선순위', bound: 'status',
+      req: '모듈 1순위 (0.4·0.6)', calc: `${r.modTierLabel} (${r.stages.map(s => 'm' + s.m).join('+')})`,
+      unit: '', deltaPct: null, status: 'ok', basis: RULE.src.modPriority,
+    });
     return items;
   }
 
@@ -1430,6 +1473,8 @@
     if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
     if (a.failCount !== b.failCount) return a.failCount - b.failCount;
     if (a.mountPending !== b.mountPending) return Number(a.mountPending) - Number(b.mountPending);
+    const mtDiff = (a.modTier || 9) - (b.modTier || 9);
+    if (mtDiff !== 0) return mtDiff;
     const nA = a.stages.reduce((v, s) => v + s.n, 0);
     const nB = b.stages.reduce((v, s) => v + s.n, 0);
     if (nA !== nB) return nA - nB;
@@ -1444,6 +1489,8 @@
     if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
     if (a.failCount !== b.failCount) return a.failCount - b.failCount;
     if (a.mountPending !== b.mountPending) return Number(a.mountPending) - Number(b.mountPending);
+    const mtDiff = (a.modTier || 9) - (b.modTier || 9);
+    if (mtDiff !== 0) return mtDiff;
     const mDiff = compareQuantized(a.mass, b.mass, 1e5);
     if (mDiff !== 0) return mDiff;
     const jDiff = compareQuantized(a.dynamics.J_eq, b.dynamics.J_eq, 1e9);
@@ -1457,6 +1504,8 @@
     if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
     if (a.failCount !== b.failCount) return a.failCount - b.failCount;
     if (a.mountPending !== b.mountPending) return Number(a.mountPending) - Number(b.mountPending);
+    const mtDiff = (a.modTier || 9) - (b.modTier || 9);
+    if (mtDiff !== 0) return mtDiff;
     const cDiff = compareQuantized(b.cap, a.cap, 1e4);
     if (cDiff !== 0) return cDiff;
     const kDiff = compareQuantized(b.dynamics.stiffnessOut || 0, a.dynamics.stiffnessOut || 0, 1e4);
@@ -1532,6 +1581,8 @@
       fullyFeasible: r.fullyFeasible,
       mountStatus: r.mountStatus,
       canonicalKey: r.canonicalKey,
+      modTier: r.modTier,
+      modTierLabel: r.modTierLabel,
       bearing: bearingName(r.bearing),
       type: r.type,
       beta: r.beta,
@@ -1557,6 +1608,7 @@
       schema: 'pgd-rec-v2/1',
       status: result.status,
       strictInteger: result.strictInteger,
+      modTierUsed: result.modTierUsed,
       coverage: result.coverage,
       selectedBearing: result.bearing ? {
         name: bearingName(result.bearing),
@@ -1643,51 +1695,65 @@
     let totalSearched = 0;
     let integerBlocked = false;
 
-    const feasibleDistinctCount = () => {
+    const tierSatisfied = () => {
       const distinct = dedupeByGearCombo(allEvaluated);
-      return distinct.filter(r => r.fullyFeasible).length;
+      return distinct.filter(r => r.fullyFeasible).length >= RULE.topMin;
     };
 
-    for (let bi = 0; bi < bearingPool.length; bi++) {
-      const bEntry = bearingPool[bi];
-      for (const pass of passes) {
-        checkAbort(signal);
-        const sl = await searchShortlistAsync(spec, bEntry, pass, E, {
-          signal, onProgress, chunkSize: opt.chunkSize || RULE.chunkSize, groupKeep: pass.keep || opt.groupKeep || RULE.groupKeep,
-        });
-        totalSearched += sl.total;
-        if (sl.integerBlocked) { integerBlocked = true; break; }
+    // 모듈 우선순위 단계 탐색: 1순위 {0.4, 0.6} → 부족 시 2순위 {0.5, 0.8} 추가 → 부족 시 3순위 {0.7, 1.0} 추가
+    const tierStages = buildModTierStages(spec.mods);
+    let modTierUsed = tierStages[0]?.tier ?? 1;
 
-        const toEval = sl.bins.filter(c => {
-          const k = candShortKey(c);
-          if (seenCandKeys.has(k)) return false;
-          seenCandKeys.add(k);
-          return true;
-        });
-        if (toEval.length) {
-          onProgress?.({ phase: 'eval', done: 0, total: toEval.length, pct: 0 });
-          await checkpoint(true);
-        }
-        for (let i = 0; i < toEval.length; i++) {
+    for (const tierStage of tierStages) {
+      checkAbort(signal);
+      modTierUsed = tierStage.tier;
+      const tierSpec = { ...spec, mods: tierStage.mods };
+      for (let bi = 0; bi < bearingPool.length; bi++) {
+        const bEntry = bearingPool[bi];
+        for (const pass of passes) {
           checkAbort(signal);
-          const cand = toEval[i];
-          const row = await tuneAndRework(baseDesign, spec, cand, { strictInteger: spec.strictInteger }, evalEnv, checkpoint);
-          if (row.deferred) deferred.push({ ...row, cand });
-          if (row.ok) {
-            const invErrs = verifyInvariants(row, spec, spec.strictInteger, evalEnv);
-            if (!invErrs.length) allEvaluated.push(row);
-            else noteReject('불변량 오류: ' + invErrs.join('; '));
-          } else {
-            noteReject(row.why);
+          const baseKeep = pass.keep || opt.groupKeep || RULE.groupKeep;
+          const tierKeep = tierStage.tier > 1 ? Math.max(1, baseKeep - 1) : baseKeep;
+          const sl = await searchShortlistAsync(tierSpec, bEntry, pass, E, {
+            signal, onProgress, chunkSize: opt.chunkSize || RULE.chunkSize,
+            groupKeep: tierKeep,
+            exactModTier: tierStage.tier,
+          });
+          totalSearched += sl.total;
+          if (sl.integerBlocked) { integerBlocked = true; break; }
+
+          const toEval = sl.bins.filter(c => {
+            const k = candShortKey(c);
+            if (seenCandKeys.has(k)) return false;
+            seenCandKeys.add(k);
+            return true;
+          });
+          if (toEval.length) {
+            onProgress?.({ phase: 'eval', done: 0, total: toEval.length, pct: 0 });
+            await checkpoint(true);
           }
-          if (onProgress && (i % 4 === 3 || i === toEval.length - 1)) {
-            onProgress({ phase: 'eval', done: i + 1, total: toEval.length, pct: Math.round(100 * (i + 1) / Math.max(1, toEval.length)) });
-            await checkpoint();
+          for (let i = 0; i < toEval.length; i++) {
+            checkAbort(signal);
+            const cand = toEval[i];
+            const row = await tuneAndRework(baseDesign, tierSpec, cand, { strictInteger: spec.strictInteger }, evalEnv, checkpoint);
+            if (row.deferred) deferred.push({ ...row, cand });
+            if (row.ok) {
+              const invErrs = verifyInvariants(row, tierSpec, spec.strictInteger, evalEnv);
+              if (!invErrs.length) allEvaluated.push(row);
+              else noteReject('불변량 오류: ' + invErrs.join('; '));
+            } else {
+              noteReject(row.why);
+            }
+            if (onProgress) {
+              onProgress({ phase: 'eval', done: i + 1, total: toEval.length, pct: Math.round(100 * (i + 1) / Math.max(1, toEval.length)) });
+              await checkpoint();
+            }
           }
+          if (tierSatisfied()) break;
         }
-        if (feasibleDistinctCount() >= RULE.topMin) break;
+        if (integerBlocked || tierSatisfied()) break;
       }
-      if (feasibleDistinctCount() >= RULE.topMin) break;
+      if (integerBlocked || tierSatisfied()) break;
     }
 
     // Keep enough rated near-misses to explain a shortfall without rating every identical seat failure.
@@ -1737,6 +1803,7 @@
       spec.OD > 0 ? `외경 ≤ Ø${spec.OD} mm` : '외경 자유',
       spec.H > 0 ? `길이 ≤ ${spec.H} mm` : '길이 자유',
       `중공 상태: ${hollowStateOf(spec.hollow)}${spec.hollow > 0 ? ` (Ø${spec.hollow} mm)` : ''}`,
+      `모듈 우선순위: ${modTierLabel(modTierUsed)}까지 탐색 (1순위 0.4·0.6 → 2순위 0.5·0.8 → 3순위 0.7·1.0)`,
     ];
     const failReasons = [];
     if (integerBlocked) {
@@ -1776,6 +1843,7 @@
     return {
       status,
       strictInteger: spec.strictInteger,
+      modTierUsed,
       bearing: top[0]?.bearing ?? null,
       bearingLimits: top[0]?.bearingLimits ?? null,
       bearingStiffness: top[0]?.bearingStiffness ?? null,
@@ -1791,6 +1859,10 @@
 
   const api = {
     RULE,
+    moduleTier,
+    designModTier,
+    modTierLabel,
+    buildModTierStages,
     isVerifiedBearing,
     bearingStiffness,
     evaluateBearingLimits,

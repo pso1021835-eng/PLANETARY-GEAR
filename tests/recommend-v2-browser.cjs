@@ -77,6 +77,7 @@ function serve() {
 
     const outTxt = await page.$eval('#recOut', el => el.textContent);
     assert.match(outTxt, /출력 베어링:/);
+    assert.match(outTxt, /모듈 [1-3]순위/);
     const rows = await page.$$eval('#recOut > .scroll > table tr', rows => rows
       .filter(row => row.querySelector('[data-rec]'))
       .map(row => ({

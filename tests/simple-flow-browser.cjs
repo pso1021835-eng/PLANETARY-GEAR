@@ -100,10 +100,14 @@ async function checkGearSpecs(page, count, sharing) {
       sumMargin: (document.querySelector('[data-sp-sum-margin]')?.textContent || '').trim(),
       sumReq: (document.querySelector('[data-sp-sum-req]')?.textContent || '').trim(),
       blim: (document.querySelector('[data-sp-sum-blim]')?.textContent || '').trim(),
+      cardTier: (document.querySelector('[data-sp-card-tier="1"]')?.textContent || '').trim(),
+      sumTier: (document.querySelector('[data-sp-sum-tier]')?.textContent || '').trim(),
       chip: (document.querySelector('#vchip')?.textContent || '').trim(),
     }));
     assert.equal(check.cardMargin, check.sumMargin, '카드와 요약 여유율 통일');
     assert.match(check.blim, /N·m/, '한계(베어링) 별도 표기');
+    assert.match(check.cardTier, /모듈 1순위/, '카드 모듈 1순위 표기');
+    assert.match(check.sumTier, /모듈 1순위/, '요약 모듈 1순위 표기');
     assert.match(check.chip, /허용 정격.*요구 정격/, '상단 칩 용어 통일');
     // 사용자 규칙: 한계 88.8 → 한계/3 = 29.6 > 의뢰 20.0 → 요구 정격 29.6, 의뢰 20.0 보조 표기
     const blVal = parseFloat(check.blim);

@@ -83,6 +83,8 @@
       const raised = dReq > reqT + 0.05;
       const cls = fails === 0 ? 'ok' : fails <= 1 ? 'warn' : 'bad';
       const lbl = fails === 0 ? '충족' : `미달 ${fails}건`;
+      const modLbl = r.modTierLabel || (r.modTier ? `모듈 ${r.modTier}순위` : '');
+      const modStr = (r.stages || []).map(s => `m${s.m}`).join('+');
       return `<article class="sp-opt ${i === S.pick ? 'sel' : ''}" data-sp-pick="${i}" tabindex="0" role="button" aria-pressed="${i === S.pick}">
         <div class="sp-opt-top"><span class="sp-role">${esc(roleOf(r, i))}</span><span class="sp-light ${cls}"><i></i>${esc(lbl)}</span></div>
         <div class="sp-big">${cap.toFixed(1)} <small>N·m (허용 정격)</small></div>
@@ -90,7 +92,7 @@
           <div>여유율 (요구 ${dReq.toFixed(1)} 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
           <div>한계(베어링)<b>${bl.toFixed(1)} N·m</b></div>
           <div>요구 정격${raised ? ` (의뢰 ${reqT.toFixed(1)})` : ''}<b data-sp-card-req="${i}">${dReq.toFixed(1)} N·m</b></div>
-          <div>질량 · 외경×길이<b>${massGOf(r)} g · Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}</b></div>
+          <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}</b></div>
         </div>
       </article>`;
     }).join('') : `<div class="sp-empty note">${S.busy ? esc(S.prog || '추천 제원을 계산하고 있습니다…') : '요구 조건 5항목을 입력하고 [추천 제원 찾기]를 누르면 최적 3안이 표시됩니다.'}</div>`;
@@ -113,7 +115,7 @@
             <div class="sp-kpi"><span>한계 토크 (베어링 상한)</span><b data-sp-sum-blim>${bl.toFixed(1)} N·m</b></div>
             <div class="sp-kpi"><span>감속비 · 외형 · 질량</span><b>${sel.ratio.toFixed(2)}:1 · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · ${massGOf(sel)}g</b></div>
           </div>
-          <p class="sp-gov note">지배 부품: <b>${esc(sel.gov || '—')}</b> · 출력 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')}</b></p>
+          <p class="sp-gov note" data-sp-sum-tier>지배 부품: <b>${esc(sel.gov || '—')}</b> · 출력 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')}</b>${sel.modTierLabel ? ` · <b>${esc(sel.modTierLabel)}</b> (${esc((sel.stages || []).map(s => 'm' + s.m).join('+'))})` : ''}</p>
           ${S.msg ? `<p class="note good" id="spMsg">${esc(S.msg)}</p>` : ''}
         </div>
         <div class="sp-actions">
@@ -192,7 +194,7 @@
     const spec = {
       ratio: D.req.ratio, OD: D.req.Dmax, H: D.req.Lmax,
       hollow: hRaw === '' ? null : +hRaw,
-      mods: [0.5, 0.6, 0.7, 0.8], betas: [0, 12],
+      mods: [0.4, 0.6, 0.5, 0.8, 0.7, 1.0], betas: [0, 12],
     };
     const finish = res => {
       S.busy = false; S.prog = ''; S.worker = null;
@@ -203,7 +205,7 @@
     };
     if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
       try {
-        const w = new Worker('recommend-worker.js?v=rated-2');
+        const w = new Worker('recommend-worker.js?v=t18-2');
         S.worker = w;
         w.onmessage = ({ data }) => {
           if (data.progress) {
