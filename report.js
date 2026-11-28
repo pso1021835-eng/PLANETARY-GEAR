@@ -266,6 +266,16 @@
     const bearingM0 = (ob?.C0 > 0 && ob?.dp > 0) ? ob.C0 * ob.dp / 2000 : NaN;
     const marginNm = fin(reducerCap) && fin(Trated) ? reducerCap - Trated : NaN;
     const marginPct = fin(reducerCap) && fin(Trated) && Trated > 0 ? ((reducerCap / Trated) - 1) * 100 : NaN;
+    // ISO 5급 적용 시 향상 포인트 (기본 6급 — 2026-11-28 사용자 지시): 같은 설계를 5급으로만 바꿔 재계산
+    let grade5 = null;
+    if (E && typeof E.analyze === 'function' && fin(reducerCap) && srcD.stages?.some(st => (st.grade ?? 6) > 5)) {
+      try {
+        const d5 = JSON.parse(JSON.stringify(srcD));
+        d5.stages.forEach(st => { st.grade = 5; });
+        const cap5 = E.analyze(d5).reducerCap;
+        if (fin(cap5)) grade5 = { cap: cap5, capGainPct: reducerCap > 0 ? (cap5 / reducerCap - 1) * 100 : NaN, marginPct: Trated > 0 ? (cap5 / Trated - 1) * 100 : NaN };
+      } catch (_) { grade5 = null; }
+    }
 
     const verdict = criterionVerdicts(srcD, srcR).map(v => {
       const isNa = !!(v.na || typeof v.ok !== 'boolean' || Number.isNaN(v.value));
@@ -338,6 +348,7 @@
         rpm: srcD.req?.rpm,
         lifeH: srcD.req?.lifeH,
         reducerCap,
+        grade5,
         bearingM0,
         capacityLife: srcR.capacityLife,
         staticCap: srcR.staticCap,
@@ -474,7 +485,7 @@
 
         <div class="rep-kpis">
           <div class="rep-kpi"><span class="note">감속비 · 외형 · 질량</span><b data-rep-ratio>${f(k.ratio, 3)} : 1</b><small class="note">${fin(k.OD) ? `Ø${f(k.OD, 1)} × ${f(k.L, 1)} mm` : '—'}${fin(k.massG) ? ` · ${Math.round(k.massG)} g` : ''}</small></div>
-          <div class="rep-kpi"><span class="note">허용 정격 / ${legacyRated ? '저장 정격' : '요구 정격(의뢰)'}</span><b><span data-rep-cap>${f(k.reducerCap, 2)}</span> / <span data-rep-req>${f(k.Trated, 1)}</span> N·m</b><small class="${marginCls}" data-rep-margin>여유율 ${esc(marginStr)}${legacyRated ? ` · 의뢰 ${f(k.requestRated, 1)} N·m` : ''}</small></div>
+          <div class="rep-kpi"><span class="note">허용 정격 / ${legacyRated ? '저장 정격' : '요구 정격(의뢰)'}</span><b><span data-rep-cap>${f(k.reducerCap, 2)}</span> / <span data-rep-req>${f(k.Trated, 1)}</span> N·m</b><small class="${marginCls}" data-rep-margin>여유율 ${esc(marginStr)}${legacyRated ? ` · 의뢰 ${f(k.requestRated, 1)} N·m` : ''}${k.grade5 ? `<br><span class="note" data-rep-grade5>ISO 5급 적용 시 ${f(k.grade5.cap, 2)} N·m (${k.grade5.capGainPct >= 0 ? '+' : ''}${f(k.grade5.capGainPct, 1)}%) · 여유율 ${k.grade5.marginPct >= 0 ? '+' : ''}${f(k.grade5.marginPct, 1)}%</span>` : ''}</small></div>
           <div class="rep-kpi"><span class="note">지배 부품</span><b data-rep-gov>${esc(k.governing)}</b><small class="note" data-rep-torques title="D009 토크 기준 B · 사용자 결정">피크 ${f(k.Tpeak, 1)}${specified(k.Tpeak, 2)} · 비상 ${f(k.Temerg, 1)}${specified(k.Temerg, 3)} N·m<br>기본 ×2 / ×3 · ${f(k.rpm, 0)} rpm · ${f(k.lifeH, 0)} h</small></div>
           <div class="rep-kpi"><span class="note">출력 베어링</span><b>${esc(k.outBearing)}</b><small class="note" data-rep-bearing-m0>기울임 M0 참고 ${f(k.bearingM0, 1)} N·m</small></div>
         </div>

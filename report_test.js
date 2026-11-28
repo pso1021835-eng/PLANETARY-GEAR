@@ -18,6 +18,11 @@ function checkCase(label, D, expectConfig) {
   assert.equal(snap.schema, 'pgd-report/1');
   assert.equal(snap.meta.config, expectConfig, `${label}: 구성 라벨 일치`);
   assert.ok(snap.meta.calcVersion.includes('ISO 6336:2019'), `${label}: 계산 버전 포함`);
+  // 5급 향상 포인트: 6급 이상 설계면 5급 재계산값이 있고 허용 정격이 줄지 않음
+  if (D.stages.some(st => (st.grade ?? 6) > 5)) {
+    assert.ok(snap.kpi.grade5 && snap.kpi.grade5.cap >= snap.kpi.reducerCap - 1e-9, `${label}: 5급 향상 포인트`);
+    assert.ok(REP.renderHTML(snap).includes('data-rep-grade5'), `${label}: 리포트에 5급 줄`);
+  } else assert.equal(snap.kpi.grade5, null, `${label}: 5급 이하면 향상 줄 없음`);
   assert.ok(snap.meta.rev >= 1, `${label}: 개정 번호 존재`);
 
   // 2) 확정본(R)과 핵심 수치 100% 일치
