@@ -74,7 +74,8 @@ async function checkGearSpecs(page, count, sharing) {
     assert.deepEqual(initTabs, ['설계', '결과 · 리포트', '내 설계'], '기본 상단 메뉴 3개');
 
     // 2) 자동 추천 3안 카드 생성 및 3D 캔버스 + T20 출력 크로스롤러 베어링(캐리어 보스 단 안착) 확인
-    await page.waitForSelector('[data-sp-pick="2"]', { timeout: 25000 });
+    await page.waitForSelector('[data-sp-pick="1"]', { timeout: 25000 });
+    await page.waitForSelector('[data-sp-missing="high"]', { timeout: 5000 });
     await page.waitForSelector('#spViewer canvas', { timeout: 15000 });
     const standard = await page.evaluate(() => {
       const { recs } = window.PGDSimpleUI.state();
@@ -88,10 +89,12 @@ async function checkGearSpecs(page, count, sharing) {
         cap: assessment.reducerCap, rated: D.req.Trated, lifeOK: assessment.spectrum.minLife >= D.req.lifeH,
       };
     });
-    assert.deepEqual(standard.ODs, [66, 61, 76], 'ISO 6급·KA 1.25·20,000 h 기본(2026-11-28): 표준 Ø66 / 경량 Ø61 / 고토크 Ø76 외경 분산 (모두 D < 90)');
+    // 6급 기본: 경량 Ø61(24.8 N·m)이 Ø66안(22.7 N·m)을 지배 → 표준은 Ø76으로 승격, 고토크 공석('대안 없음')
+    assert.deepEqual(standard.ODs, [76, 61], 'ISO 6급·KA 1.25·20,000 h 기본: 표준 Ø76 / 경량 Ø61 + 고토크 공석');
+    for (let k = 0; k < standard.caps.length; k++) if (k !== 1) assert.ok(standard.caps[k] > standard.caps[1], '지배 금지: 경량보다 무거운 안은 정격이 더 높음');
     assert.ok(standard.grades.every(g => g === 6), `자동제원계산 기본 ISO 6급: ${JSON.stringify(standard.grades)}`);
-    assert.ok(standard.masses[1] <= standard.masses[0] && standard.masses[1] <= standard.masses[2], 'T30 B1: 경량안 최소 질량');
-    assert.ok(standard.caps[2] >= standard.caps[0] && standard.caps[2] >= standard.caps[1], 'T30 B1: 고토크안 최대 정격');
+    assert.ok(standard.masses.every(m => standard.masses[1] <= m), 'T30 B1: 경량안 최소 질량');
+    
     assert.ok(standard.gears.every(g => g[4] === 3 && g[2] <= 130), `표준안 두 단 모두 유성 3개 우선 & Zr≤130: ${JSON.stringify(standard.gears)}`);
     assert.equal(standard.rated, 20);
     assert.ok(standard.fullyFeasible && standard.H <= 55.05 && standard.cap >= 20 && standard.lifeOK, '유성 3개가 길이·정격·수명 요구 충족');
@@ -228,6 +231,7 @@ async function checkGearSpecs(page, count, sharing) {
       shared.stages[1] = structuredClone(shared.stages[0]);
       const separate = structuredClone(shared);
       separate.config.sharedRing = false;
+      while (state.recs.length < 3) state.recs.push(seed); state.recs.length = 3;
       state.recs.push({ ...seed, D: one, type: 'one' }, { ...seed, D: shared, type: 'shared' }, { ...seed, D: separate, type: 'sep' });
       window.PGDApp.go('design');
     });

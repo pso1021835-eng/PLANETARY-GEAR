@@ -1674,7 +1674,8 @@
 
     const light = feasible.slice().sort((a, b) => lightTier(a) - lightTier(b) || cmpLightweight(a, b))[0];
     if (light) used.add(representativeKey(light));
-    const beatsLight = r => !light || (r.mass >= light.mass && r.cap >= light.cap);
+    // 지배 금지: 경량안보다 무거운 안은 정격이 엄격히 높아야 한다 (같거나 낮으면 경량안이 우월)
+    const beatsLight = r => !light || (r.mass >= light.mass && r.cap > light.cap + 1e-3);
     const general = feasible.filter(r => !r.lightOnly);
     const high = general.filter(r => available(r) && beatsLight(r)).sort((a, b) => bySupply(a, b) || cmpHighTorque(a, b))[0];
     if (high) used.add(representativeKey(high));
@@ -1682,7 +1683,7 @@
     const midpoint = light && high ? (light.OD + high.OD) / 2 : null;
     // ① 고토크 정격 > 표준 정격 (엄격 초과): 같은 정격의 중복 역할 방지 — 엄격 미만 표준 후보 없으면 고토크안을 표준으로 두고 고토크 공석("대안 없음")
     let finalHigh = high;
-    let standard = general.filter(r => available(r) && (!light || r.mass >= light.mass) && (!high || r.cap < high.cap - 1e-3))
+    let standard = general.filter(r => available(r) && beatsLight(r) && (!high || r.cap < high.cap - 1e-3))
       .sort((a, b) => bySupply(a, b) ||
         (midpoint == null ? 0 : compareQuantized(Math.abs(a.OD - midpoint), Math.abs(b.OD - midpoint), 10)) ||
         cmpStandard(a, b))[0];
@@ -1700,7 +1701,7 @@
       if (!row) return [];
       const key = representativeKey(row);
       const violates = keys.has(key) ||
-        (roleId !== 'light' && light && row.mass < light.mass) ||
+        (roleId !== 'light' && light && (row.mass < light.mass || row.cap <= light.cap + 1e-3)) ||
         (roleId !== 'high' && finalHigh && row.cap >= finalHigh.cap - 1e-3);
       if (violates) return [];
       keys.add(key);

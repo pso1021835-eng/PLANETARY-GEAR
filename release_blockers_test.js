@@ -96,10 +96,12 @@ const synthRow = (overrides) => ({
     assert.equal(new Set(roles.map(key)).size, roles.length, `B2 ${tag} 대표안 중복`);
     assert.equal(roles.length + res.missingRoles.length, 3, `B2 ${tag} 역할 3개 = 표시 + 공석`);
     if (OD === 90) assert.equal(roles.length, 3, `B1/B2 ${tag} 3안 확보`);
-    else assert.ok(roles.length >= 2, `B1/B2 ${tag} 최소 2안 + 공석 명시`);
+    else assert.ok(roles.length >= 1, `B1/B2 ${tag} 경량안 + 공석 명시`);
     // B1: 경량안 질량 최소, 고토크안 정격 > 표준 정격 (엄격 초과) & 같은 수급·모듈 순위 전체 충족안 대비 최대
     const standard = roles.find(r => r.roleId === 'standard'), light = roles.find(r => r.roleId === 'light'), high = roles.find(r => r.roleId === 'high');
-    assert.ok(light && standard, `B1 ${tag} 경량/표준 존재`);
+    assert.ok(light, `B1 ${tag} 경량 존재`);
+    // 지배 금지: 경량안보다 무거운 역할은 정격이 엄격히 높아야 함 (Ø66: 경량안이 최고 정격이면 표준·고토크 공석)
+    for (const r of roles) if (r !== light) assert.ok(r.cap > light.cap + 1e-3, `B1 ${tag} ${r.roleId} 정격 > 경량 정격`);
     for (const r of roles) assert.ok(r.mass >= light.mass - 1e-12, `B1 ${tag} 경량안 질량 최소`);
     if (high) {
       assert.ok(high.cap > standard.cap + 1e-3, `B1/B2 ${tag} 고토크 정격(${high.cap}) > 표준 정격(${standard.cap})`);
