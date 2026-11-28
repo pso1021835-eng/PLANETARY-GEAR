@@ -633,14 +633,14 @@ function renderVerdict() {
   const ok = !failed.length && !unavailable.length;
   const ob = D?.outBearing, rawExt = D?.req?.ext;
   const extList = Array.isArray(rawExt) ? rawExt : rawExt ? [rawExt] : [];
-  let obFs = NaN, obFsE = R?.outBearing?.governing?.s0;
+  let obFs = NaN, obFsE = R?.outBearing?.s0emerg;
   if (ob?.C0 > 0 && ob?.dp > 0 && extList.length) {
     const p0s = extList.map(e => (e.Fr || 0) + 2000 * (e.M || 0) / ob.dp + 0.44 * (e.Fa || 0)).filter(p => p > 0);
     if (p0s.length) {
       const p0Max = Math.max(...p0s);
       obFs = ob.C0 / p0Max;
       if (!Number.isFinite(obFsE)) {
-        const ke = D.req.Trated > 0 && D.req.Temerg > 0 ? Math.abs(D.req.Temerg / D.req.Trated) : 5;
+        const ke = D.req.Trated > 0 && D.req.Temerg > 0 ? Math.abs(D.req.Temerg / D.req.Trated) : 3;
         obFsE = obFs / Math.max(1, ke);
       }
     }
@@ -1158,7 +1158,7 @@ const W = {
       <tr><td>피크 ${D.req.Tpeak} N·m 지배 안전율</td><td class="${R.peakCheck.ok ? '' : 'bad'}">${fmt(R.peakCheck.S, 3)} / ${R.peakCheck.target} · ${R.peakCheck.label}</td></tr>
       <tr><td>비상 ${D.req.Temerg} N·m 지배 안전율</td><td class="${R.emergCheck.ok ? '' : 'bad'}">${fmt(R.emergCheck.S, 3)} / ${R.emergCheck.target} · ${R.emergCheck.label}</td></tr>
       <tr><td><b>허용 정격 (기어·유성 베어링)</b></td><td><b>${fmt(R.reducerCap, 2)} N·m</b> · ${esc(R.reducerGov)}</td></tr>
-      ${Number.isFinite(bl) ? `<tr><td><b>한계 토크 (출력 베어링 상한 M0)</b></td><td><b>${fmt(bl, 1)} N·m</b> · ${esc(D.outBearing?.name || '출력 베어링')}</td></tr>` : ''}</table></div>`;
+      ${Number.isFinite(bl) ? `<tr><td><b>출력 베어링 M0 (참고)</b></td><td><b>${fmt(bl, 1)} N·m</b> · ${esc(D.outBearing?.name || '출력 베어링')}</td></tr>` : ''}</table></div>`;
   },
   lube() {
     if (!R?.lube) return '';
@@ -2308,11 +2308,11 @@ $('#recGo').onclick = async () => {
 
     const bearingsUsed = R2.bearingsUsed || [];
     const brgBanner = bearingsUsed.length
-      ? `<p class="note"><b>출력 베어링:</b> ${bearingsUsed.length}종 · 각 추천안에서 대용 한계토크와 기울임 강성 확인</p>`
+      ? `<p class="note"><b>출력 베어링:</b> ${bearingsUsed.length}종 · 각 추천안에서 베어링 M0(참고)·외력 fs와 기울임 강성 확인</p>`
       : '';
     const bearingDetails = r => {
       const { bearing: b, bearingLimits: bl, bearingStiffness: bs } = r;
-      return `<b>${esc(b.maker + ' ' + b.model)}</b><br><small class="note">d${b.d}×D${b.D}×B${b.B} · dp ${fmt(bl.dp, 1)} mm<br>대용 한계 M0 ${fmt(bl.T_lim, 1)} · 정격 ${fmt(bl.T_rated, 1)} · 피크 ${fmt(bl.T_peak, 1)} N·m<br>Km ${bs?.Km ? fmt(bs.Km, 1) + ' N·m/arcmin' : '계산 불가'} · ${esc(bs?.method || '')}<br>치 파손 한계 토크 ${fmt(r.rootCapacity, 1)} N·m (베어링 한계 대비 ${fmt(r.rootCapacity / bl.T_lim, 2)}배)<br>한계 치근 SF ${fmt(r.rootAtLimit.SF, 2)} · 치면 SH ${fmt(r.rootAtLimit.SH, 2)} (참고)</small>`;
+      return `<b>${esc(b.maker + ' ' + b.model)}</b><br><small class="note">d${b.d}×D${b.D}×B${b.B} · dp ${fmt(bl.dp, 1)} mm<br>M0 참고 ${fmt(bl.T_lim, 1)} · 정격 ${fmt(bl.T_rated, 1)} · 피크 ${fmt(bl.T_peak, 1)} · 비상 ${fmt(bl.T_emerg, 1)} N·m<br>Km ${bs?.Km ? fmt(bs.Km, 1) + ' N·m/arcmin' : '계산 불가'} · ${esc(bs?.method || '')}<br>치 파손 한계 토크 ${fmt(r.rootCapacity, 1)} N·m (비상 토크 대비 ${bl.T_emerg > 0 ? fmt(r.rootCapacity / bl.T_emerg, 2) : '—'}배)<br>비상 치근 SF ${fmt(r.rootAtLimit.SF, 2)} · 치면 SH ${fmt(r.rootAtLimit.SH, 2)} (참고)</small>`;
     };
     const tierTag = R2.modTierUsed ? ` · 모듈 ${R2.modTierUsed}순위까지 탐색` : '';
     const covBanner = `<p class="note"><b>탐색 결과:</b> ${cov.satisfied ? `<span class="good">완전 충족 ${cov.foundCount}안 확보 (≥${cov.targetMin}안 달성)</span>` : `<span class="bad">완전 충족 ${cov.foundCount}안 (목표 ≥${cov.targetMin}안 미만)</span>`}${tierTag} · 탐색 ${R2.searched.toLocaleString()} → 정밀평가 ${R2.evaluated} · ${R2.ms} ms${cov.failReasons.length ? `<br>주요 제한: ${esc(cov.failReasons.slice(0, 3).join(' · '))}` : ''}${cov.relaxations.length ? `<br>완화 제안: ${esc(cov.relaxations.join(' · '))}` : ''}</p>`;

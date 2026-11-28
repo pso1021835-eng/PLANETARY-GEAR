@@ -175,17 +175,17 @@
     };
   }
 
-  // ---- Stage 1-B: 토크 기준 B (정격=의뢰, 피크=2.5×, 비상=5×) + 출력 베어링 외력 정격 fs≥3 AND 비상 fs≥1 + L10 + M0 점검
+  // ---- Stage 1-B: 토크 기준 B (정격=의뢰, 피크=2×, 비상=3×, 전문가 지정값 우선) + 출력 베어링 외력 정격 fs≥3 AND 비상 fs≥1 + L10 + M0 참고
   function evaluateBearingLimits(b, req) {
     const dp = dpOf(b);
     const s0Req = Math.max(3, req.s0 > 0 ? req.s0 : 3); // 토크 기준 B: 공칭 정격 외력 정적 안전율 fs = C0/P0 ≥ 3 기본
-    const s0EmergReq = 1.0; // 비상(×5) 외력 정적 안전율 fs ≥ 1.0 필수
+    const s0EmergReq = 1.0; // 비상(×3) 외력 정적 안전율 fs ≥ 1.0 필수
     // M0: 카탈로그 정정격 역산 기울임 모멘트 (참고·점검 표시 전용, 토크 상한 강제 안 함)
     const M0 = b.C0 * dp / 2000;
     const reqTr = req.Trated > 0 ? req.Trated : 0;
-    const reqTp = req.Tpeak > 0 ? req.Tpeak : reqTr * 2.5;
-    const reqTe = req.Temerg > 0 ? req.Temerg : reqTr * 5;
-    const ke = reqTr > 0 && reqTe > 0 ? Math.abs(reqTe / reqTr) : 5;
+    const reqTp = req.Tpeak > 0 ? req.Tpeak : +(reqTr * 2).toFixed(2);
+    const reqTe = req.Temerg > 0 ? req.Temerg : +(reqTr * 3).toFixed(2);
+    const ke = reqTr > 0 && reqTe > 0 ? Math.abs(reqTe / reqTr) : 3;
     const T_rated = reqTr;
     const T_peak = reqTp;
     const T_emerg = reqTe;
@@ -260,9 +260,9 @@
       return (x.b.D - y.b.D) || (Number(ySlim) - Number(xSlim)) || (x.b.B - y.b.B) || (y.b.C0 - x.b.C0) || bearingId(x.b).localeCompare(bearingId(y.b));
     });
 
-    const maxB = Math.max(3, opt.maxBearings || RULE.maxBearings);
+    const maxB = Math.max(5, opt.maxBearings || RULE.maxBearings);
     if (qualifying.length) {
-      // 외경별 대표 1종으로 압축 (서로 다른 외경에서 최소·중간·최대 선택)
+      // 외경별 대표 1종으로 압축 (서로 다른 외경에서 실제 최소·중간·최대 선택, 박형 필터로 최대/최소 제외 금지)
       const byOD = [];
       const seenOD = new Set();
       for (const q of qualifying) {
@@ -270,16 +270,11 @@
         seenOD.add(q.b.D);
         byOD.push(q);
       }
-      // 최소 형번(경량): 박형(d/dp>=0.80) 충족 중 최소 외경 우선
-      const slimQual = byOD.filter(x => (x.b.d / x.lim.dp) >= 0.80);
-      const minPool = slimQual.length ? slimQual : byOD;
-      const minEntry = { ...minPool[0], sizeRole: 'light' };
-      // 최대 형번(고토크·고강성): 외경 제약 내 최대 외경(박형 우선, 동일 최대 외경이면 C0 최대)
-      const maxOD = byOD[byOD.length - 1].b.D;
-      const nearMax = byOD.filter(x => x.b.D >= maxOD - 4 && (x.b.d / x.lim.dp) >= 0.78);
-      const maxPick = (nearMax.length ? nearMax[nearMax.length - 1] : byOD[byOD.length - 1]);
-      const maxEntry = { ...maxPick, sizeRole: 'high' };
-      // 중간 형번(표준 균형): min과 max 사이 중간 외경에 가장 가까운 박형(또는 일반) 베어링
+      // 최소 형번(경량): 외력·치수 충족 실제 최소 외경
+      const minEntry = { ...byOD[0], sizeRole: 'light' };
+      // 최대 형번(고토크·고강성): 외경 제약 내 실제 최대 외경
+      const maxEntry = { ...byOD[byOD.length - 1], sizeRole: 'high' };
+      // 중간 형번(표준 균형): min과 max 사이 중간 외경에 가장 가까운 충족 베어링
       const targetMidD = (minEntry.b.D + maxEntry.b.D) / 2;
       const midCands = byOD.filter(x => x.b.D > minEntry.b.D && x.b.D < maxEntry.b.D);
       const midSlim = midCands.filter(x => (x.b.d / x.lim.dp) >= 0.78);
@@ -306,7 +301,11 @@
       pushUniq(minEntry);
       pushUniq(midEntry);
       pushUniq(maxEntry);
-      // 여분 슬롯은 나머지 충족 후보로 채움
+      // 장착 불가 대비 백업: 최소측 박형 1종 + 최대측 차순위 1종을 여분 슬롯에 포함
+      const slimMinBackup = byOD.find(x => (x.b.d / x.lim.dp) >= 0.78 && x.b.D > minEntry.b.D);
+      if (slimMinBackup && picked.length < maxB) pushUniq({ ...slimMinBackup, sizeRole: 'extra' });
+      const nearMaxBackup = [...byOD].reverse().find(x => x.b.D < maxEntry.b.D && x.b.D > (midEntry?.b.D ?? minEntry.b.D));
+      if (nearMaxBackup && picked.length < maxB) pushUniq({ ...nearMaxBackup, sizeRole: 'extra' });
       for (const q of byOD) {
         if (picked.length >= maxB) break;
         pushUniq({ ...q, sizeRole: 'extra' });
@@ -772,11 +771,11 @@
     for (const k of ['req', 'materials', 'lube', 'loads', 'design', 'reliability', 'perf', 'mc', 'anim']) {
       if (base[k]) D[k] = clone(base[k]);
     }
-    // 토크 기준 B (T22): 정격=의뢰, 피크=2.5×, 비상=5× (전문가 지정값 우선), 출력 베어링 외력 fs≥3(공칭) + L10
+    // 토크 기준 B (T22b): 정격=의뢰, 피크=2×, 비상=3× (전문가 지정값 우선), 출력 베어링 외력 정격 fs≥3 & 비상 fs≥1 + L10
     const lim = cand.lim;
     const reqTr = base.req?.Trated > 0 ? base.req.Trated : 0;
-    const reqTp = base.req?.Tpeak > 0 ? base.req.Tpeak : +(reqTr * 2.5).toFixed(2);
-    const reqTe = base.req?.Temerg > 0 ? base.req.Temerg : +(reqTr * 5).toFixed(2);
+    const reqTp = base.req?.Tpeak > 0 ? base.req.Tpeak : +(reqTr * 2).toFixed(2);
+    const reqTe = base.req?.Temerg > 0 ? base.req.Temerg : +(reqTr * 3).toFixed(2);
     D.req.Trated = reqTr;
     D.req.Tpeak = reqTp;
     D.req.Temerg = reqTe;
@@ -1563,24 +1562,44 @@
   }
 
   function pickRepresentativeTop(distinctRows, topN) {
-    const chosen = [], used = new Set();
-    const takeBest = (pool, cmp, role, preferredSizeRole) => {
-      const avail = pool.filter(r => !used.has(r.gearKey));
-      const rolePool = preferredSizeRole ? avail.filter(r => r.sizeRole === preferredSizeRole) : [];
-      const sorted = (rolePool.length ? rolePool : avail).sort(cmp);
-      if (sorted.length) {
-        const pick = sorted[0];
-        used.add(pick.gearKey);
-        chosen.push({ ...pick, role });
-      }
-    };
+    const used = new Set();
     const feas = distinctRows.filter(r => r.fullyFeasible);
     const primaryPool = feas.length ? feas : distinctRows;
 
-    // 규칙 C: 표준=중간 크기, 경량=최소 크기, 고토크·고강성=외경 제약 내 최대 크기
-    takeBest(primaryPool, cmpStandard, '표준 균형 (n=3 우선)', 'standard');
-    takeBest(primaryPool, cmpLightweight, '저관성·고효율·경량', 'light');
-    takeBest(primaryPool, cmpHighTorque, '고토크·고강성', 'high');
+    // 규칙 C (장착·외력 통과 실제 최소/중간/최대 외경 기준):
+    // 1) 경량 = 실제 최소 외경 우선, 2) 고토크 = 실제 최대 외경 우선, 3) 표준 = 최소·최대 사이 중간 외경 우선
+    const pickLight = primaryPool.slice().sort(cmpLightweight)[0] || null;
+    if (pickLight) used.add(pickLight.gearKey);
+
+    const availHigh = primaryPool.filter(r => !used.has(r.gearKey));
+    const pickHigh = availHigh.sort(cmpHighTorque)[0] || null;
+    if (pickHigh) used.add(pickHigh.gearKey);
+
+    const availStd = primaryPool.filter(r => !used.has(r.gearKey));
+    let pickStd = null;
+    if (availStd.length) {
+      if (pickLight && pickHigh && pickHigh.OD - pickLight.OD > 1.0) {
+        const midOD = (pickLight.OD + pickHigh.OD) / 2;
+        const between = availStd.filter(r => r.OD > pickLight.OD + 0.5 && r.OD < pickHigh.OD - 0.5);
+        if (between.length) {
+          between.sort((a, b) => {
+            if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
+            if (Boolean(a.shiftApplied) !== Boolean(b.shiftApplied)) return Number(Boolean(a.shiftApplied)) - Number(Boolean(b.shiftApplied));
+            const md = compareQuantized(Math.abs(a.OD - midOD), Math.abs(b.OD - midOD), 10);
+            if (md !== 0) return md;
+            return cmpStandard(a, b);
+          });
+          pickStd = between[0];
+        }
+      }
+      if (!pickStd) pickStd = availStd.sort(cmpStandard)[0];
+      if (pickStd) used.add(pickStd.gearKey);
+    }
+
+    const chosen = [];
+    if (pickStd) chosen.push({ ...pickStd, role: '표준 균형 (n=3 우선)' });
+    if (pickLight) chosen.push({ ...pickLight, role: '저관성·고효율·경량' });
+    if (pickHigh) chosen.push({ ...pickHigh, role: '고토크·고강성' });
 
     // 나머지는 완전 충족안 우선, 부족 시 근접안(명시적 미달 상태)으로 topN까지 채움
     const rest = distinctRows.filter(r => !used.has(r.gearKey)).sort(cmpStandard);
@@ -1743,6 +1762,7 @@
     let totalSearched = 0;
     let integerBlocked = false;
 
+    const totalFeasibleCount = () => dedupeByGearCombo(allEvaluated).filter(r => r.fullyFeasible).length;
     const bearingNeed = bearingPool.length >= 3 ? 1 : RULE.topMin;
     const bearingSatisfied = bId => {
       const distinct = dedupeByGearCombo(allEvaluated.filter(r => bearingId(r.bearing) === bId));
@@ -1758,12 +1778,16 @@
     const tierStages = buildModTierStages(spec.mods);
     let modTierUsed = tierStages[0]?.tier ?? 1;
 
-    // 각 베어링(규칙 C: 최소·중간·최대)에 대해 무전위 모듈 1→2→3순위 먼저 탐색, 미확보 시에만 전위 허용 폴백
-    for (let bi = 0; bi < bearingPool.length; bi++) {
-      const bEntry = bearingPool[bi];
-      const bId = bearingId(bEntry.b);
-      if (bi >= 3 && allRolesSatisfied()) break;
-      for (const passes of shiftPhases) {
+    // 전체 무전위 우선(T22b): Phase 0 = 전체 베어링 후보에 대해 무전위(allowShift:false) 모듈 1→2→3순위 먼저 탐색.
+    // 전체 무전위 탐색 결과 전 항목 충족 3안 이상이면 전위 Phase 1에 진입하지 않음.
+    for (let shiftIdx = 0; shiftIdx < shiftPhases.length; shiftIdx++) {
+      const passes = shiftPhases[shiftIdx];
+      if (shiftIdx > 0 && totalFeasibleCount() >= RULE.topMin) break;
+      for (let bi = 0; bi < bearingPool.length; bi++) {
+        const bEntry = bearingPool[bi];
+        const bId = bearingId(bEntry.b);
+        if (bi >= 3 && allRolesSatisfied()) break;
+        if (shiftIdx > 0 && bearingSatisfied(bId)) continue;
         for (const tierStage of tierStages) {
           checkAbort(signal);
           modTierUsed = Math.max(modTierUsed, tierStage.tier);
@@ -1814,7 +1838,7 @@
           }
           if (integerBlocked || bearingSatisfied(bId)) break;
         }
-        if (integerBlocked || bearingSatisfied(bId)) break;
+        if (integerBlocked) break;
       }
       if (integerBlocked) break;
     }

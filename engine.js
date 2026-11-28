@@ -1261,7 +1261,7 @@
     const pureCtx = { ...ctx, D: pureD, basis: bdLoads.basis, idealSample: null };
     const limitTooth = capacity(pureCtx, { rpm: 0, static: true }, { SH: 0, SF: 1 });
     // 토크 기준 B (T22): 역구동 최대 충격 = min(비상 토크, 치 파손 한계) (limitBearing은 M0 참고값)
-    const limitEmerg = pos(D.req?.Temerg) ? D.req.Temerg : (pos(D.req?.Trated) ? D.req.Trated * 5 : limitBearing);
+    const limitEmerg = pos(D.req?.Temerg) ? D.req.Temerg : (pos(D.req?.Trated) ? D.req.Trated * 3 : limitBearing);
     const maxShock = limitEmerg == null ? limitTooth : Math.min(limitEmerg, limitTooth);
     const torque = p.torque ?? maxShock, rpmOut = p.rpmOut ?? Math.abs(D.req.rpm / ctx.ratio);
     const errors = [];

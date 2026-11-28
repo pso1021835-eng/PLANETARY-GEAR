@@ -92,7 +92,7 @@ async function checkGearSpecs(page, count, sharing) {
       `T20: 베어링 내륜 축방향 위치(${brgZMinLocal.toFixed(2)}) === 캐리어 보스 단(${brg3d.info.zBossShoulder.toFixed(2)})`);
     const first = await checkGearSpecs(page, 2);
 
-    // 3) 카드 2 클릭 → 카드 여유율 === 요약 여유율(토크 기준 B: 요구 정격=의뢰 20.0, 피크×2.5=50, 비상×5=100, 베어링 fs 표시, 한계(베어링) 제거)
+    // 3) 카드 2 클릭 → 카드 여유율 === 요약 여유율(토크 기준 B: 요구 정격=의뢰 20.0, 피크×2=40, 비상×3=60, 베어링 fs 표시, 한계(베어링) 제거)
     await page.click('[data-sp-pick="1"]');
     const check = await page.evaluate(() => ({
       cardMargin: (document.querySelector('[data-sp-card-margin="1"]')?.textContent || '').trim(),
@@ -110,9 +110,9 @@ async function checkGearSpecs(page, count, sharing) {
     assert.match(check.cardTier, /모듈 [123]순위/, '카드 모듈 우선순위 표기');
     assert.match(check.sumTier, /모듈 [123]순위/, '요약 모듈 우선순위 표기');
     assert.ok(check.sumReq.includes('/ 20.0 N·m'), `요약 요구 정격 = 의뢰값 20.0 N·m: ${check.sumReq}`);
-    assert.equal(check.sumPe, '50.0 · 100.0 N·m', `피크 2.5×(50) · 비상 5×(100) 표기: ${check.sumPe}`);
+    assert.equal(check.sumPe, '40.0 · 60.0 N·m', `피크 2×(40) · 비상 3×(60) 표기: ${check.sumPe}`);
     assert.match(check.sumFs, /정격 .*비상 .*M0/, `요약 정격/비상 fs + M0 점검 표기: ${check.sumFs}`);
-    assert.match(check.chip, /허용 정격.*요구 정격 20\.0 N·m.*피크 50\.0.*비상 100\.0.*정격 fs .*비상 fs/, `상단 칩 T22b 용어 통일: ${check.chip}`);
+    assert.match(check.chip, /허용 정격.*요구 정격 20\.0 N·m.*피크 40\.0.*비상 60\.0.*정격 fs .*비상 fs/, `상단 칩 T22b 용어 통일: ${check.chip}`);
     assert.ok(!check.chip.includes('한계(베어링)'), '상단 칩 한계(베어링) 표기 제거');
     const chosen = await checkGearSpecs(page, 2);
     assert.notDeepEqual(chosen, first, '추천안 전환 시 치수표도 갱신');

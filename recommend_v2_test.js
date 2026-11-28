@@ -43,8 +43,8 @@ async function main() {
     const limThk = V2.evaluateBearingLimits(thk, { Trated: 50, rpm: 2000, lifeH: 5000, ratio: 16, ext: { Fr: 80, Fa: 30, M: 10 } });
     assert.ok(Math.abs(limIko.M0 - iko.C0 * ((iko.d + iko.D) / 2) / 2000) < 1e-6);
     assert.equal(limIko.T_rated, 50, '토크 기준 B: 정격 = 의뢰');
-    assert.equal(limIko.T_peak, 125, '토크 기준 B: 피크 = 2.5×');
-    assert.equal(limIko.T_emerg, 250, '토크 기준 B: 비상 = 5×');
+    assert.equal(limIko.T_peak, 100, '토크 기준 B: 피크 = 2×');
+    assert.equal(limIko.T_emerg, 150, '토크 기준 B: 비상 = 3×');
     assert.equal(limIko.s0Req, 3, '토크 기준 B: 출력 베어링 외력 fs ≥ 3 기본');
     assert.ok(limIko.s0Ext > 3 && limIko.extOk, '외력 fs≥3 + L10 충족');
     assert.match(limIko.formulaSource, /IKO/);
@@ -252,11 +252,11 @@ async function main() {
     console.log(`8) AbortSignal cancel (${cancelDelay.toFixed(1)}ms < 50ms) & clean re-run: PASS`);
   }
 
-  // 9) T22 토크 기준 B (정격=의뢰, 피크×2.5, 비상×5, 외력 fs≥3 차단) + noRegression + THK Km + 무부하 실출력 구분
+  // 9) T22 토크 기준 B (정격=의뢰, 피크×2, 비상×3, 전문가 명시값 유지, 외력 fs≥3 차단) + noRegression + THK Km + 무부하 실출력 구분
   {
     // 외력 과다(M=30 N·m → CRBT305A P0=1690 N, fs=C0/P0=1.17 < 3) 시 출력 베어링 fs 미달 → fullyFeasible=false 필수
     const baseQ2 = makeBase({
-      Trated: 8, Tpeak: 20, Temerg: 40, rpm: 1500, lifeH: 5000, ratio: 4, Dmax: 45, Lmax: 30, s0: 3,
+      Trated: 8, Tpeak: 16, Temerg: 24, rpm: 1500, lifeH: 5000, ratio: 4, Dmax: 45, Lmax: 30, s0: 3,
       ext: { Fr: 100, Fa: 50, M: 30 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
     }, 1, false);
     const resQ2 = await V2.run(baseQ2, { ratio: 4, OD: 45, H: 30, bearing: 'IKO CRBT305A', lockBearing: true, betas: [0, 12], modes: { one: true, shared: false, sep: false } }, ENV);
@@ -266,8 +266,8 @@ async function main() {
     assert.ok(resQ2.recommendations.every(r => !r.fullyFeasible && r.failKeys.has('brg:fs')), '외력 fs<3 미달(brg:fs) 기록 필수');
     for (const r of resQ2.recommendations) {
       assert.equal(r.D.req.Trated, 8, '정격 = 의뢰값 유지');
-      assert.equal(r.D.req.Tpeak, 20, '피크 = 2.5× 유지');
-      assert.equal(r.D.req.Temerg, 40, '비상 = 5× 유지');
+      assert.equal(r.D.req.Tpeak, 16, '피크 = 2× 유지');
+      assert.equal(r.D.req.Temerg, 24, '비상 = 3× 유지');
       assert.ok(!r.fails.some(f => /^verdict:비상/.test(f.key)), '비상에서 치면을 포함하는 엔진 집계는 필수 제외');
       assert.equal(r.failKeys.has('gear:root-at-emerg'), r.rootAtLimit.SF < 1, '비상에서 치근 SF만 필수');
       if (!r.R.peakCheck.ok) assert.ok(r.fails.some(f => /^verdict:피크/.test(f.key)), '피크 기어 판정 유지');
@@ -316,10 +316,10 @@ async function main() {
       { tier: 3, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0] },
     ], '모듈 3단계 누적 파티션 일치');
 
-    // T22b 베어링 크기 규칙 C(경량=최소, 표준=중간, 고토크=최대) + 비상 fs≥1 + 전위 최후순위 + T18 모듈 우선순위:
-    // 의뢰 20 / i=16 / Ø90 / H55 → 3안 외경 뚜렷이 다르고 고토크안 ≥ Ø81(90%) 근처, 모두 정격 fs≥3 & 비상 fs≥1
+    // T22b 베어링 크기 규칙 C(경량=최소, 표준=중간, 고토크=최대) + 피크×2/비상×3 + 비상 fs≥1 + 전체 무전위 우선 + T18 모듈 우선순위:
+    // 의뢰 20 / 피크 40 / 비상 60 / i=16 / Ø90 / H55 → 3안 외경 뚜렷이 다르고 고토크안 ≥ Ø81(90%) 근처, 모두 정격 fs≥3 & 비상 fs≥1
     const baseT1 = makeBase({
-      Trated: 20, Tpeak: 50, Temerg: 100, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
+      Trated: 20, Tpeak: 40, Temerg: 60, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
       ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
     }, 2, false);
     const rT1 = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
@@ -336,7 +336,26 @@ async function main() {
     const rT1b = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [1.0, 0.7, 0.8, 0.5, 0.6, 0.4], betas: [12, 0] }, ENV);
     assert.equal(JSON.stringify(V2.toDeterministicSnapshot(rT1b)), JSON.stringify(V2.toDeterministicSnapshot(rT1)), '모듈 입력 순서 무관 결정성 유지');
 
-    // 비상 외력 fs < 1 차단 검증: 정격 fs=3.6(≥3)이지만 비상(×5) fs=0.72(<1)인 경우 미달 처리 필수
+    // R-T22 차단 3 회귀: 20/40/60 N·m · Ø80×55 → 박형 필터로 Ø80 CRBHV5013A 제외 금지, 실제 최대 외경 Ø80 선별
+    const base80 = makeBase({
+      Trated: 20, Tpeak: 40, Temerg: 60, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 80, Lmax: 55,
+      ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
+    }, 2, false);
+    const r80 = await V2.run(base80, { ratio: 16, OD: 80, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
+    assert.equal(r80.status, 'ok', 'Ø80×55 3안 탐색 충족');
+    const [std80, light80, high80] = r80.recommendations.slice(0, 3);
+    assert.ok(high80.OD >= 79.5, `R-T22 차단 3: Ø80×55 고토크안은 실제 최대 외경 Ø80 선별 (실제 Ø${high80.OD}, ${high80.bearing.model})`);
+    assert.ok(light80.OD < std80.OD && std80.OD < high80.OD,
+      `Ø80×55 3안 외경 분산 (경량 Ø${light80.OD} < 표준 Ø${std80.OD} < 고토크 Ø${high80.OD})`);
+
+    // 전문가 명시 피크/비상 배율 유지 확인 (예: 피크 55, 비상 85 입력 시 2×/3×로 덮어쓰지 않음)
+    const limCustom = V2.evaluateBearingLimits(ENV.bearings.find(b => b.model === 'CRBT505A'), {
+      Trated: 20, Tpeak: 55, Temerg: 85, rpm: 2000, lifeH: 5000, ratio: 16, ext: { Fr: 80, Fa: 30, M: 10 },
+    });
+    assert.equal(limCustom.T_peak, 55, '전문가 명시 피크 유지');
+    assert.equal(limCustom.T_emerg, 85, '전문가 명시 비상 유지');
+
+    // 비상 외력 fs < 1 차단 검증: 전문가 비상 5×(100 N·m)에서 정격 fs≥3이지만 비상 fs<1인 경우 미달 처리 필수
     const limEmergFail = V2.evaluateBearingLimits(ENV.bearings.find(b => b.model === 'CRBT505A'), {
       Trated: 20, Tpeak: 50, Temerg: 100, rpm: 2000, lifeH: 5000, ratio: 16, ext: { Fr: 100, Fa: 40, M: 21 },
     });
@@ -344,7 +363,7 @@ async function main() {
 
     // 최소 베어링 1순위 {0.4, 0.6}만으로 ≥3안 충족 시 2·3순위 미확장 (단일 베어링 잠금 기준)
     const baseT1Only = makeBase({
-      Trated: 25, Tpeak: 62.5, Temerg: 125, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
+      Trated: 25, Tpeak: 50, Temerg: 75, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
       ext: { Fr: 100, Fa: 40, M: 15 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
     }, 2, false);
     const rT1Only = await V2.run(baseT1Only, { ratio: 16, OD: 90, H: 55, bearing: 'IKO CRBHV6013A', lockBearing: true, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);

@@ -31,8 +31,8 @@
     D.materials = [...D.materials.slice(0, 3), ...D.materials.slice(0, 3)];
     const T = Math.max(0.5, +S.input.Trated || 20);
     D.req.Trated = T;
-    D.req.Tpeak = +(T * 2.5).toFixed(2);
-    D.req.Temerg = +(T * 5).toFixed(2);
+    D.req.Tpeak = +(T * 2).toFixed(2);
+    D.req.Temerg = +(T * 3).toFixed(2);
     D.req.s0 = 1;
     D.req.ratio = Math.max(2, +S.input.ratio || 16);
     D.req.Dmax = Math.max(20, +S.input.OD || 90);
@@ -64,7 +64,7 @@
     const se = r.bearingLimits?.s0Emerg;
     if (fin(se)) return se;
     const fs = brgFsOf(r);
-    return fin(fs) ? fs / 5 : Infinity;
+    return fin(fs) ? fs / 3 : Infinity;
   };
   const brgM0Of = r => {
     if (fin(r.bearingLimits?.M0)) return r.bearingLimits.M0;
@@ -79,8 +79,8 @@
     const D = JSON.parse(JSON.stringify(item.D));
     const T = Math.max(0.5, +S.input.Trated || 20);
     D.req.Trated = T;
-    D.req.Tpeak = +(T * 2.5).toFixed(2);
-    D.req.Temerg = +(T * 5).toFixed(2);
+    D.req.Tpeak = +(T * 2).toFixed(2);
+    D.req.Temerg = +(T * 3).toFixed(2);
     D.req.s0 = 1;
     D.name = `추천안 · ${roleOf(item, S.pick)} (i=${item.ratio.toFixed(1)})`;
     return D;
@@ -89,7 +89,7 @@
   function html(gearSpecs) {
     const inp = S.input;
     const reqT = Math.max(0.5, +inp.Trated || 20);
-    const peakT = reqT * 2.5, emergT = reqT * 5;
+    const peakT = reqT * 2, emergT = reqT * 3;
     const cardsHTML = S.recs.length ? S.recs.map((r, i) => {
       const cap = capOf(r), fails = failOf(r), m = marginPctOf(r, reqT), fs = brgFsOf(r), fsE = brgEmergFsOf(r);
       const cls = fails === 0 ? 'ok' : fails <= 1 ? 'warn' : 'bad';
@@ -104,7 +104,7 @@
         <div class="sp-meta">
           <div>여유율 (요구 ${reqT.toFixed(1)} 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
           <div>베어링 · 정격/비상 fs<b data-sp-card-fs="${i}">${esc(brgModel)} · fs ${fmtFs(fs)} / ${fmtFs(fsE)}</b></div>
-          <div>피크 · 비상 (×2.5 / ×5)<b data-sp-card-req="${i}">${peakT.toFixed(0)} · ${emergT.toFixed(0)} N·m</b></div>
+          <div>피크 · 비상 (×2 / ×3)<b data-sp-card-req="${i}">${peakT.toFixed(0)} · ${emergT.toFixed(0)} N·m</b></div>
           <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}${shiftTag}</b></div>
         </div>
       </article>`;
@@ -123,7 +123,7 @@
           <div class="sp-kpis">
             <div class="sp-kpi"><span>허용 정격 / 요구 정격</span><b data-sp-sum-req>${cap.toFixed(1)} / ${reqT.toFixed(1)} N·m</b></div>
             <div class="sp-kpi"><span>여유율 (요구 정격 대비)</span><b class="${m >= 0 ? 'good' : 'bad'}" data-sp-sum-margin>${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
-            <div class="sp-kpi"><span>피크 · 비상 (×2.5 / ×5)</span><b data-sp-sum-pe>${peakT.toFixed(1)} · ${emergT.toFixed(1)} N·m</b></div>
+            <div class="sp-kpi"><span>피크 · 비상 (×2 / ×3)</span><b data-sp-sum-pe>${peakT.toFixed(1)} · ${emergT.toFixed(1)} N·m</b></div>
             <div class="sp-kpi"><span>정격 fs · 비상 fs (M0 점검)</span><b data-sp-sum-fs>정격 ${fmtFs(fs)} · 비상 ${fmtFs(fsE)}${fin(m0) ? ` · M0 ${m0.toFixed(1)}` : ''}</b></div>
           </div>
           <p class="sp-gov note" data-sp-sum-tier>감속비 <b>${sel.ratio.toFixed(2)}:1</b> · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · <b>${massGOf(sel)}g</b> · 지배: <b>${esc(sel.gov || '—')}</b> · 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')}</b>${sel.modTierLabel ? ` · <b>${esc(sel.modTierLabel)}</b> (${esc((sel.stages || []).map(s => 'm' + s.m).join('+'))})` : ''}${sel.shiftApplied ? ' · <b>전위 적용</b>' : ''}</p>
@@ -216,7 +216,7 @@
     };
     if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
       try {
-        const w = new Worker('recommend-worker.js?v=t18-2');
+        const w = new Worker('recommend-worker.js?v=t22b-2');
         S.worker = w;
         w.onmessage = ({ data }) => {
           if (data.progress) {
