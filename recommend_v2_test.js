@@ -307,14 +307,14 @@ async function main() {
     console.log('9) Q2-A blocking regression + noRegression invariants + THK chart Km + unloaded output: PASS');
   }
 
-  // 10) 모듈 규칙 (사용자 2026-11-28: 자동 탐색 0.4·0.6만)
+  // 10) 모듈 규칙 (사용자 2026-11-29: 자동 탐색 0.4·0.6 → 0.8·1.0, 0.5·0.7 제외)
   {
     assert.equal(V2.moduleTier(0.4), 1);
     assert.equal(V2.moduleTier(0.6), 1);
-    // 사용자 2026-11-28: 자동 탐색 모듈은 0.4·0.6만 → 0.5·0.7·0.8·1.0은 순위 밖(사용자 지정)
-    for (const m of [0.5, 0.7, 0.8, 1.0]) assert.equal(V2.moduleTier(m), 2);
-    assert.deepEqual(V2.RULE.mods, [0.4, 0.6]);
-    assert.deepEqual(V2.buildModTierStages([0.4, 0.6]), [{ tier: 1, mods: [0.4, 0.6] }], '모듈 1단계 (0.4·0.6)');
+    for (const m of [0.8, 1.0]) assert.equal(V2.moduleTier(m), 2);
+    for (const m of [0.5, 0.7]) assert.equal(V2.moduleTier(m), 3);   // 제외 모듈 = 순위 밖
+    assert.deepEqual(V2.RULE.mods, [0.4, 0.6, 0.8, 1.0]);
+    assert.deepEqual(V2.buildModTierStages([0.4, 0.6, 0.8, 1.0]), [{ tier: 1, mods: [0.4, 0.6] }, { tier: 2, mods: [0.4, 0.6, 0.8, 1.0] }], '모듈 2단계');
 
     // T26 출력 베어링 수급 우선순위 (1: THK RA → 2: THK RAU → 3: IKO CRBS…8 → 4: IKO CRBS…V → 5: IKO CRBT → 6: 그 외 "수급 확인 필요")
     assert.equal(V2.bearingSupplyTier({ maker: 'THK', series: 'RA', model: 'RA5008' }), 1);
@@ -460,9 +460,9 @@ async function main() {
     assert.equal(rT1Only.modTierUsed, 1, '1순위 {0.4, 0.6}만으로 ≥3안 확보 시 2순위 미확장');
     assert.ok(rT1Only.recommendations.slice(0, 3).every(r => r.modTier === 1 && r.modTierLabel === '모듈 1순위'), '상위 3안 모두 모듈 1순위');
 
-    // 사용자 2026-11-28: 0.5·0.7·0.8·1.0만 요청해도 자동 탐색은 0.4·0.6만 사용 (제외 모듈은 절대 후보 아님)
+    // 사용자: 0.5·0.7은 요청해도 자동 탐색 후보 아님
     const rEx = await V2.run(baseT1Only, { ratio: 16, OD: 90, H: 55, bearing: 'IKO CRBHV6013A', lockBearing: true, mods: [0.5, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
-    assert.ok(rEx.recommendations.every(r => r.stages.every(st => [0.4, 0.6].includes(st.m))), '제외 모듈(0.5·0.7·0.8·1.0) 후보 없음');
+    assert.ok(rEx.recommendations.every(r => r.stages.every(st => [0.4, 0.6, 0.8, 1.0].includes(st.m))), '제외 모듈(0.5·0.7) 후보 없음');
     console.log('10) T22b bearing rule C (min/mid/max OD spread) + emerg fs>=1 + zero-shift-first + T18 tiers: PASS');
   }
 

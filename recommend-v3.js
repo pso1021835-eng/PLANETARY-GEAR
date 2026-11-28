@@ -15,7 +15,7 @@
   };
   const ROLE_ORDER = ['standard', 'light', 'high'];
   const RULE = {
-    ratioTol: 0.01,          // 총 감속비 ±1% (기존 규칙)
+    ratioTol: 1e-6,          // 총 감속비 = 요청값과 정확히 일치 (외부 리뷰·사용자 추천 A, 2026-11-29: ±1% 근사 금지)
     bPerMod: 10,             // b ≥ 10·m (T29 사용자)
     bPerD1: 1.0,             // b ≤ 1.0·d(썬) (AD-2 설계 상한, 치폭 하중 쏠림 방지)
     screenKeep: 14,          // 역할별 정밀 재검증 후보 수 (탐색 가정값)
@@ -23,8 +23,9 @@
     sizeIters: 5,            // 치폭 보정 반복 (탐색 가정값)
     sunRim: 1.25 * 2.25,     // 중공 썬 림 ≥ 1.25·ht (ISO 6336-3 YB=1 경계 + 여유, 가정값)
     odLower: false,          // 외경 하한 미적용(상한만, 하한은 순위로): 하한 강제 시 큰 기어 ↔ 여유율 상한 충돌로 공석 — 사용자 확인 대상
-    mods: [0.4, 0.6],        // 사용자 2026-11-28: 자동 탐색 모듈은 0.4·0.6만 (0.5·0.7·0.8·1.0 제외)
+    mods: [0.4, 0.6, 0.8, 1.0], // 사용자 2026-11-29: 자동 탐색 모듈 0.4·0.6·0.8·1.0 (0.5·0.7 제외)
     stage1LeStage2: true,    // 1단 링 외경 ≤ 2단 (사용자)
+    exploreVerifyMax: 70,    // 탐색 재검증 대상 최대 수 (속도)
     extraMax: 15,            // 추가 후보 최대 개수 (사용자 2026-11-28)
     lightMassGap: 0.20,      // 경량안은 표준안보다 20% 이상 가벼움 (사용자 2026-11-28)
     highStage2Margin: 0.20,  // 고토크 2단 용량 ≥ 1단 × 1.2 (사용자 확정 2026-11-28)
@@ -319,6 +320,26 @@
     const finalize = (roleId, r) => ({ ...r, ringOD: ringODof(r), roleId, role: roleLabel(ROLES[roleId].title, r), marginPct: (r.cap / T - 1) * 100, marginWindowPct: ROLES[roleId].margin[1] * 100, overMargin: !!r.overMargin, grade5: grade5Of(r, T, env.E) });
     const miss = (roleId, reason) => missingRoles.push({ roleId, title: ROLES[roleId].title, reason });
     const noBrgMsg = '외경 상한 내 외력·수명 충족 출력 베어링 없음';
+    // 공석 사유 = 실제 탈락 원인 (외부 리뷰 #4): 탐색 단계 집계(funnel)·정밀 검증 탈락(evalFails) 최다 원인
+    const dbMaxRing = Math.max(...rows.map(r => r.OD));
+    const why = (list, roleId, floorMsg) => {
+      if (list.noBrg) return noBrgMsg;
+      const fn = list.funnel || {}, ev = list.evalFails || {};
+      const role = ROLES[roleId], ODhi = spec.OD * role.env[1];
+      const dbNote = ODhi > dbMaxRing + 2 ? ` · DB 최대 링 외경 약 Ø${dbMaxRing.toFixed(0)}(모듈 0.4·0.6, Zr≤130) 한계로 더 큰 외경을 못 씀` : '';
+      if (!fn.ratio) {
+        if (spec.hollow > 0 && fn.hollow > 0) return `중공 Ø${spec.hollow}을 통과하는 썬기어로는 감속비 ${spec.ratio} 조합 불가 (DB ${fn.hollow}건 탈락)`;
+        return `목표 외경 안에서 감속비 ${spec.ratio}에 맞는 1·2단 조합 없음` + dbNote;
+      }
+      if (!fn.pass) {
+        const top = [['1단 링이 2단보다 커지는 조합만 남음', fn.stage1Big], ['출력 베어링이 2단 링 안에 들어가지 않음', fn.bore], ['치폭 ≤ 썬 지름 안에서 요구 토크 부족', fn.width], ['목표 길이 초과', fn.length]].sort((a, b) => b[1] - a[1])[0];
+        return top[0] + dbNote;
+      }
+      const topEv = Object.entries(ev).sort((a, b) => b[1] - a[1])[0];
+      if (!topEv) return floorMsg || '역할 조건 충족안 없음';
+      if (/이전 역할|질량 순서/.test(topEv[0]) && floorMsg) return floorMsg;
+      return '정밀 검증 탈락: ' + topEv[0] + dbNote;
+    };
 
     // 3안 일관성(사용자 D010): 경량 < 표준 < 고토크 (정격·질량), 경량은 표준보다 RULE.lightMassGap(20%) 이상 가벼움
     const pool = [];                                            // 추가 후보 (사용자 2A: 다양한 조합 최대한 노출)
@@ -331,34 +352,39 @@
       // 경량 순위대로, 조건(정격↑·20% 이상 무거움)을 만족하는 표준이 있는 첫 경량안 채택
       let pair = null;
       for (const L of lights) {
-        const S = stds.find(s => s.cap > L.cap + 1e-3 && L.mass <= (1 - RULE.lightMassGap) * s.mass + 1e-12);
+        const S = stds.find(s => s.gearKey !== L.gearKey && s.cap > L.cap + 1e-3 && L.mass <= (1 - RULE.lightMassGap) * s.mass + 1e-12);
         if (S) { pair = [L, S]; break; }
       }
       if (pair) { results.light = finalize('light', pair[0]); results.standard = finalize('standard', pair[1]); }
       else {
         results.light = finalize('light', lights[0]);
-        miss('standard', stds.noBrg ? noBrgMsg : stds.length ? '경량안보다 20% 이상 무겁고 정격 높은 표준안 없음' : '역할 창 안에서 경량안보다 정격 높은 안 없음');
+        miss('standard', stds.length ? '경량안보다 20% 이상 무겁고 정격 높은 표준안 없음' : why(stds, 'standard', '역할 창 안에서 경량안보다 정격 높은 안 없음'));
       }
     } else {
-      miss('light', lights.noBrg ? noBrgMsg : '역할 창(여유율 0~5%·외경·길이) 충족안 없음');
+      miss('light', why(lights, 'light'));
       const stds = await searchRole('standard', -Infinity, -Infinity, 4);
       stds.forEach(r => pool.push(['standard', r]));
-      if (stds[0]) results.standard = finalize('standard', stds[0]); else miss('standard', stds.noBrg ? noBrgMsg : '역할 창 충족안 없음');
+      if (stds[0]) results.standard = finalize('standard', stds[0]); else miss('standard', why(stds, 'standard'));
     }
     const prev = results.standard || results.light;
     const highs = await searchRole('high', prev ? prev.cap + 1e-3 : -Infinity, prev ? prev.mass - 1e-12 : -Infinity, 4);
     highs.forEach(r => pool.push(['high', r]));
     if (highs[0]) results.high = finalize('high', highs[0]);
-    else miss('high', highs.noBrg ? noBrgMsg : prev ? '역할 창 안에서 ' + (results.standard ? '표준안' : '경량안') + '보다 정격 높은 안 없음' : '역할 창 충족안 없음');
+    else miss('high', why(highs, 'high', prev ? '역할 창 안에서 ' + (results.standard ? '표준안' : '경량안') + '보다 정격 높은 안 없음' : null));
 
-    // 같은 설계가 두 역할에 뽑히면 뒤 역할은 공석
+    // 같은 잇수 조합이 두 역할에 뽑히면 그 역할의 다음 후보로 대체 (외부 리뷰: 바로 공석 처리하던 문제). 대체안도 정격·질량 순서 유지
     const seen = new Set(), recommendations = [];
     for (const roleId of ROLE_ORDER) {
-      const r = results[roleId];
+      let r = results[roleId];
       if (!r) continue;
-      const k = r.gearKey;                                          // 같은 잇수 조합은 역할 중복 금지 (R-D010B-2)
-      if (seen.has(k)) { missingRoles.push({ roleId, title: ROLES[roleId].title, reason: '다른 역할과 동일안' }); continue; }
-      seen.add(k); recommendations.push(r);
+      if (seen.has(r.gearKey)) {
+        const others = recommendations;
+        const alt = pool.filter(([rid, x]) => rid === roleId && !seen.has(x.gearKey)).map(([, x]) => x)
+          .find(x => roleId !== 'high' || others.every(o => x.cap > o.cap + 1e-3 && x.mass >= o.mass - 1e-12));
+        if (!alt) { missingRoles.push({ roleId, title: ROLES[roleId].title, reason: '다른 역할과 같은 조합뿐 (대체 후보 없음)' }); continue; }
+        r = finalize(roleId, alt);
+      }
+      seen.add(r.gearKey); recommendations.push(r);
     }
     // 추가 후보: 역할 조건을 만족했지만 대표로 뽑히지 않은 조합 (같은 잇수·치폭 중복 제외, 최대 RULE.extraMax)
     const keyOf = r => r.gearKey + '|' + (r.bs || []).join('/');
@@ -386,7 +412,7 @@
   // 탐색 모드 (사용자 2026-11-29): 정격 토크·감속비를 비우고 목표 외경(필수)·길이만 넣으면
   // 그 외형 안에 들어가는 소형 감속기 조합을 감속비별로 넓게 찾아 '허용 정격'을 보여 준다.
   // 각 감속비마다 링 외경이 작은(가벼운) 짝 2개 + 큰(센) 짝 2개를 고르고, 치폭은 최소(10m)·최대(b=d썬, 길이 안) 두 가지로 정밀 계산.
-  const EXPLORE_RATIOS = [9, 10.5, 12, 14, 16, 20, 25, 30, 36, 42, 49];
+  const EXPLORE_RATIOS = [9, 10, 12, 14, 16, 20, 25, 30, 36, 42, 49];
   async function explore(baseDesign, rawSpec, env, opt = {}) {
     const t0 = Date.now();
     const V2 = env.V2 || root.PGDRecommendV2;
@@ -455,8 +481,39 @@
       }
     }
     // 같은 잇수·치폭 중복 제거 → 대표 3장(가장 가벼움 / 중간 / 가장 셈) + 나머지 목록 (허용 정격 큰 순)
-    const seen = new Set(), all = [];
-    for (const r of out.sort((x, y) => y.cap - x.cap)) { const key = r.gearKey + '|' + r.bs.join('/'); if (!seen.has(key)) { seen.add(key); all.push(r); } }
+    const seen = new Set(), all0 = [];
+    for (const r of out.sort((x, y) => y.cap - x.cap)) { const key = r.gearKey + '|' + r.bs.join('/'); if (!seen.has(key)) { seen.add(key); all0.push(r); } }
+    // 표시 허용 정격을 그 토크에서 재검증 (외부 리뷰 #1, 2026-11-29): 피크 2T·비상 3T·외력 T 비례로 전 항목 판정,
+    // 미달이면 실패 항목 비율만큼 T를 줄여 재판정(최대 4회). 통과한 최대 T = 검증 허용 정격. 통과 못하면 제외.
+    const verifyAt = (r, T) => {
+      const b2 = clone(base);
+      Object.assign(b2.req, { Trated: T, Tpeak: 2 * T, Temerg: 3 * T, ext: { Fr: 4 * T, Fa: 1.5 * T, M: 0.5 * T } });
+      const espec = { ratio: r.ratio, OD, H, hollow: rawSpec.hollow };
+      // 출력 베어링 한계도 그 토크·외력으로 다시 계산 (R-T36: T0 값 재사용 시 fs·L10 미검증)
+      const cand = { ...r.cand, lim: V2.evaluateBearingLimits(r.cand.bearing, Object.assign(clone(b2.req), { Dmax: OD, Lmax: H })) };
+      const D = V2.buildDesign(b2, espec, cand, r.bs, { grade: V2.RULE.grade }, env.E);
+      return V2.evaluateDesign(D, espec, cand, r.bs, { grade: V2.RULE.grade }, env);
+    };
+    const all = [];
+    for (const r of all0.slice(0, RULE.exploreVerifyMax)) {
+      if (opt.signal?.aborted) throw opt.signal.reason || new Error('취소');
+      let T = r.cap, lo = 0, hit = null;
+      for (let it = 0; it < 4 && T > T0; it++) {
+        const v = verifyAt(r, T);
+        if (v.ok && v.fullyFeasible && v.cap >= T - 1e-6) { hit = { v, T }; break; }
+        const ratios2 = (v.fails || []).filter(x => x.bound === 'min' && x.need > 0 && Number.isFinite(x.have)).map(x => {
+          const q = Math.max(0.05, x.have / x.need);
+          return /수명|L10/.test(x.label || '') ? Math.pow(q, 0.3) : q;          // 수명은 토크에 대해 비선형(지수 근사)
+        });
+        const fct = ratios2.length ? Math.min(0.97, Math.min(...ratios2) * 0.98) : 0.8;
+        T = Math.max(lo, T * fct);
+      }
+      if (!hit) continue;
+      all.push({ ...hit.v, cap: hit.T, ratedCap: hit.v.cap, ringOD: ringODof(hit.v), screen: r.screen, explore: true, verifiedT: hit.T });
+    }
+    all.sort((x, y) => y.cap - x.cap);
+    // 표시 중복 제거 (외부 리뷰): 감속비·검증 허용 정격(0.1)·질량(g)이 같은 조합은 1개만
+    { const sig = new Set(); for (let j = all.length - 1; j >= 0; j--) { const r = all[j]; const k = [r.ratio.toFixed(2), r.cap.toFixed(1), Math.round(r.mass * 1000)].join('|'); if (sig.has(k)) all.splice(j, 1); else sig.add(k); } }
     const tag = (r, roleId, title) => ({ ...r, roleId, role: title + ' (i=' + r.ratio.toFixed(1) + ')', marginPct: null, grade5: grade5Of(r, r.cap, env.E) });
     const recs = [];
     if (all.length) {
@@ -465,7 +522,7 @@
       const light = all.filter(r => r.mass <= minMass * 1.05).sort((x, y) => y.cap - x.cap)[0];
       const high = all[0];
       // 중간 = 정격이 경량과 최강 사이이고 질량도 그 사이인 안 중 무게 대비 토크가 좋은 안 (가벼움 < 중간 < 셈 일관성)
-      const mids = all.filter(r => r !== light && r !== high && r.cap > light.cap && r.cap < high.cap && r.mass >= light.mass && r.mass <= high.mass);
+      const mids = all.filter(r => r !== light && r !== high && r.cap > light.cap * 1.02 && r.cap < high.cap * 0.98 && r.mass >= light.mass && r.mass <= high.mass);
       const mid = mids.sort((x, y) => y.cap / y.mass - x.cap / x.mass)[0];
       recs.push(...[mid && tag(mid, 'standard', '탐색 · 중간'), tag(light, 'light', '탐색 · 가장 가벼움'), high !== light && tag(high, 'high', '탐색 · 가장 셈')].filter(Boolean));
     }

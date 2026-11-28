@@ -61,7 +61,7 @@ function base(T, i, OD, H) {
       assert.ok(Math.max(r.OD, r.ringOD) <= OD * role.env[1] + 0.05, `${tag} ${r.roleId} 전체 외경(베어링 포함) 상한 ${r.OD}`);
       assert.ok(r.bearing.D < OD * role.env[1], `${tag} 베어링 D < 외경 상한`);
       assert.ok(r.H <= H * role.env[1] + 0.05, `${tag} ${r.roleId} 길이 상한 ${r.H}`);
-      assert.ok(Math.abs(r.ratio - i) / i <= 0.01 + 1e-9, `${tag} 감속비 ±1%`);
+      assert.ok(Math.abs(r.ratio - i) / i <= 1e-6, `${tag} 감속비 정확 일치 (요청 ${i}, 결과 ${r.ratio})`);
       r.stages.forEach(s => {
         const dSun = s.m * s.s / Math.cos(r.D.stages[0].beta * Math.PI / 180);
         assert.ok(s.b >= 10 * s.m - 1e-9 && s.b <= dSun + 1e-9 && s.R <= 130, `${tag} b≥10m · b≤d썬 · Zr≤130`);
@@ -85,6 +85,29 @@ function base(T, i, OD, H) {
     assert.ok(res.recommendations.length >= 1, `${tag} 최소 1안 이상 확보`);
     const missLog = res.missingRoles.length ? ' | 공석: ' + res.missingRoles.map(m => `${m.roleId}(${m.reason})`).join(', ') : '';
     console.log(`${tag} ${ms} ms | ` + res.recommendations.map(r => `${r.roleId}[${r.stages.length}단] ${r.cap.toFixed(2)} N·m ${(r.mass * 1000).toFixed(0)} g 링Ø${r.ringOD.toFixed(1)} 전체Ø${r.OD.toFixed(1)}×${r.H.toFixed(1)} ${r.bearing.model}`).join(' | ') + missLog);
+  }
+  // 외부 리뷰 #4: 공석 사유가 실제 원인 (중공 20 · i25 → '중공')
+  {
+    const res = await V3.run(base(20, 25, 90, 55), { ratio: 25, OD: 90, H: 55, hollow: 20 }, env);
+    assert.ok(res.missingRoles.length && res.missingRoles.every(m => /중공/.test(m.reason)), '중공 사유 ' + JSON.stringify(res.missingRoles));
+  }
+  // 외부 리뷰 #1: 탐색 모드 표시 허용 정격을 그 토크로 재판정해도 전 항목 충족 (Ø66×40)
+  {
+    const D0 = base(1, 16, 66, 40);
+    const ex = await V3.explore(D0, { OD: 66, H: 40, ratio: null, hollow: null }, env);
+    assert.ok(ex.recommendations.length >= 2 && ex.summary, '탐색 결과');
+    for (const x of [...ex.recommendations, ...ex.extras]) {
+      const D = structuredClone(x.D), T = x.cap;
+      Object.assign(D.req, { Trated: T, Tpeak: 2 * T, Temerg: 3 * T, ext: { Fr: 4 * T, Fa: 1.5 * T, M: 0.5 * T } });
+      const R = E.analyze(D);
+      const bad = (R.verdict || []).filter(v => !v.ok && !/효율|백래시|스커핑/.test(v.k));
+      const lim = V2.evaluateBearingLimits(x.bearing, D.req);   // R-T36: 출력 베어링도 그 토크·외력으로
+      if (!lim.extOk) bad.push({ k: '출력 베어링 외력 fs/L10' });
+      assert.ok(Math.abs((x.bearingLimits?.s0Ext ?? lim.s0Ext) - lim.s0Ext) < 1e-6 * Math.max(1, lim.s0Ext), '표시 베어링 fs = 실제 토크 기준');
+      assert.equal(bad.length, 0, `탐색 ${x.role} ${T.toFixed(2)} N·m 재판정 미달: ${bad.map(v => v.k).join(', ')}`);
+    }
+    const sig = new Set([...ex.recommendations, ...ex.extras].map(r => [r.ratio.toFixed(2), r.cap.toFixed(1), Math.round(r.mass * 1000)].join('|')));
+    assert.equal(sig.size, ex.recommendations.length + ex.extras.length, '탐색 목록 중복 없음');
   }
   console.log('recommend_v3_test: PASS');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -2241,9 +2241,9 @@ function runRecV2(design, spec, opt) {
 $('#recGo').onclick = async () => {
   const num = id => +$('#' + id).value, out = $('#recOut');
   const engineSel = $('#rEngine')?.value || 'v2', exhaustive = engineSel === 'v2x', engineMode = exhaustive ? 'v2' : engineSel;
-  // 사용자 2026-11-28: 자동 탐색 모듈은 0.4·0.6만 (그 외 입력은 무시)
-  const modsIn = [...new Set($('#rMods').value.split(/[\s,;/]+/).map(Number).filter(x => [0.4, 0.6].includes(x)))].sort((a, b) => a - b);
-  const mods = modsIn.length ? modsIn : [0.4, 0.6];
+  // 사용자 2026-11-29: 자동 탐색 모듈은 0.4·0.6·0.8·1.0 (0.5·0.7 입력은 무시)
+  const modsIn = [...new Set($('#rMods').value.split(/[\s,;/]+/).map(Number).filter(x => [0.4, 0.6, 0.8, 1.0].includes(x)))].sort((a, b) => a - b);
+  const mods = modsIn.length ? modsIn : [0.4, 0.6, 0.8, 1.0];
   const ns = [...$('#rNs').querySelectorAll('input:checked')].map(x => +x.value);
   const ns2 = [...$('#rNs2').querySelectorAll('input:checked')].map(x => +x.value);
   const modes = Object.fromEntries([...$('#rModes').querySelectorAll('input')].map(x => [x.value, x.checked]));

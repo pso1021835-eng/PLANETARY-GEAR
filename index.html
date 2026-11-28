@@ -704,7 +704,7 @@ dialog.sdb-dlg::backdrop{background:rgba(0,0,0,.62)}
   <label class="f">목표 감속비<input type="number" id="rRatio" step="any" min="2"></label>
   <label class="f">감속비 허용 편차 (%)<input type="number" id="rRatioTol" step="any" min="0" max="100" value="1"></label>
   <label class="f">1단 썬 최소 PCD (mm)<input type="number" id="rSunPCD" step="any" min="0" placeholder="제한 없음"></label>
-  <label class="f">치직각 모듈 후보 (쉼표)<input type="text" id="rMods" placeholder="0.4, 0.6 (자동 탐색은 0.4·0.6만)"></label>
+  <label class="f">치직각 모듈 후보 (쉼표)<input type="text" id="rMods" placeholder="0.4, 0.6, 0.8, 1.0 (0.5·0.7 제외)"></label>
   <label class="f">비틀림각 β (°)<input type="number" id="rBeta" step="any"></label>
   <label class="f">기어 치폭 b (mm)<input type="number" id="rB" step="any" placeholder="빈칸 = 단별 자동 배분"></label>
   <div class="f">1단 유성 개수<span class="rec-ck" id="rNs"><label><input type="checkbox" value="2">2</label><label><input type="checkbox" value="3" checked>3</label><label><input type="checkbox" value="4" checked>4</label><label><input type="checkbox" value="5" checked>5</label><label><input type="checkbox" value="6" checked>6</label><label><input type="checkbox" value="7">7</label><label><input type="checkbox" value="8">8</label></span></div>
@@ -727,9 +727,9 @@ dialog.sdb-dlg::backdrop{background:rgba(0,0,0,.62)}
 <script src="engine.js?v=t22b-2"></script>
 <script src="viewer3d.js?v=bom1-1"></script>
 <script src="recommend.js?v=grade5-1"></script>
-<script src="recommend-v2.js?v=d010-1"></script>
+<script src="recommend-v2.js?v=d010-12"></script>
 <script src="stage-db.js?v=d010-1"></script>
-<script src="recommend-v3.js?v=d010-9"></script>
+<script src="recommend-v3.js?v=d010-12"></script>
 <script src="drawings.js?v=bom1-1"></script>
 <script src="checks.js?v=t29-1"></script>
 <script src="process.js?v=t25-1"></script>
@@ -743,7 +743,7 @@ dialog.sdb-dlg::backdrop{background:rgba(0,0,0,.62)}
 <script src="request-ui.js?v=grade5-1"></script>
 <script src="storage.js?v=t9-1"></script>
 <script src="report.js?v=t31-1"></script>
-<script src="simple-ui.js?v=d010-9"></script>
+<script src="simple-ui.js?v=d010-12"></script>
 <script src="stage-db-ui.js?v=d010-1"></script>
 <script defer src="app.js?v=grade5-1"></script>
 </body>

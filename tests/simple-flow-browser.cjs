@@ -285,6 +285,10 @@ async function checkGearSpecs(page, count, sharing) {
     const ex = await page.evaluate(() => { const st = window.PGDSimpleUI.state(); return { n: st.recs.length, ne: st.extras.length, od: st.recs.map(r => Math.max(r.ringOD, r.OD)) }; });
     assert.ok(ex.n >= 2 && ex.ne >= 5 && ex.od.every(v => v <= 60.05), '탐색 모드 결과 ' + JSON.stringify(ex));
     assert.match(await page.locator('#simpleDesign').textContent(), /탐색 모드 — 목표 외경 Ø60/);
+    // 외부 리뷰 #2: 탐색 카드를 고르면 그 안의 검증 허용 정격·T 비례 외력이 설계에 들어감 (0.5 N·m 아님)
+    await page.click('[data-sp-pick="0"]');
+    const applied = await page.evaluate(() => { const { D } = window.PGDApp.state(); const r = window.PGDSimpleUI.state().recs[0]; return { T: D.req.Trated, M: D.req.ext.M, cap: r.cap }; });
+    assert.ok(Math.abs(applied.T - applied.cap) < 0.01 && applied.T > 0.5 && Math.abs(applied.M - 0.5 * applied.T) < 0.01, '탐색 카드 적용 정격 ' + JSON.stringify(applied));
     await page.fill('#spD', ''); await page.dispatchEvent('#spD', 'change');
     await page.fill('#spT', '20'); await page.dispatchEvent('#spT', 'change');
     await page.fill('#spR', '16'); await page.dispatchEvent('#spR', 'change');
