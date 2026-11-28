@@ -225,7 +225,7 @@
     };
     if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
       try {
-        const w = new Worker('recommend-worker.js?v=t26-2');
+        const w = new Worker('recommend-worker.js?v=t26c-1');
         S.worker = w;
         w.onmessage = ({ data }) => {
           if (data.progress) {

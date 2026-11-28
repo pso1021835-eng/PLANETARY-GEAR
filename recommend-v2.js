@@ -19,7 +19,7 @@
   const gcd = (a, b) => b ? gcd(b, a % b) : a;
   const STEEL_RHO = 7850; // kg/m^3, 일반 합금강 밀도 (표준 물성)
 
-  const VERIFIED_BEARING_STATUS = new Set(['IKO 공식 확인']);
+  const VERIFIED_BEARING_STATUS = new Set(['IKO 공식 확인', 'THK 공식 확인']);
 
   const RULE = {
     mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0],   // 호브 가공 가능 모듈 (사용자 Q15)
@@ -29,6 +29,7 @@
     planetExtended: [4, 5, 6],               // 토크·3안 부족 시 확장 (사양 14)
     stageRatio: [3, 10],                     // 단 감속비 범위 (AD-2)
     minRingTeeth: 36,                        // 탐색 가정값
+    maxRingTeeth: 130,                       // T26c 사용자 확정: 1·2단 링기어 잇수 상한 Zr ≤ 130
     minGearTeeth: 12,                        // 탐색 가정값
     ringTeethBand: 2,                        // 롤러 피치원 근처 하한 밴드 (AD-2)
     adjMargin: 2.5,                          // KHK 무전위 P+2 + 0.5m 탐색 가정값
@@ -120,6 +121,11 @@
   }
   function bearingSupplyLabel(tier) {
     return tier >= 1 && tier <= 5 ? `베어링 ${tier}순위` : '목록 외 (수동)';
+  }
+  // T26c 경량안 전용 베어링 수급 우선순위: 1: THK RAU → 2: IKO CRBT → 3: THK RA → 4: IKO CRBS…8 → 5: IKO CRBS…V → 6: 그 외
+  function bearingLightSupplyTier(b) {
+    const t = bearingSupplyTier(b);
+    return ({ 2: 1, 5: 2, 1: 3, 3: 4, 4: 5 }[t]) || 6;
   }
 
   // ---- Stage 1-A: 베어링 치수·강성 산출 (단계 2 · Q4-C)
@@ -267,7 +273,8 @@
       return bearingSupplyTier(b) <= 5;
     }).map(b => {
       const supplyTier = bearingSupplyTier(b);
-      return { b, lim: evaluateBearingLimits(b, req), ver: isVerifiedBearing(b), supplyTier, supplyLabel: bearingSupplyLabel(supplyTier) };
+      const lightSupplyTier = bearingLightSupplyTier(b);
+      return { b, lim: evaluateBearingLimits(b, req), ver: isVerifiedBearing(b), supplyTier, lightSupplyTier, supplyLabel: bearingSupplyLabel(supplyTier) };
     });
     if (!all.length) return [];
 
@@ -639,7 +646,7 @@
         for (const m1 of mods) {
           if (!mods.some(m2 => canPairSep(m1, m2))) continue;
           const mt1 = m1 / cosB;
-          const R1cap = Math.floor((Dcap - 10.5 * m1) / mt1);
+          const R1cap = Math.min(RULE.maxRingTeeth, Math.floor((Dcap - 10.5 * m1) / mt1));
           const arr = [];
           for (let R1 = RULE.minRingTeeth; R1 <= R1cap; R1++) {
             const pause = maybeYield();
@@ -669,7 +676,7 @@
         const mt2 = m2 / cosB;
         const Rt = dp * cosB / m2;
         const R2lo = Math.max(RULE.minRingTeeth, Math.round(Rt) - RULE.ringTeethBand);
-        const R2hi = Math.max(R2lo, Math.floor((Dcap - 10.5 * m2) / mt2));
+        const R2hi = Math.min(RULE.maxRingTeeth, Math.max(R2lo, Math.floor((Dcap - 10.5 * m2) / mt2)));
         const singleBounds = [Math.min(RULE.stageRatio[0], Math.max(2, Math.floor(target))), RULE.stageRatio[1]];
 
         for (let R2 = R2lo; R2 <= R2hi; R2++) {
@@ -1153,6 +1160,7 @@
     row.modTier = designModTier(row.stages);
     row.modTierLabel = modTierLabel(row.modTier);
     row.supplyTier = bearingSupplyTier(row.bearing);
+    row.lightSupplyTier = bearingLightSupplyTier(row.bearing);
     row.supplyLabel = bearingSupplyLabel(row.supplyTier);
     row.gearKey = gearComboKey(row);
     row.canonicalKey = canonicalKeyOf(row);
@@ -1609,54 +1617,57 @@
     const used = new Set();
     const feas = distinctRows.filter(r => r.fullyFeasible);
 
-    // R-T26: 상위 수급 순위 충족안을 먼저 보존하고, 빈 슬롯(3안 미만)만 하위 순위에서 채움
-    let primaryPool = distinctRows;
-    if (feas.length) {
+    // T26c + R-T26:
+    // ① 경량안: 경량 전용 수급 순위(THK RAU→IKO CRBT→THK RA→CRBS…8→CRBS…V) 최우선 + 최소 외경·질량
+    // ② 표준·고토크안: 일반 수급 순위(THK RA→THK RAU→CRBS…8→CRBS…V→CRBT) 상위 충족안 보존(하위 순위가 상위 대체 금지)
+    const lightBase = feas.length ? feas : distinctRows;
+    const pickLight = lightBase.slice().sort((a, b) => {
+      if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
+      const ltA = a.lightSupplyTier ?? (a.bearing ? bearingLightSupplyTier(a.bearing) : (a.supplyTier || 6));
+      const ltB = b.lightSupplyTier ?? (b.bearing ? bearingLightSupplyTier(b.bearing) : (b.supplyTier || 6));
+      if (ltA !== ltB) return ltA - ltB;
+      return cmpLightweight(a, b);
+    })[0] || null;
+    if (pickLight) used.add(pickLight.gearKey);
+
+    // 표준·고토크 2슬롯: 일반 수급 상위 충족안을 먼저 보존하고, 빈 슬롯만 하위 순위에서 보충
+    const remFeas = feas.filter(r => !used.has(r.gearKey));
+    let stdHighPool = distinctRows.filter(r => !used.has(r.gearKey));
+    if (remFeas.length) {
       const tierLocked = [];
       const lockedKeys = new Set();
       for (let tier = 1; tier <= 6; tier++) {
-        const tierFeas = feas.filter(r => (r.supplyTier || 6) === tier);
+        const tierFeas = remFeas.filter(r => (r.supplyTier || 6) === tier);
         if (!tierFeas.length) continue;
-        if (tierLocked.length === 0 && tierFeas.length >= RULE.topMin) {
-          primaryPool = tierFeas;
+        if (tierLocked.length === 0 && tierFeas.length >= 2) {
+          stdHighPool = tierFeas;
           break;
         }
-        const need = RULE.topMin - tierLocked.length;
+        const need = 2 - tierLocked.length;
         if (need <= 0) break;
         if (tierFeas.length <= need) {
           for (const r of tierFeas) {
             if (!lockedKeys.has(r.gearKey)) { lockedKeys.add(r.gearKey); tierLocked.push(r); }
           }
         } else {
-          // 빈 슬롯(need=1 또는 2)을 해당 순위에서 규칙 C 축(경량·고토크·표준)으로 보충
           const cands = tierFeas.filter(r => !lockedKeys.has(r.gearKey));
-          const addOne = item => { if (item && !lockedKeys.has(item.gearKey) && tierLocked.length < RULE.topMin) { lockedKeys.add(item.gearKey); tierLocked.push(item); } };
-          if (need === 2) {
-            addOne(cands.slice().sort(cmpLightweight)[0]);
-            addOne(cands.filter(r => !lockedKeys.has(r.gearKey)).sort(cmpHighTorque)[0]);
-            addOne(cands.filter(r => !lockedKeys.has(r.gearKey)).sort(cmpStandard)[0]);
-          } else {
-            addOne(cands.slice().sort(cmpStandard)[0]);
-          }
+          const bestH = cands.slice().sort(cmpHighTorque)[0];
+          if (bestH) { lockedKeys.add(bestH.gearKey); tierLocked.push(bestH); }
         }
-        if (tierLocked.length >= RULE.topMin) {
-          primaryPool = tierLocked;
+        if (tierLocked.length >= 2) {
+          stdHighPool = tierLocked;
           break;
         }
       }
-      if (primaryPool === distinctRows) primaryPool = tierLocked.length ? tierLocked : feas;
+      if (stdHighPool.length === distinctRows.filter(r => !used.has(r.gearKey)).length && tierLocked.length) {
+        stdHighPool = tierLocked;
+      }
     }
 
-    // 규칙 C (장착·외력 통과 실제 최소/중간/최대 외경 기준):
-    // 1) 경량 = 실제 최소 외경 우선, 2) 고토크 = 실제 최대 외경 우선, 3) 표준 = 최소·최대 사이 중간 외경 우선
-    const pickLight = primaryPool.slice().sort(cmpLightweight)[0] || null;
-    if (pickLight) used.add(pickLight.gearKey);
-
-    const availHigh = primaryPool.filter(r => !used.has(r.gearKey));
-    const pickHigh = availHigh.sort(cmpHighTorque)[0] || null;
+    const pickHigh = stdHighPool.slice().sort(cmpHighTorque)[0] || null;
     if (pickHigh) used.add(pickHigh.gearKey);
 
-    const availStd = primaryPool.filter(r => !used.has(r.gearKey));
+    const availStd = stdHighPool.filter(r => !used.has(r.gearKey));
     let pickStd = null;
     if (availStd.length) {
       if (pickLight && pickHigh && pickHigh.OD - pickLight.OD > 1.0) {
@@ -1706,6 +1717,7 @@
     for (const s of row.stages) {
       if ((s.s + s.R) % s.n !== 0) errs.push(`조립 조건 위반 (${s.s}+${s.R})%${s.n}`);
       if (strictInteger && (s.R % s.s !== 0)) errs.push(`정수비 위반 ${s.R}%${s.s}`);
+      if (s.R > RULE.maxRingTeeth) errs.push(`링기어 잇수 상한 초과 Zr=${s.R}>${RULE.maxRingTeeth}`);
       if (!Number.isFinite(s.m) || !Number.isFinite(s.b)) errs.push('치수 NaN');
     }
     if (!Number.isFinite(row.cap) || !Number.isFinite(row.OD) || !Number.isFinite(row.H) || !Number.isFinite(row.mass)) {
@@ -1876,8 +1888,69 @@
       if (grp.length) supplyTierGroups.push({ tier: st, items: grp });
     }
 
-    // 전체 무전위 우선(T22b) + 베어링 수급 우선순위(T26):
-    // Phase 0 = 무전위(allowShift:false)로 수급 1→2→3→4→5→6순위 순차 탐색, 상위 순위 그룹에서 충족 ≥3안 확보 시 하위 수급 순위 미확장.
+    // T26c 경량안 전용 최상위 수급 베어링(THK RAU→IKO CRBT) 그룹 별도 준비 (표준/고토크 1순위 RA와 병행 탐색)
+    const lightPriorityItems = bearingPool
+      .map((entry, idx) => ({ entry, idx, lt: entry.lightSupplyTier ?? bearingLightSupplyTier(entry.b) }))
+      .filter(x => x.lt <= 2)
+      .sort((a, b) => (a.lt - b.lt) || (a.entry.b.D - b.entry.b.D) || (a.idx - b.idx));
+    const bestLightTier = lightPriorityItems[0]?.lt ?? 99;
+    const topLightItems = lightPriorityItems.filter(x => x.lt === bestLightTier).slice(0, 2);
+    const hasLightFeasible = () => dedupeByGearCombo(allEvaluated).some(r => r.fullyFeasible && (r.lightSupplyTier ?? 6) === bestLightTier);
+
+    const runBearingPasses = async (bEntry, bi, passes, stopFn) => {
+      for (const tierStage of tierStages) {
+        checkAbort(signal);
+        modTierUsed = Math.max(modTierUsed, tierStage.tier);
+        const tierSpec = { ...spec, mods: tierStage.mods };
+        for (const pass of passes) {
+          checkAbort(signal);
+          const baseKeep = pass.keep || opt.groupKeep || RULE.groupKeep;
+          const tierKeep = tierStage.tier > 1 ? Math.max(1, baseKeep - 1) : baseKeep;
+          const sl = await searchShortlistAsync(tierSpec, bEntry, pass, E, {
+            signal, onProgress, chunkSize: opt.chunkSize || RULE.chunkSize,
+            groupKeep: tierKeep,
+            exactModTier: tierStage.tier,
+          });
+          totalSearched += sl.total;
+          if (sl.integerBlocked) { integerBlocked = true; break; }
+          const toEval = sl.bins.filter(c => {
+            const k = candShortKey(c);
+            if (seenCandKeys.has(k)) return false;
+            seenCandKeys.add(k);
+            return true;
+          });
+          if (toEval.length) {
+            onProgress?.({ phase: 'eval', done: 0, total: toEval.length, pct: 0 });
+            await checkpoint(true);
+          }
+          for (let i = 0; i < toEval.length; i++) {
+            checkAbort(signal);
+            const cand = toEval[i];
+            const row = await tuneAndRework(baseDesign, tierSpec, cand, { strictInteger: spec.strictInteger }, evalEnv, checkpoint);
+            if (row.deferred) deferred.push({ ...row, cand, bearingRank: bi, sizeRole: bEntry.sizeRole });
+            if (row.ok) {
+              row.bearingRank = bi;
+              row.sizeRole = bEntry.sizeRole;
+              row.shiftApplied = row.stages.some(s => Math.abs(s.xs) > 1e-4 || Math.abs(s.xp) > 1e-4 || Math.abs(s.xr) > 1e-4);
+              const invErrs = verifyInvariants(row, tierSpec, spec.strictInteger, evalEnv);
+              if (!invErrs.length) allEvaluated.push(row);
+              else noteReject('불변량 오류: ' + invErrs.join('; '));
+            } else {
+              noteReject(row.why);
+            }
+            if (onProgress) {
+              onProgress({ phase: 'eval', done: i + 1, total: toEval.length, pct: Math.round(100 * (i + 1) / Math.max(1, toEval.length)) });
+              await checkpoint();
+            }
+          }
+          if (stopFn()) break;
+        }
+        if (integerBlocked || stopFn()) break;
+      }
+    };
+
+    // 전체 무전위 우선(T22b) + 베어링 수급 우선순위(T26/T26c):
+    // Phase 0 = 무전위(allowShift:false)로 수급 1→2→3→4→5순위 순차 탐색 + 경량 전용 최상위 순위(THK RAU→IKO CRBT) 보강 탐색.
     // 전체 무전위 탐색 결과 전 항목 충족 3안 미만일 때만 Phase 1(전위 허용) 진입.
     for (let shiftIdx = 0; shiftIdx < shiftPhases.length; shiftIdx++) {
       const passes = shiftPhases[shiftIdx];
@@ -1953,6 +2026,13 @@
           if (integerBlocked) break;
         }
         if (integerBlocked) break;
+      }
+      if (!integerBlocked && topLightItems.length && !hasLightFeasible()) {
+        for (const ltItem of topLightItems) {
+          if (hasLightFeasible()) break;
+          await runBearingPasses(ltItem.entry, ltItem.idx, passes, hasLightFeasible);
+          if (integerBlocked) break;
+        }
       }
       if (integerBlocked) break;
     }
@@ -2071,6 +2151,7 @@
     buildModTierStages,
     bearingSupplyTier,
     bearingSupplyLabel,
+    bearingLightSupplyTier,
     dedupeByGearCombo,
     pickRepresentativeTop,
     isVerifiedBearing,

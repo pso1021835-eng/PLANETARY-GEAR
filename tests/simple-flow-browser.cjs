@@ -86,8 +86,8 @@ async function checkGearSpecs(page, count, sharing) {
         cap: assessment.reducerCap, rated: D.req.Trated, lifeOK: assessment.spectrum.minLife >= D.req.lifeH,
       };
     });
-    assert.deepEqual(standard.ODs, [76, 66, 86], 'T26 1순위 THK RA 표준/경량/고토크 외경 분산 유지 (모두 D < 90)');
-    assert.ok(standard.gears.every(g => g[4] === 3), `표준안 두 단 모두 유성 3개 우선: ${JSON.stringify(standard.gears)}`);
+    assert.deepEqual(standard.ODs, [66, 51, 86], 'T26c 표준(RA5008 Ø66)/경량(RAU4005 Ø51)/고토크(RA7008 Ø86) 외경 분산 유지 (모두 D < 90)');
+    assert.ok(standard.gears.every(g => g[4] === 3 && g[2] <= 130), `표준안 두 단 모두 유성 3개 우선 & Zr≤130: ${JSON.stringify(standard.gears)}`);
     assert.equal(standard.rated, 20);
     assert.ok(standard.fullyFeasible && standard.H <= 55.05 && standard.cap >= 20 && standard.lifeOK, '유성 3개가 길이·정격·수명 요구 충족');
     assert.equal(await page.locator('[data-sp-pick="0"] .sp-role').textContent(), '표준 균형 (n=3)');

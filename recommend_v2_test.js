@@ -334,16 +334,30 @@ async function main() {
     assert.equal(V2.bearingSupplyLabel(5), '베어링 5순위');
     assert.equal(V2.bearingSupplyLabel(6), '목록 외 (수동)');
 
-    // T22b+T26: 의뢰 20 / 피크 40 / 비상 60 / i=16 / Ø90 / H55 → 최상위 1순위 THK RA (RA5008 Ø66 / RA6008 Ø76 / RA7008 Ø86, 모두 D < 90)
+    // T26c 경량안 전용 베어링 수급 우선순위 (1: THK RAU → 2: IKO CRBT → 3: THK RA → 4: IKO CRBS…8 → 5: IKO CRBS…V → 6: 그 외)
+    assert.equal(V2.bearingLightSupplyTier({ maker: 'THK', series: 'RAU', model: 'RAU4005' }), 1);
+    assert.equal(V2.bearingLightSupplyTier({ maker: 'IKO', series: 'CRBT', model: 'CRBT405A' }), 2);
+    assert.equal(V2.bearingLightSupplyTier({ maker: 'THK', series: 'RA', model: 'RA5008' }), 3);
+    assert.equal(V2.bearingLightSupplyTier({ maker: 'IKO', series: 'CRBS', model: 'CRBS508' }), 4);
+    assert.equal(V2.bearingLightSupplyTier({ maker: 'IKO', series: 'CRBS…V', model: 'CRBS508V' }), 5);
+    assert.equal(V2.bearingLightSupplyTier({ maker: 'IKO', series: 'CRBHV', model: 'CRBHV6013A' }), 6);
+
+    // T22b+T26+T26c: 의뢰 20 / 피크 40 / 비상 60 / i=16 / Ø90 / H55 → 표준·고토크 THK RA, 경량 THK RAU, 전안 Zr ≤ 130 & D < 90
     const baseT1 = makeBase({
       Trated: 20, Tpeak: 40, Temerg: 60, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
       ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
     }, 2, false);
     const rT1 = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
-    assert.equal(rT1.status, 'ok', 'T26+T22b 3안 탐색 충족');
+    assert.equal(rT1.status, 'ok', 'T26c 3안 탐색 충족');
     const [recStd, recLight, recHigh] = rT1.recommendations.slice(0, 3);
-    assert.ok(rT1.recommendations.slice(0, 3).every(r => r.supplyTier === 1 && r.supplyLabel === '베어링 1순위' && /^RA\d/.test(r.bearing.model) && r.bearing.D < 90),
-      `T26: Ø90×55 3안 모두 1순위 THK RA 우선 & D < 90 (${rT1.recommendations.slice(0,3).map(r=>`${r.bearing.model}(D${r.bearing.D})`).join(', ')})`);
+    assert.ok(recStd.supplyTier === 1 && /^RA\d/.test(recStd.bearing.model) && recStd.bearing.D < 90,
+      `T26c: 표준안 1순위 THK RA & D < 90 (${recStd.bearing.model} D=${recStd.bearing.D})`);
+    assert.ok(recHigh.supplyTier === 1 && /^RA\d/.test(recHigh.bearing.model) && recHigh.bearing.D < 90,
+      `T26c: 고토크안 1순위 THK RA & D < 90 (${recHigh.bearing.model} D=${recHigh.bearing.D})`);
+    assert.ok(recLight.lightSupplyTier === 1 && /^RAU\d/.test(recLight.bearing.model) && recLight.bearing.D < 90,
+      `T26c: 경량안 경량 1순위 THK RAU & D < 90 (${recLight.bearing.model} D=${recLight.bearing.D})`);
+    assert.ok(rT1.recommendations.every(r => r.stages.every(s => s.R <= 130)),
+      `T26c: 전 추천안 1·2단 링기어 잇수 Zr ≤ 130 (${rT1.recommendations.slice(0,3).map(r=>r.stages.map(s=>s.R).join('/')).join(', ')})`);
     assert.ok(recLight.OD < recStd.OD && recStd.OD < recHigh.OD,
       `T22b 규칙 C: 3안 외경 분산 필수 (경량 ${recLight.OD} < 표준 ${recStd.OD} < 고토크 ${recHigh.OD})`);
     assert.ok(recHigh.OD >= 81, `T22b: 고토크안 외경 ≥ Ø81(90% of 90), 실제 Ø${recHigh.OD}`);
