@@ -1279,6 +1279,25 @@
       }
     }
 
+    // 단별 정격 강도만으로 잡은 치폭이 수명에 모자라면 유성 3개 후보의 약한 단에 남은 축방향 공간을 쓴다.
+    if (cand.stages.every(s => s.n === 3)) {
+      const lifeKey = 'verdict:부하 스펙트럼 수명 (기어)';
+      const ratingKey = 'verdict:정격 토크 · 목표 수명 (기어)';
+      for (let it = 0; it < RULE.maxBalanceIters && !best.fullyFeasible; it++) {
+        const { gov, minLife } = best.R.spectrum;
+        if (!gov || !best.failKeys.has(lifeKey) || best.fails.some(f => f.key !== lifeKey && f.key !== ratingKey)) break;
+        const weak = gov.stage - 1;
+        const headroom = spec.H > 0 ? f05(spec.H + 0.05 - best.H) : RULE.whatIfWidthDelta;
+        const nb = bs.slice();
+        nb[weak] = clampB(cand.stages[weak], bs[weak] + Math.min(RULE.whatIfWidthDelta, headroom));
+        if (nb[weak] <= bs[weak]) break;
+        const alt = await buildEval(nb, curOpts);
+        if (!alt.ok || !sameTeethAndRatio(best, alt) || !noRegression(best, alt) || !(alt.R.spectrum.minLife > minLife)) break;
+        best = alt;
+        bs = nb;
+      }
+    }
+
     // 3) 단계 22 재검토 (최대 maxReworkIters회): 미충족 후보(실현가능권 cap ≥ 0.55·Ttarget)에 대해 전위 최적화 → 5급 → 침탄(외치, m>0.4)
     let reworkCount = 0;
     const canImprove = () => !best.fullyFeasible && best.cap >= Ttarget * 0.55;
@@ -1499,8 +1518,11 @@
     if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
     if (a.failCount !== b.failCount) return a.failCount - b.failCount;
     if (a.mountPending !== b.mountPending) return Number(a.mountPending) - Number(b.mountPending);
-    if (a.fullyFeasible && b.fullyFeasible && Boolean(a.shiftApplied) !== Boolean(b.shiftApplied)) {
-      return Number(Boolean(a.shiftApplied)) - Number(Boolean(b.shiftApplied));
+    if (a.fullyFeasible && b.fullyFeasible) {
+      const shiftDiff = Number(Boolean(a.shiftApplied)) - Number(Boolean(b.shiftApplied));
+      if (shiftDiff) return shiftDiff;
+      const threeDiff = Number(b.stages.every(s => s.n === 3)) - Number(a.stages.every(s => s.n === 3));
+      if (threeDiff) return threeDiff;
     }
     const mtDiff = (a.modTier || 9) - (b.modTier || 9);
     if (mtDiff !== 0) return mtDiff;
@@ -1597,7 +1619,14 @@
     }
 
     const chosen = [];
-    if (pickStd) chosen.push({ ...pickStd, role: '표준 균형 (n=3 우선)' });
+    if (pickStd) {
+      const counts = pickStd.stages.map(s => s.n);
+      const countText = counts.every(n => n === counts[0]) ? `n=${counts[0]}` : `단별 n=${counts.join('/')}`;
+      const sameODThree = distinctRows.filter(r => Math.abs(r.OD - pickStd.OD) <= 0.05 && r.stages.every(s => s.n === 3));
+      const fallback = pickStd.fullyFeasible && counts.some(n => n !== 3) &&
+        sameODThree.length > 0 && sameODThree.every(r => !r.fullyFeasible) ? ': 동일 외경 n=3 미달' : '';
+      chosen.push({ ...pickStd, role: `표준 균형 (${countText}${fallback})` });
+    }
     if (pickLight) chosen.push({ ...pickLight, role: '저관성·고효율·경량' });
     if (pickHigh) chosen.push({ ...pickHigh, role: '고토크·고강성' });
 

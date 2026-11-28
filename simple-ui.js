@@ -47,7 +47,7 @@
 
   const capOf = r => r.cap ?? r.reducerCap ?? 0;
   const massGOf = r => Math.round((r.mass ?? 0) * 1000);
-  const roleOf = (r, i) => r.role || ['표준 균형 (n=3 우선)', '저관성·고효율·경량', '고토크·고강성'][i] || `추천 ${i + 1}안`;
+  const roleOf = (r, i) => r.role || ['표준 균형', '저관성·고효율·경량', '고토크·고강성'][i] || `추천 ${i + 1}안`;
   const failOf = r => r.fullyFeasible ? 0 : (r.failCount ?? 1);
   const modeOf = r => ({ one: '1단', shared: '2단 공유', sep: '2단 분리' }[r.type] || '');
   const brgFsOf = r => {
@@ -216,7 +216,7 @@
     };
     if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
       try {
-        const w = new Worker('recommend-worker.js?v=t22b-2');
+        const w = new Worker('recommend-worker.js?v=standard-n-1');
         S.worker = w;
         w.onmessage = ({ data }) => {
           if (data.progress) {

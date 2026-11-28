@@ -1,6 +1,6 @@
 importScripts(
   'carrier-geometry.js?v=pr28-1', 'bearings.js?v=brg-2', 'engine.js?v=t22b-2',
-  'viewer3d.js?v=bom1-1', 'checks.js?v=bom1-1', 'recommend-v2.js?v=t22b-2'
+  'viewer3d.js?v=bom1-1', 'checks.js?v=bom1-1', 'recommend-v2.js?v=standard-n-1'
 );
 
 self.onmessage = async ({ data: { design, spec } }) => {
