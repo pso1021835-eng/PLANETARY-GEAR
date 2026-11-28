@@ -23,7 +23,7 @@
     sizeIters: 5,            // 치폭 보정 반복 (탐색 가정값)
     sunRim: 1.25 * 2.25,     // 중공 썬 림 ≥ 1.25·ht (ISO 6336-3 YB=1 경계 + 여유, 가정값)
     odLower: false,          // 외경 하한 미적용(상한만, 하한은 순위로): 하한 강제 시 큰 기어 ↔ 여유율 상한 충돌로 공석 — 사용자 확인 대상
-    mods: [0.4, 0.6],        // 사용자 2026-11-28: 자동 탐색 모듈은 0.4·0.6만 (0.5·0.7·0.8·1.0 제외)
+    mods: [0.4, 0.6, 0.8, 1.0], // 사용자 2026-11-29: 자동 탐색 모듈 0.4·0.6·0.8·1.0 (0.5·0.7 제외)
     stage1LeStage2: true,    // 1단 링 외경 ≤ 2단 (사용자)
     exploreVerifyMax: 70,    // 탐색 재검증 대상 최대 수 (속도)
     extraMax: 15,            // 추가 후보 최대 개수 (사용자 2026-11-28)
@@ -522,7 +522,7 @@
       const light = all.filter(r => r.mass <= minMass * 1.05).sort((x, y) => y.cap - x.cap)[0];
       const high = all[0];
       // 중간 = 정격이 경량과 최강 사이이고 질량도 그 사이인 안 중 무게 대비 토크가 좋은 안 (가벼움 < 중간 < 셈 일관성)
-      const mids = all.filter(r => r !== light && r !== high && r.cap > light.cap && r.cap < high.cap && r.mass >= light.mass && r.mass <= high.mass);
+      const mids = all.filter(r => r !== light && r !== high && r.cap > light.cap * 1.02 && r.cap < high.cap * 0.98 && r.mass >= light.mass && r.mass <= high.mass);
       const mid = mids.sort((x, y) => y.cap / y.mass - x.cap / x.mass)[0];
       recs.push(...[mid && tag(mid, 'standard', '탐색 · 중간'), tag(light, 'light', '탐색 · 가장 가벼움'), high !== light && tag(high, 'high', '탐색 · 가장 셈')].filter(Boolean));
     }

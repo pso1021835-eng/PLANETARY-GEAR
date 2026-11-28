@@ -272,7 +272,7 @@
     const spec = {
       ratio: exploreMode ? S.ran.ratio : D.req.ratio, OD: D.req.Dmax, H: D.req.Lmax, Tmin: S.ran.T || null,
       hollow: hRaw === '' ? null : +hRaw,
-      mods: [0.4, 0.6], betas: [0, 12], // 사용자 2026-11-28: 모듈 0.4·0.6만
+      mods: [0.4, 0.6, 0.8, 1.0], betas: [0, 12], // 사용자 2026-11-29: 모듈 0.4·0.6·0.8·1.0
     };
     const finish = res => {
       S.busy = false; S.prog = ''; S.worker = null;
