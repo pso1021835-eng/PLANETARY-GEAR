@@ -37,13 +37,21 @@ function base(T, i, OD, H) {
     assert.ok(Math.abs(r.b0 - 10 * r.m) < 1e-9, 'DB 치폭 = 10·m');
   }
 
-  for (const [T, i, OD, H] of [[15, 20, 66, 35], [20, 16, 90, 55], [20, 22.5, 90, 55], [20, 25, 90, 55]]) {
+  for (const [T, i, OD, H, opts = {}] of [
+    [15, 20, 66, 35],
+    [20, 16, 90, 55],
+    [20, 22.5, 90, 55],
+    [20, 25, 90, 55],
+    [10, 6, 60, 30, { allowMissing: true, expectSingle: true }],
+    [10, 6, 75, 35, { expectSingle: true }],
+  ]) {
     const tag = `${T}/${i}/Ø${OD}/${H}`;
     const t0 = Date.now();
     const res = await V3.run(base(T, i, OD, H), { ratio: i, OD, H, hollow: null }, env);
     const ms = Date.now() - t0;
     const by = Object.fromEntries(res.recommendations.map(r => [r.roleId, r]));
     assert.equal(res.recommendations.length + res.missingRoles.length, 3, `${tag} 역할 3개 = 표시 + 공석`);
+    for (const m of res.missingRoles) assert.ok(m.reason && m.reason.length > 0, `${tag} ${m.roleId} 공석 사유 명시`);
     for (const r of res.recommendations) {
       const role = V3.ROLES[r.roleId];
       assert.ok(r.fullyFeasible, `${tag} ${r.roleId} 전 항목 충족`);
@@ -53,20 +61,28 @@ function base(T, i, OD, H) {
       assert.ok(r.bearing.D < OD * role.env[1], `${tag} 베어링 D < 외경 상한`);
       assert.ok(r.H <= H * role.env[1] + 0.05, `${tag} ${r.roleId} 길이 상한 ${r.H}`);
       assert.ok(Math.abs(r.ratio - i) / i <= 0.01 + 1e-9, `${tag} 감속비 ±1%`);
-      r.stages.forEach(s => assert.ok(s.b >= 10 * s.m - 1e-9 && s.R <= 130, `${tag} b≥10m · Zr≤130`));
+      r.stages.forEach(s => {
+        const dSun = s.m * s.s / Math.cos(r.D.stages[0].beta * Math.PI / 180);
+        assert.ok(s.b >= 10 * s.m - 1e-9 && s.b <= dSun + 1e-9 && s.R <= 130, `${tag} b≥10m · b≤d썬 · Zr≤130`);
+      });
       if (r.roleId === 'light') assert.equal(r.stages[0].n, 3, `${tag} 경량 1단 유성 3개`);
       assert.ok(r.grade5 && r.grade5.cap >= r.cap - 1e-9, `${tag} ${r.roleId} 5급 향상 포인트`);
       assert.ok(!r.R.ctx.stages.some(st => (st.carrier?.warnings || []).some(w => w.includes('링 이끝 내경'))), `${tag} ${r.roleId} 캐리어가 링 안에 들어감`);
-      assert.ok(r.bearing.d + 1.2 < r.R.ctx.stages[1].geo.parts[2].da, `${tag} ${r.roleId} 베어링 보스 < 2단 링 이끝원`);
-      const rimOD = r.R.ctx.stages.map(st => st.geo.rims[2].diameter);
-      assert.ok(rimOD[0] <= rimOD[1] + 0.05, `${tag} ${r.roleId} 1단 링 외경 ≤ 2단 ${rimOD}`);
-      if (r.roleId === 'high') assert.ok(r.stages[1].m >= r.stages[0].m, `${tag} 고토크 2단 모듈 ≥ 1단`);
+      const outStage = r.R.ctx.stages[r.R.ctx.stages.length - 1];
+      assert.ok(r.bearing.d + 1.2 < outStage.geo.parts[2].da, `${tag} ${r.roleId} 베어링 보스 < 출력단 링 이끝원`);
+      if (r.stages.length >= 2) {
+        const rimOD = r.R.ctx.stages.map(st => st.geo.rims[2].diameter);
+        assert.ok(rimOD[0] <= rimOD[1] + 0.05, `${tag} ${r.roleId} 1단 링 외경 ≤ 2단 ${rimOD}`);
+        if (r.roleId === 'high') assert.ok(r.stages[1].m >= r.stages[0].m, `${tag} 고토크 2단 모듈 ≥ 1단`);
+      }
     }
     if (by.light && by.standard) assert.ok(by.light.mass <= 0.8 * by.standard.mass + 1e-12 && by.light.cap < by.standard.cap, `${tag} 일관성: 경량은 표준보다 20% 이상 가볍고 정격 낮음`);
     if (by.standard && by.high) assert.ok(by.standard.cap < by.high.cap && by.standard.mass < by.high.mass, `${tag} 일관성: 표준 < 고토크`);
-    if (by.standard) assert.equal(by.standard.type, 'shared', `${tag} 표준 링 공유 우선`);
-    if (res.recommendations.length < 3) console.log(tag, "공석", JSON.stringify(res.missingRoles));
-    console.log(`${tag} ${ms} ms | ` + res.recommendations.map(r => `${r.roleId} ${r.cap.toFixed(2)} N·m ${(r.mass * 1000).toFixed(0)} g 링Ø${r.ringOD.toFixed(1)} 전체Ø${r.OD.toFixed(1)}×${r.H.toFixed(1)} ${r.bearing.model}`).join(' | '));
+    if (by.standard && by.standard.stages.length >= 2) assert.equal(by.standard.type, 'shared', `${tag} 표준 링 공유 우선`);
+    if (opts.expectSingle) assert.ok(res.recommendations.some(r => r.stages.length === 1), `${tag} 1단 후보 생성·채택 확인`);
+    assert.ok(res.recommendations.length >= 1, `${tag} 최소 1안 이상 확보`);
+    const missLog = res.missingRoles.length ? ' | 공석: ' + res.missingRoles.map(m => `${m.roleId}(${m.reason})`).join(', ') : '';
+    console.log(`${tag} ${ms} ms | ` + res.recommendations.map(r => `${r.roleId}[${r.stages.length}단] ${r.cap.toFixed(2)} N·m ${(r.mass * 1000).toFixed(0)} g 링Ø${r.ringOD.toFixed(1)} 전체Ø${r.OD.toFixed(1)}×${r.H.toFixed(1)} ${r.bearing.model}`).join(' | ') + missLog);
   }
   console.log('recommend_v3_test: PASS');
 })().catch(e => { console.error(e); process.exit(1); });
