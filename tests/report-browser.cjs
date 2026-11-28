@@ -50,6 +50,7 @@ function serve() {
     await page.reload();
     await page.click('#dbSave2');
     await page.waitForSelector('[data-dblock]');
+    await page.evaluate(() => { window.PGD_ALLOW_HOLD_LOCK = true; });   // 잠금본 불변성 검증용 (확정 관문은 storage-browser에서 검증)
     await page.click('[data-dblock]');
     await page.waitForFunction(() => (document.querySelector('table.dbt')?.textContent || '').includes('잠금 해제'));
 

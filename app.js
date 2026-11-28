@@ -1569,6 +1569,18 @@ const AFTER = {
       const cur = dbMine().find(x => x.id === id);
       if (!cur) return;
       if (cur.locked && !confirm('확정 잠금을 해제할까요? (해제하면 삭제할 수 있게 됩니다)')) return;
+      // 확정 관문 (D007 '검증 안 된 것은 확정을 막고 이유를 보여준다'): 잠그기 전 1페이지 판정이 '전 항목 충족'이어야 함
+      if (!cur.locked && window.PGDReport && cur.D) {
+        try {
+          const d = JSON.parse(JSON.stringify(cur.D));
+          if (window.PGDChecks) { window.PGDChecks.ensure(d); window.PGDChecks.applyNeedles(d); }
+          const snap = PGDReport.buildSnapshot(d, E.analyze(d), { PGD: E, PGDChecks: window.PGDChecks, PGD3D: window.PGD3D, PGDDraw: window.PGDDraw, PGDStorage: null });
+          if (snap.status !== 'pass' && !window.PGD_ALLOW_HOLD_LOCK) {   // PGD_ALLOW_HOLD_LOCK: 테스트 전용(잠금 동작 자체 검증)
+            DBMSG = `확정 불가 — ${snap.statusLabel}: ${(snap.holdReasons || []).slice(0, 3).map(h => h.text).join(' · ')}. 설계를 고쳐 다시 저장한 뒤 잠그세요.`;
+            dbRender(); render(true); return;
+          }
+        } catch (e) { DBMSG = '확정 판정 계산 실패: ' + e.message; dbRender(); render(true); return; }
+      }
       const res = window.PGDStorage ? await window.PGDStorage.setLocked(id, !cur.locked) : { ok: false, error: '저장소 모듈 없음' };
       if (res.ok) DBMSG = res.record.locked ? `"${res.record.name}" (Rev ${res.record.rev}) 확정 잠금 완료` : `"${res.record.name}" (Rev ${res.record.rev}) 잠금 해제`;
       dbRender(); render(true);
