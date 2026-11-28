@@ -24,8 +24,9 @@
     sunRim: 1.25 * 2.25,     // 중공 썬 림 ≥ 1.25·ht (ISO 6336-3 YB=1 경계 + 여유, 가정값)
     odLower: false,          // 외경 하한 미적용(상한만, 하한은 순위로): 하한 강제 시 큰 기어 ↔ 여유율 상한 충돌로 공석 — 사용자 확인 대상
     mods: [0.4, 0.6],        // 사용자 2026-11-28: 자동 탐색 모듈은 0.4·0.6만 (0.5·0.7·0.8·1.0 제외)
-    lightMassGap: 0.20,
-    highStage2Margin: 0.20,  // 고토크 2단 용량 ≥ 1단 × 1.2 (사용자 2A 방식, 20%는 가정값 — 사용자 확인 대상)      // 경량안은 표준안보다 20% 이상 가벼움 (사용자 2026-11-28)
+    stage1LeStage2: true,    // 1단 링 외경 ≤ 2단 (사용자)
+    lightMassGap: 0.20,      // 경량안은 표준안보다 20% 이상 가벼움 (사용자 2026-11-28)
+    highStage2Margin: 0.20,  // 고토크 2단 용량 ≥ 1단 × 1.2 (사용자 확정 2026-11-28)
     hLower: false,           // 길이 하한 미적용(상한만): 하한 강제 시 표준안 공석 다발 — 사용자 확인 대상 (2026-11-28)
     hScreen: 1.35,           // 길이 1차 거르기: (b1+b2+10m1+10m2)·계수 ≤ 상한 (가정값, 최종은 엔진 배치 길이)
   };
@@ -140,7 +141,7 @@
         for (const b of list) {
           if (b.beta !== a.beta) continue;
           fn.ratio++;
-          if (a.OD > b.OD + 0.05) { fn.stage1Big++; continue; }
+          if (RULE.stage1LeStage2 && a.OD > b.OD + 0.05) { fn.stage1Big++; continue; }
           if (minBore + 1.2 > ringDaOf(b) - 0.6) { fn.bore++; continue; }         // 출력 베어링 보스가 2단 링 안에 들어갈 수 없음
           //                        // 1단 링 외경 ≤ 2단 (사용자: 1단이 2단보다 커지면 안 됨)
           const shared = a.m === b.m && a.zr === b.zr && Math.abs(a.xr - b.xr) < 1e-6;   // 공유 링 = 모듈·잇수·링 전위 동일 (R-D010B-2)
