@@ -1255,8 +1255,8 @@
     const ob = D.outBearing || {}, s0Req = pos(D.req?.s0) ? D.req.s0 : 1;
     const limitBearing = pos(ob.C0) && pos(ob.dp) && ob.type === 'roller' ? ob.C0 * ob.dp / (2000 * s0Req) : null;
     // Rating comparison uses nominal torsion. Shock Fr/Fa/M are carried on a separate support path.
-    // 역구동 정적 스크리닝은 엔진 Kγ 힘평형 모델(틈새 0 가정)을 적용해 유성별 불균등 하중을 산출한다.
-    const bdLoads = { ...D.loads, basis: D.loads?.basis === 'ideal' ? 'iso' : (D.loads?.basis || 'iso'), kgMode: 'model' };
+    // 역구동 Kγ: 기본 규격 표(AGMA 6123-C16 Level 1, n3 1.23·n4 1.32…) 사용, 전문가 모드에서 힘평형 모델 선택 시 모델 적용.
+    const bdLoads = { ...D.loads, basis: D.loads?.basis === 'ideal' ? 'iso' : (D.loads?.basis || 'iso'), kgMode: D.loads?.kgMode === 'model' ? 'model' : 'agma' };
     const pureD = { ...D, loads: bdLoads, req: { ...D.req, ext: { Fr: 0, Fa: 0, M: 0 } } };
     const pureCtx = { ...ctx, D: pureD, basis: bdLoads.basis, idealSample: null };
     const limitTooth = capacity(pureCtx, { rpm: 0, static: true }, { SH: 0, SF: 1 });
@@ -1703,7 +1703,7 @@
     });
     // report: carrier torque 16.2 N·m, sun 3010 rpm, 100 h, required SH 1.0 / SF 1.4, KA 1.25, Kγ 1.00
     Object.assign(D.req, { Trated: 16.2, Tpeak: 16.2, Temerg: 16.2, rpm: 3010, lifeH: 100, SH: 1.0, SF: 1.4, ext: { Fr: 0, Fa: 0, M: 0 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }] });
-    Object.assign(D.loads, { KA: 1.25, kgMode: 'fixed', kgFixed: 1.0 });
+    Object.assign(D.loads, { KA: 1.25, kgMode: 'agma', kgFixed: 1.0 });
     return D;
   }
   // Template = RDP-RH065(9N) as drawn (EasternGear 300001–300009, 2026-06). Values not on the drawings are marked 가정 in the register.

@@ -30,8 +30,8 @@ function near(actual, expected, tol = 1e-6) {
   Object.assign(d.stages[0].bearing, { C0: 600, count: 1 });
   d.req.duty = [{ torque: 100, time: 10, mode: 'rated' }, { torque: 200, time: 90, mode: 'stop' }];
   const r = E.analyze(d), b = r.bearings[0];
-  near(b.s0peak, 1.41111, .0001);
-  near(b.governing.s0, .7055558);
+  near(b.s0peak, 1.147245, .0001);
+  near(b.governing.s0, .5736226);
   assert.equal(b.governing.torque, 32.4);
   assert.match(b.governing.label, /구간 2 · 정지/);
   assert.equal(r.verdict.find(v => v.k.startsWith('유성 베어링 정적')).ok, false);

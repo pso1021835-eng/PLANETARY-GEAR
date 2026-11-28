@@ -40,6 +40,7 @@
     D.req.rpm = 2000;
     D.req.ext = { Fr: 80, Fa: 30, M: 10 };
     D.req.duty = [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }];
+    D.loads.kgMode = 'agma';
     return D;
   }
 

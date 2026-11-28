@@ -145,7 +145,7 @@
   I['2-7'] = { what: '썬과 1단 캐리어(C1)를 반경 방향으로 무엇이 받치는지 정한다.',
     how: '썬은 항상 동심 베어링으로 지지된다(플로팅 불가). 베어링 형번(6800/6900/6000 깊은홈 볼)을 고르면 Palmgren/Harris 반경 강성이 Kγ 힘평형에 반영된다. 내부틈새는 기본·선택 모두 예압 기준 틈새 0 가정(보수)을 적용한다. 미선택 시 고정 가정(20 N/µm · 틈새 0)을 유지한다.',
     why: '썬 지지 베어링의 반경 강성이 유성 하중분배 Kγ(5-6)에 직접 들어간다. 플로팅 불가 조건이므로 2단에서 C1 지지 없음은 게이트 2 미달이다.',
-    rows: [['D', 'sel', 'loads.kgMode', 'Kγ 계산 방식 (5-6 연동)', { o: [['model', '힘평형 모델 (썬 베어링 강성 반영 · 틈새 0 가정)'], ['fixed', '직접 입력 (썬 베어링 미적용)'], ['agma', 'AGMA 6123 표 (썬 베어링 미적용)']] }],
+    rows: [['D', 'sel', 'loads.kgMode', 'Kγ 계산 방식 (5-6 연동)', { o: [['agma', 'AGMA 6123 표 (기본 · n3 1.23 / n4 1.32)'], ['model', '힘평형 모델 (전문가 선택 · 썬 베어링 강성 반영 · 틈새 0 가정)'], ['fixed', '직접 입력 (썬 베어링 미적용)']] }],
       ['D', 'sel', 'stages.{i}.sunBearing.model', '{s}단 썬 동심 베어링', { st: 1, o: [['', '미선택 (고정 가정 20 N/µm · 틈새 0 가정(보수))'], ...((globalThis.PGD?.SUN_BEARINGS || []).map(b => [b.model, `${b.model} (Ø${b.d}×Ø${b.D}×${b.B})`]))] }],
       ['D', 'sel', 'struct.c1Support', 'C1 지지 베어링', { o: [['none', '없음 (유성 위에 얹힘)'], ['out', '출력측 1개'], ['both', '양측'], ['nested', 'S2 양측 (S1 보어·C2 보어 안 베어링)']] }],
       ['P', '썬 지지 강성 · 틈새 (적용 상태)', c => { const active = c.D.loads?.kgMode === 'model' && c.R?.ctx?.basis !== 'ideal'; const sTxt = S(c).map((s, i) => { try { const k = globalThis.PGD.sunSupportK(c.D, i); return `S${i + 1} ${k.model ? k.model + ' · ' : ''}${f(k.k, 1)} N/µm · 틈새 0 가정(보수)`; } catch (e) { return ''; } }).join(' · '); return active ? `${sTxt} (힘평형 모델 적용 중)` : `${sTxt} — 미적용 (현재 Kγ=${c.D.loads?.kgMode || 'fixed'}, 위에서 힘평형 모델 선택 시 반영)`; }, 'Palmgren/Harris 볼 반경 강성 · 틈새 0 가정(보수) (가정: Dw·Z 추정, Fr=max(0.05·C0, Fmean) 대용)'],

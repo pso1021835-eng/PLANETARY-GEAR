@@ -31,13 +31,13 @@ for (const make of [E.defaultDesign, E.templateDesign]) {
   assert.equal(b.meshLock, false);
   assert.equal(b.flank, 'coast');
   for (const s of b.stages) {
-    assert.equal(s.KgSource, '모델', '역구동 Kγ 힘평형 모델 적용');
-    assert.ok(s.Kg > 1.0, `역구동 Kγ > 1.0 (${s.Kg})`);
-    assert.equal(s.sharingAssumed, false, '힘평형 유성별 하중 직접 반영');
+    assert.equal(s.KgSource, '규격', '역구동 기본 Kγ = AGMA 6123-C16 규격 표');
+    near(s.Kg, 1.23, 1e-6);
+    assert.equal(s.sharingAssumed, true, '규격 표 Kγ 기준 1번 유성 최대·나머지 균등 분담');
     near(s.carrierTorque, s.sunTorque + s.ringReactionTorque);
     near(s.carrierTorque / s.sunTorque, s.ratio);
     assert.equal(s.planets.length, D.stages[s.stage - 1].n);
-    assert.ok(s.planets[0].pinN > s.planets[1].pinN, '1번 유성 하중 > 나머지 유성 (Kγ 반영)');
+    assert.ok(s.planets[0].pinN > s.planets[1].pinN, '1번 유성 하중 > 나머지 유성 (Kγ=1.23 반영)');
     for (const p of s.planets) {
       zero(vectorSum(vectorSum(p.sp.xyz, p.pr.xyz), p.pin));
       near(p.pinN, Math.hypot(...p.pin));
@@ -80,4 +80,7 @@ assert.equal(E.backdrive({ ...D, backdrive: { torque: 500 } }).withinLimit, fals
 const modeled = E.backdrive({ ...D, backdrive: { torque: 30, rpmOut: 1, bearingF0: 2, sealNm: 0 } });
 near(modeled.bearingNm, 2 * 160 * D.outBearing.dp ** 3 * 1e-10);
 assert.ok(modeled.etaBack > 0);
+const kgModelBd = E.backdrive({ ...D, loads: { ...D.loads, kgMode: 'model' } });
+assert.equal(kgModelBd.stages[0].KgSource, '모델', '전문가 모드 힘평형 선택 시 역구동도 모델 Kγ 사용');
+assert.equal(kgModelBd.stages[0].sharingAssumed, false);
 console.log('backdrive: Willis, shock limits, one/two stages, force/moment balance, bearing, drag and start PASS');
