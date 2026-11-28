@@ -420,13 +420,19 @@
       }
       const odOf = p => Math.max(p.a.OD, p.b ? p.b.OD : 0);
       pairs.sort((x, y) => odOf(x) - odOf(y) || (x.a.T0 + (x.b?.T0 || 0)) - (y.a.T0 + (y.b?.T0 || 0)));
-      // 링 외경 분포에서 고르게 5개 (너무 작은 극단 제외: 20%~100% 지점)
-      const pick = pairs.length <= 5 ? pairs : [...new Set([0.2, 0.4, 0.6, 0.8, 1].map(q => pairs[Math.min(pairs.length - 1, Math.round(q * (pairs.length - 1)))]))];
+      // 한계 찾기: 최대 치폭(b=d썬) 기준 DB 예상 용량이 큰 짝 4개 + 가벼운 쪽(링 외경 20·40% 지점) 2개
+      const bMaxOf = r => RULE.bPerD1 * r.m * r.zs / Math.cos(r.beta * RAD);
+      const estCap = p => p.b ? Math.min(p.a.T0 / p.a.b0 * bMaxOf(p.a) * p.b.i, p.b.T0 / p.b.b0 * bMaxOf(p.b)) : p.a.T0 / p.a.b0 * bMaxOf(p.a);
+      const strong = pairs.slice().sort((x, y) => estCap(y) - estCap(x)).slice(0, opt.exhaustive ? 12 : 4);
+      const light2 = pairs.length ? [0.2, 0.4].map(q => pairs[Math.min(pairs.length - 1, Math.round(q * (pairs.length - 1)))]) : [];
+      const spread = pairs.length ? (opt.exhaustive ? [0.5, 0.6, 0.7, 0.8, 0.9, 1] : [0.6, 0.8, 1]).map(q => pairs[Math.min(pairs.length - 1, Math.round(q * (pairs.length - 1)))]) : [];
+      const pick = [...new Set([...strong, ...spread, ...light2])];
       for (const p of pick) {
         const st = p.b ? [p.a, p.b] : [p.a];
         const bMax = st.map(r => Math.floor(RULE.bPerD1 * r.m * r.zs / Math.cos(r.beta * RAD) * 2) / 2);
         const bMin = st.map(r => RULE.bPerMod * r.m);
-        for (const bs of [bMin, bMax]) {
+        const bMid = bMin.map((v, j) => Math.round((v + bMax[j]) / 2 * 2) / 2);
+        for (const bs of [bMin, bMid, bMax]) {
           const ringDa = ringDaOf(st[st.length - 1]);
           const ringOD = Math.max(...st.map(r => r.OD));
           const brgs = bearingOrder('standard', brgAll.filter(x => x.b.d + 1.2 <= ringDa - 0.6), ringOD, V2, 0, OD, OD).slice(0, RULE.bearingTries);
@@ -440,7 +446,7 @@
             if (!row.ok || row.fullyFeasible || !(row.fails || []).some(x => /^(mount|brg|env:OD)/.test(x.key))) break;
           }
           if (!row) continue;
-          progress({ phase: 'eval', pct: Math.min(100, Math.round(++k / (ratios.length * 8) * 100)) });
+          progress({ phase: 'eval', pct: Math.min(100, Math.round(++k / (ratios.length * 27) * 100)) });
           if (!row.ok || !row.fullyFeasible || !(row.cap > T0)) continue;
           if (+rawSpec.Tmin > 0 && row.cap < +rawSpec.Tmin) continue;        // 토크만 입력·감속비 빈칸: 요구 토크 이상만
           if (Math.max(ringODof(row), row.OD) > OD + 0.05 || row.H > H + 0.05) continue;
@@ -466,7 +472,17 @@
     const used = new Set(recs.map(r => r.gearKey + '|' + r.bs.join('/')));
     const extras = all.filter(r => !used.has(r.gearKey + '|' + r.bs.join('/'))).slice(0, 30)
       .map(r => ({ ...r, extraOf: 'explore', role: '탐색 · i=' + r.ratio.toFixed(1) }));
-    return { engine: 'v3-explore', explore: true, recommendations: recs, extras,
+    // 직경 안 한계 (사용자 2026-11-29): 감속비별 최대 허용 정격 + 그때 질량·외형, 가능 감속비 범위
+    const envelope = ratios.map(i => {
+      const at = all.filter(r => Math.abs(r.ratio - i) / i <= RULE.ratioTol + 1e-9);
+      if (!at.length) return { ratio: i, ok: false };
+      const best = at[0], lightest = at.slice().sort((x, y) => x.mass - y.mass)[0];
+      return { ratio: i, ok: true, capMax: best.cap, massG: best.mass * 1000, OD: Math.max(best.ringOD, best.OD), H: best.H, stages: best.stages.length, lightCap: lightest.cap, lightMassG: lightest.mass * 1000 };
+    });
+    const okEnv = envelope.filter(e => e.ok);
+    const summary = okEnv.length ? { ratioMin: Math.min(...okEnv.map(e => e.ratio)), ratioMax: Math.max(...okEnv.map(e => e.ratio)), capMax: Math.max(...okEnv.map(e => e.capMax)),
+      capMaxRatio: okEnv.slice().sort((x, y) => y.capMax - x.capMax)[0].ratio, OD } : null;
+    return { engine: 'v3-explore', explore: true, envelope, summary, recommendations: recs, extras,
       missingRoles: recs.length ? [] : [{ roleId: 'standard', title: '탐색', reason: '목표 외경·길이 안에 들어가는 조합 없음 (출력 베어링 또는 기어 형상)' }],
       ms: Date.now() - t0, basis: { db: db.basis, ratios } };
   }

@@ -152,6 +152,12 @@
       `<article class="sp-opt" data-sp-missing="${esc(roleId)}"><div class="sp-role">${esc(title)}</div><p class="note">대안 없음</p>${reason ? `<p class="note" data-sp-missing-reason="${esc(roleId)}">이유: ${esc(reason)}</p>` : ''}</article>`).join('');
     const notesHTML = S.msg && !S.busy ? `<p class="note" role="status">${esc(S.msg)}</p>` : '';
     // 추가 후보 (사용자 2A): 역할 조건은 만족했지만 대표로 뽑히지 않은 조합 — 클릭하면 아래에 표시
+    // 직경 안 한계 (사용자 2026-11-29): 가능 감속비 범위·최대 허용 정격 + 감속비별 막대
+    const env = S.envelope, sm = S.envSummary;
+    const envHTML = env && exploring ? `<div class="sp-env" data-sp-env><p class="sp-env-sum"><b>Ø${sm ? sm.OD : S.ran?.OD} 안 한계</b> — ${sm ? `가능 감속비 <b>${sm.ratioMin}~${sm.ratioMax}</b> · 최대 허용 정격 <b data-sp-env-cap>${sm.capMax.toFixed(1)} N·m</b> (감속비 ${sm.capMaxRatio})` : '가능한 조합 없음'} <small class="note">· 감속비마다 표본 조합으로 찾은 값(실제 한계는 이 이상일 수 있음) — [전체 조합 탐색]은 더 넓게 찾음 · 기준 6급·20,000 h·2,000 rpm·피크 ×2·비상 ×3</small></p>
+      <div class="scroll"><table class="sp-env-t"><thead><tr><th>감속비</th><th>최대 허용 정격 (이 외경 안 한계)</th><th>그때 질량 · 외경×길이</th><th>가장 가벼운 안</th></tr></thead><tbody>${env.map(e => e.ok
+        ? `<tr><td>${e.ratio}</td><td><span class="sp-bar" style="width:${Math.max(3, e.capMax / sm.capMax * 55).toFixed(0)}%"></span> <b>${e.capMax.toFixed(1)} N·m</b></td><td>${e.massG.toFixed(0)} g · Ø${e.OD.toFixed(0)}×${e.H.toFixed(0)} · ${e.stages}단</td><td>${e.lightCap.toFixed(1)} N·m · ${e.lightMassG.toFixed(0)} g</td></tr>`
+        : `<tr class="note"><td>${e.ratio}</td><td colspan="3">이 외경 안 불가</td></tr>`).join('')}</tbody></table></div></div>` : '';
     const extrasHTML = (S.extras || []).length ? `<details class="sp-extras" ${S.pick >= 100 ? 'open' : ''}><summary>다른 조합 ${S.extras.length}개 더 보기</summary><div class="scroll"><table><thead><tr><th>조건</th><th>허용 정격</th><th>여유율</th><th>질량</th><th>외경×길이</th><th>모듈·잇수</th><th>베어링</th></tr></thead><tbody>${S.extras.map((r, j) => `<tr data-sp-pick="${100 + j}" tabindex="0" role="button" class="${S.pick === 100 + j ? 'sel' : ''}"><td>${esc(r.role)}</td><td>${capOf(r).toFixed(1)} N·m</td><td>${exploring && !S.ran?.T ? '—' : (marginPctOf(r, reqT) >= 0 ? '+' : '') + marginPctOf(r, reqT).toFixed(1) + '%'}</td><td>${massGOf(r)} g</td><td>Ø${Math.max(r.ringOD ?? 0, r.OD ?? 0).toFixed(0)}×${r.H.toFixed(0)}</td><td>${esc((r.stages || []).map(s => 'm' + s.m + ' ' + s.s + '/' + s.p + '/' + s.R + '×' + s.n).join(' + '))}</td><td>${esc(r.bearing?.model || '—')}</td></tr>`).join('')}</tbody></table></div></details>` : '';
     const improvementHTML = S.improvements.length ? `<details><summary>미달안과 개선 조치</summary>${S.improvements.map(({ title, reasons, actions }) =>
       `<p class="note"><b>${esc(title)}</b> · ${esc(reasons.join(' · '))}</p><ul class="note">${actions.map(w =>
@@ -205,6 +211,7 @@
 
       <section>
         <p class="sp-step">2단계 · 추천 3안 비교 (클릭해 선택)</p>
+        ${envHTML}
         <div class="sp-cards3" id="spCards">${cardsHTML || `<div class="sp-empty note">${esc(S.busy ? S.prog || '추천 제원을 계산하고 있습니다…' : '요구 조건을 입력하고 [추천 제원 찾기]를 누르세요.')}</div>`}</div>
         ${notesHTML}${extrasHTML}${improvementHTML}${comparisonHTML(S.separateComparison)}
       </section>
@@ -252,7 +259,7 @@
     S.fieldErr = inputErrors();
     if (Object.keys(S.fieldErr).length) { S.msg = ''; hooks.render(); return; }
     S.busy = true; S.msg = ''; S.prog = exhaustive ? '전체 조합 탐색 중… (수십 초 걸릴 수 있음)' : '후보 탐색 중…';
-    S.missingRoles = []; S.extras = []; S.separateComparison = null; S.improvements = [];
+    S.missingRoles = []; S.extras = []; S.envelope = null; S.envSummary = null; S.separateComparison = null; S.improvements = [];
     hooks.render();
     const { E, C, PG } = hooks.env();
     const D = buildBaseDesign(E);
@@ -269,6 +276,7 @@
       const recommendations = res?.recommendations || [];
       S.recs = recommendations.filter(r => r.roleId);
       S.extras = res?.extras || [];
+      S.envelope = res?.envelope || null; S.envSummary = res?.summary || null;
       S.missingRoles = res?.missingRoles || [];
       S.separateComparison = res?.separateComparison || null;
       S.improvements = recommendations.filter(r => !r.fullyFeasible).map(r => ({
@@ -307,7 +315,7 @@
     async function fallbackRun() {
       try {
         const env = { E, C, PG, bearings: root.PGDBearings.crossRoller, V2: root.PGDRecommendV2, stageDB: root.PGDStageDB };
-        const res = exploreMode ? await root.PGDRecommendV3.explore(D, spec, env, {}) : await (root.PGDRecommendV3 && root.PGDStageDB ? root.PGDRecommendV3 : root.PGDRecommendV2).run(D, spec, env, { exhaustive });
+        const res = exploreMode ? await root.PGDRecommendV3.explore(D, spec, env, { exhaustive }) : await (root.PGDRecommendV3 && root.PGDStageDB ? root.PGDRecommendV3 : root.PGDRecommendV2).run(D, spec, env, { exhaustive });
         finish(res);
       } catch (e) { S.busy = false; S.prog = ''; S.msg = '계산 오류: ' + e.message; hooks.render(); }
     }
