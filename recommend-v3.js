@@ -1,0 +1,232 @@
+/* D010 추천 v3 — 1단 사전계산 DB(stage-db.js) 기반 역할별 3안 (globalThis.PGDRecommendV3)
+   기준: discussions/D010-역할별조건-단DB/00-사용자사양.md · 100-결정.md (1A 2A 3A 4A 5A, 2026-11-28)
+   클릭 시 하는 일: DB 1단 조합을 1·2단으로 짝지음 → 역할별 치폭 배분(토크 밸런스) → 정격 충족용 2단 두께 판단(길이 창)
+                  → 중공 확인 → 출력 크로스롤러 선정 → 엔진 정밀 재검증(evaluateDesign) → 역할 창(여유율·외경·길이) 판정.
+   DB 토크는 기본 조건(가정값) 1차 거르기용, 최종 수치는 항상 실제 입력으로 엔진이 다시 계산한다. */
+(function (root) {
+  'use strict';
+  const RAD = Math.PI / 180;
+
+  // 사용자 D010 역할 조건 (2026-11-28)
+  const ROLES = {
+    standard: { title: '표준 균형', margin: [0, 0.15], env: [0.95, 1.05], split: 0.40, ring: 'shared', n1: [3, 4, 5], n2: [3, 4, 5], nPref: 3, module: 'same' },
+    light: { title: '저관성·고효율·경량', margin: [0, 0.05], env: [0.75, 1.00], split: 0.50, ring: 'sep', n1: [3], n2: [3, 4, 5], module: 'small' },
+    high: { title: '고토크·고강성', margin: [0, 0.30], env: [1.00, 1.25], split: 0.30, ring: null, n1: [3, 4, 5], n2: [3, 4, 5], module: 'large' },
+  };
+  const ROLE_ORDER = ['standard', 'light', 'high'];
+  const RULE = {
+    splitTol: 0.10,          // 치폭 배분 허용 ±10%p (사용자)
+    ratioTol: 0.01,          // 총 감속비 ±1% (기존 규칙)
+    bPerMod: 10,             // b ≥ 10·m (T29 사용자)
+    bPerD1: 1.0,             // b ≤ 1.0·d(썬) (AD-2 설계 상한, 치폭 하중 쏠림 방지)
+    screenKeep: 14,          // 역할별 정밀 재검증 후보 수 (탐색 가정값)
+    bearingTries: 3,         // 후보당 베어링 시도 수 (탐색 가정값)
+    sizeIters: 5,            // 치폭 보정 반복 (탐색 가정값)
+    sunRim: 1.25 * 2.25,     // 중공 썬 림 ≥ 1.25·ht (ISO 6336-3 YB=1 경계 + 여유, 가정값)
+    hLower: false,           // 길이 하한 미적용(상한만): 하한 강제 시 표준안 공석 다발 — 사용자 확인 대상 (2026-11-28)
+    hScreen: 1.35,           // 길이 1차 거르기: (b1+b2+10m1+10m2)·계수 ≤ 상한 (가정값, 최종은 엔진 배치 길이)
+  };
+
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const r1 = v => Math.round(v * 10) / 10;
+
+  function loadRows(db) {
+    const c = Object.fromEntries(db.cols.map((k, i) => [k, i]));
+    return db.rows.map(r => ({
+      i: r[c.i], m: r[c.m], beta: r[c.beta], n: r[c.n], zs: r[c.zs], zp: r[c.zp], zr: r[c.zr], shift: !!r[c.shift],
+      xs: r[c.xs], xp: r[c.xp], xr: r[c.xr], b0: r[c.b], OD: r[c.OD], T0: r[c.Trated],
+    }));
+  }
+
+  // 썬 이뿌리원 − 중공 ≥ 2·림 (가정값 계수)
+  function hollowOK(row, hollow) {
+    if (!(hollow > 0)) return true;
+    const mt = row.m / Math.cos(row.beta * RAD);
+    const dfS = mt * row.zs + (2 * row.xs - 2.5) * row.m;
+    return dfS - hollow >= 2 * RULE.sunRim * row.m;
+  }
+
+  // 역할 치폭 배분: b1/(b1+b2) ∈ split ± 10%p, 각 b ≥ 10m. 정격(목표 여유) 충족 최소 총치폭을 찾는다.
+  // 1차 거르기 토크 모델: 단 토크 ∝ 치폭 (DB b0=10m 기준), 1단은 2단 감속비를 곱해 출력축 환산.
+  function sizeWidths(a, b, need, split) {
+    const c1 = a.T0 / a.b0 * b.i, c2 = b.T0 / b.b0;
+    const bMin1 = RULE.bPerMod * a.m, bMin2 = RULE.bPerMod * b.m;
+    let best = null;
+    for (const w of [split, split - RULE.splitTol / 2, split + RULE.splitTol / 2, split - RULE.splitTol, split + RULE.splitTol]) {
+      // B·w·c1 ≥ need, B·(1-w)·c2 ≥ need
+      const B = Math.max(need / (w * c1), need / ((1 - w) * c2), bMin1 / w, bMin2 / (1 - w));
+      const b1 = Math.ceil(B * w * 2) / 2, b2 = Math.ceil(B * (1 - w) * 2) / 2;
+      const cap = Math.min(b1 * c1, b2 * c2);
+      const tot = b1 + b2;
+      if (b1 > RULE.bPerD1 * a.m * a.zs / Math.cos(a.beta * RAD) + 1e-9 || b2 > RULE.bPerD1 * b.m * b.zs / Math.cos(b.beta * RAD) + 1e-9) continue;
+      if (!best || tot < best.tot - 1e-9) best = { b1, b2, tot, cap, w };
+    }
+    return best;
+  }
+
+  function moduleKey(role, a, b) {
+    const sum = a.m + b.m;
+    if (role.module === 'same') return a.m === b.m ? 0 : 1;
+    if (role.module === 'small') return sum;
+    return -sum;
+  }
+
+  function screenKey(roleId, role, p) {
+    const shared = p.type === 'shared';
+    if (roleId === 'standard') return [shared ? 0 : 1, (p.a.n === 3 && p.b.n === 3) ? 0 : 1, moduleKey(role, p.a, p.b), p.shift, p.vol];
+    if (roleId === 'light') return [shared ? 1 : 0, moduleKey(role, p.a, p.b), p.shift, p.vol];
+    return [moduleKey(role, p.a, p.b), p.shift, -p.cap, p.vol];
+  }
+  const cmpKey = (x, y) => { for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return x[k] < y[k] ? -1 : 1; return 0; };
+
+  function screen(rows, spec, T, roleId, keep = RULE.screenKeep) {
+    const role = ROLES[roleId];
+    const ODmax = spec.OD * role.env[1], Hmax = spec.H * role.env[1];
+    const need = T * (1 + role.margin[0]) * 1.02;           // 정밀 재검증 전 2% 여유 (가정값)
+    const capMax = T * (1 + role.margin[1]);
+    const okRow = (r, ns) => ns.includes(r.n) && r.OD <= ODmax && hollowOK(r, spec.hollow);
+    const s1 = rows.filter(r => okRow(r, role.n1)), s2 = rows.filter(r => okRow(r, role.n2));
+    const byI = new Map();
+    for (const r of s2) { if (!byI.has(r.i)) byI.set(r.i, []); byI.get(r.i).push(r); }
+    const out = [];
+    for (const a of s1) {
+      for (const [i2, list] of byI) {
+        const iTot = a.i * i2;
+        if (Math.abs(iTot - spec.ratio) / spec.ratio > RULE.ratioTol + 1e-9) continue;
+        for (const b of list) {
+          if (b.beta !== a.beta) continue;
+          const shared = a.m === b.m && a.zr === b.zr;
+          if (role.ring === 'shared' && !shared && roleId === 'standard') { /* 분리도 후순위 허용 */ }
+          const w = sizeWidths(a, b, need, role.split);
+          if (!w || w.cap > capMax * 1.08) continue;                // b≥10m 강제로 상한 크게 초과 → 과설계
+          const Lest = (w.tot + RULE.bPerMod * (a.m + b.m)) * RULE.hScreen;
+          if (Lest > Hmax) continue;
+          const type = shared ? 'shared' : 'sep';
+          if (role.ring === 'sep' && type === 'shared') { /* 공유도 후순위 허용 */ }
+          const vol = Math.max(a.OD, b.OD) ** 2 * w.tot;
+          out.push({ a, b, type, w, cap: w.cap, vol, shift: Number(a.shift) + Number(b.shift), Lest, iTot });
+        }
+      }
+    }
+    out.sort((x, y) => cmpKey(screenKey(roleId, role, x), screenKey(roleId, role, y)));
+    // 같은 잇수 조합 중복 제거
+    const seen = new Set(), uniq = [];
+    for (const p of out) {
+      const k = [p.a.m, p.a.zs, p.a.zp, p.a.zr, p.a.n, p.b.m, p.b.zs, p.b.zp, p.b.zr, p.b.n, p.a.beta, p.type].join('/');
+      if (seen.has(k)) continue;
+      seen.add(k); uniq.push(p);
+      if (uniq.length >= keep) break;
+    }
+    return uniq;
+  }
+
+  // 감속기 외경 ≈ max(베어링 D, 링 림 외경) → 역할 외경 창에 들어가는 베어링 우선, 창 안에서 수급 순위
+  function bearingOrder(roleId, list, ringOD, V2, ODlo, ODhi, ODin) {
+    const tier = b => roleId === 'light' ? V2.bearingLightSupplyTier(b.b) : V2.bearingSupplyTier(b.b);
+    const est = b => Math.max(b.b.D, ringOD);
+    const inWin = b => est(b) >= ODlo - 0.05 && est(b) <= ODhi + 0.05 ? 0 : 1;
+    const sizeKey = b => roleId === 'light' ? b.b.D : roleId === 'high' ? -b.b.D : Math.abs(est(b) - ODin);
+    return list.slice().sort((x, y) => inWin(x) - inWin(y) || tier(x) - tier(y) || sizeKey(x) - sizeKey(y) || x.b.B - y.b.B);
+  }
+
+  function roleLabel(title, r) {
+    const ns = r.stages.map(s => s.n);
+    return title + ' (' + (ns.every(n => n === ns[0]) ? 'n=' + ns[0] : '단별 n=' + ns.join('/')) + ')';
+  }
+
+  // ISO 5급 적용 시 향상 포인트 (기본 6급, 사용자 2026-11-28)
+  function grade5Of(row, T, E) {
+    if (!row.D || row.D.stages.every(s => (s.grade ?? 6) <= 5)) return null;
+    try {
+      const d5 = clone(row.D);
+      d5.stages.forEach(s => { s.grade = 5; });
+      const cap = E.analyze(d5).reducerCap;
+      return Number.isFinite(cap) ? { cap, capGainPct: (cap / row.cap - 1) * 100, marginPct: (cap / T - 1) * 100 } : null;
+    } catch (_) { return null; }
+  }
+
+  async function run(baseDesign, rawSpec, env, opt = {}) {
+    const t0 = Date.now();
+    const V2 = env.V2 || root.PGDRecommendV2;
+    const db = env.stageDB || root.PGDStageDB;
+    if (!V2 || !db) throw new Error('추천 v3: PGDRecommendV2 또는 stage-db 미로딩');
+    const rows = loadRows(db);
+    const T = baseDesign.req.Trated;
+    const spec = { ratio: +rawSpec.ratio, OD: +rawSpec.OD, H: +rawSpec.H, hollow: rawSpec.hollow };
+    const bearings = env.bearings || root.PGDBearings?.crossRoller || [];
+    const progress = opt.onProgress || (() => {});
+    const results = {}, missingRoles = [], tried = {};
+    let done = 0;
+
+    for (const roleId of ROLE_ORDER) {
+      const role = ROLES[roleId];
+      const ODlo = spec.OD * role.env[0], ODhi = spec.OD * role.env[1];
+      const Hlo = spec.H * role.env[0], Hhi = spec.H * role.env[1];
+      const capLo = T * (1 + role.margin[0]), capHi = T * (1 + role.margin[1]);
+      const pairs = screen(rows, spec, T, roleId, opt.exhaustive ? RULE.screenKeep * 4 : RULE.screenKeep);
+      tried[roleId] = { screened: pairs.length, evaluated: 0 };
+      const req = Object.assign(clone(baseDesign.req), { Dmax: ODhi, Lmax: Hhi });
+      const brgAll = bearings.filter(b => b.C0 > 0 && V2.bearingSupplyTier(b) <= 5 && b.D < ODhi - 1e-9 &&
+        (!(spec.hollow > 0) || b.d >= spec.hollow - 1e-9))
+        .map(b => ({ b, lim: V2.evaluateBearingLimits(b, req) })).filter(x => x.lim.extOk);
+      const ok = [];
+      for (const p of pairs) {
+        if (opt.signal?.aborted) throw opt.signal.reason || new Error('취소');
+        const ringOD = Math.max(p.a.OD, p.b.OD);
+        const brgs = bearingOrder(roleId, brgAll, ringOD, V2, ODlo, ODhi, spec.OD).slice(0, RULE.bearingTries);
+        for (const bE of brgs) {
+          const cand = {
+            beta: p.a.beta, type: p.type, bearing: bE.b, lim: bE.lim,
+            stages: [p.a, p.b].map(r => ({ m: r.m, s: r.zs, p: r.zp, R: r.zr, n: r.n, ratio: r.i, profile: { xs: r.xs, xp: r.xp, xr: r.xr } })),
+          };
+          let bs = [p.w.b1, p.w.b2], row = null;
+          const espec = { ratio: spec.ratio, OD: ODhi, H: Hhi, hollow: spec.hollow };
+          for (let it = 0; it < RULE.sizeIters; it++) {
+            const D = V2.buildDesign(baseDesign, espec, cand, bs, { grade: V2.RULE.grade }, env.E);
+            row = V2.evaluateDesign(D, espec, cand, bs, { grade: V2.RULE.grade }, env);
+            tried[roleId].evaluated++;
+            if (!row.ok || !Number.isFinite(row.cap) || row.cap <= 0) break;
+            // 2단 두께 판단: 정격 미달/과설계면 치폭을 비율대로 보정 (b ≥ 10m 유지)
+            const target = T * (1 + (role.margin[0] + role.margin[1]) / 2);
+            if (row.cap >= capLo && row.cap <= capHi) break;
+            if (row.cap < 0.5 * capLo) break;                     // 치폭 보정으로 회복 불가 (하중 쏠림 등)
+            const f = Math.min(1.5, Math.max(0.67, target / row.cap));
+            const nb = [Math.max(RULE.bPerMod * p.a.m, Math.round(bs[0] * f * 2) / 2), Math.max(RULE.bPerMod * p.b.m, Math.round(bs[1] * f * 2) / 2)];
+            if (nb[0] === bs[0] && nb[1] === bs[1]) break;
+            bs = nb;
+          }
+          if (!row?.ok) continue;
+          const inWin = row.fullyFeasible && row.cap >= capLo - 1e-6 && row.cap <= capHi + 1e-6 &&
+            row.OD >= ODlo - 0.05 && row.OD <= ODhi + 0.05 && (RULE.hLower ? row.H >= Hlo - 0.05 : true) && row.H <= Hhi + 0.05;
+          if (inWin) { ok.push({ ...row, screen: p }); break; }
+        }
+        done++;
+        progress({ phase: 'eval', role: roleId, done, total: pairs.length * 3, pct: Math.min(100, Math.round(done / (RULE.screenKeep * 3) * 100)) });
+        if (ok.length >= (opt.exhaustive ? 12 : 4)) break;
+      }
+      const rank = r => {
+        const sp = r.screen;
+        if (roleId === 'standard') return [r.type === 'shared' ? 0 : 1, r.stages.every(s => s.n === 3) ? 0 : 1, moduleKey(role, sp.a, sp.b), Math.abs(r.OD - spec.OD), r.mass];
+        if (roleId === 'light') return [r.type === 'sep' ? 0 : 1, moduleKey(role, sp.a, sp.b), r.mass];
+        return [moduleKey(role, sp.a, sp.b), -r.cap, r.mass];
+      };
+      ok.sort((x, y) => cmpKey(rank(x), rank(y)));
+      if (ok[0]) results[roleId] = { ...ok[0], roleId, role: roleLabel(role.title, ok[0]), marginPct: (ok[0].cap / T - 1) * 100, grade5: grade5Of(ok[0], T, env.E) };
+      else missingRoles.push({ roleId, title: role.title, reason: pairs.length ? '역할 창(여유율·외경·길이) 충족안 없음' : 'DB 조합 중 조건 충족 없음' });
+    }
+    // 같은 설계가 두 역할에 뽑히면 뒤 역할은 공석
+    const seen = new Set(), recommendations = [];
+    for (const roleId of ROLE_ORDER) {
+      const r = results[roleId];
+      if (!r) continue;
+      const k = r.gearKey + '|' + r.bs.join('/') + '|' + (r.bearing?.model || '');
+      if (seen.has(k)) { missingRoles.push({ roleId, title: ROLES[roleId].title, reason: '다른 역할과 동일안' }); continue; }
+      seen.add(k); recommendations.push(r);
+    }
+    return { engine: 'v3-stage-db', recommendations, missingRoles, tried, ms: Date.now() - t0,
+      basis: { db: db.basis, roles: ROLES } };
+  }
+
+  const api = { ROLES, RULE, loadRows, screen, sizeWidths, hollowOK, run };
+  if (typeof module !== 'undefined') module.exports = api; else root.PGDRecommendV3 = api;
+})(typeof self !== 'undefined' ? self : this);

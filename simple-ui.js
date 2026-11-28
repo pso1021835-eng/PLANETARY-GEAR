@@ -249,7 +249,7 @@
     };
     if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
       try {
-        const w = new Worker('recommend-worker.js?v=t32-1');
+        const w = new Worker('recommend-worker.js?v=d010-1');
         S.worker = w;
         w.onmessage = ({ data }) => {
           if (data.progress) {
@@ -261,13 +261,14 @@
           else if (data.error) { w.terminate(); S.busy = false; S.prog = ''; S.msg = '계산 오류: ' + data.error; hooks.render(); }
         };
         w.onerror = () => { w.terminate(); S.worker = null; fallbackRun(); };
-        w.postMessage({ design: D, spec, exhaustive });
+        w.postMessage({ design: D, spec, exhaustive, engine: root.PGDRecommendV3 ? 'v3' : 'v2' });
         return;
       } catch (_) { }
     }
     async function fallbackRun() {
       try {
-        const res = await root.PGDRecommendV2.run(D, spec, { E, C, PG, bearings: root.PGDBearings.crossRoller }, { exhaustive });
+        const env = { E, C, PG, bearings: root.PGDBearings.crossRoller, V2: root.PGDRecommendV2, stageDB: root.PGDStageDB };
+        const res = await (root.PGDRecommendV3 && root.PGDStageDB ? root.PGDRecommendV3 : root.PGDRecommendV2).run(D, spec, env, { exhaustive });
         finish(res);
       } catch (e) { S.busy = false; S.prog = ''; S.msg = '계산 오류: ' + e.message; hooks.render(); }
     }

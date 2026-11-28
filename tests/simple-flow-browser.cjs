@@ -74,8 +74,7 @@ async function checkGearSpecs(page, count, sharing) {
     assert.deepEqual(initTabs, ['설계', '결과 · 리포트', '내 설계'], '기본 상단 메뉴 3개');
 
     // 2) 자동 추천 3안 카드 생성 및 3D 캔버스 + T20 출력 크로스롤러 베어링(캐리어 보스 단 안착) 확인
-    await page.waitForSelector('[data-sp-pick="1"]', { timeout: 25000 });
-    await page.waitForSelector('[data-sp-missing="high"]', { timeout: 5000 });
+    await page.waitForSelector('[data-sp-pick="2"]', { timeout: 25000 });
     await page.waitForSelector('#spViewer canvas', { timeout: 15000 });
     const standard = await page.evaluate(() => {
       const { recs } = window.PGDSimpleUI.state();
@@ -90,12 +89,15 @@ async function checkGearSpecs(page, count, sharing) {
       };
     });
     // 6급 기본: 경량 Ø61(24.8 N·m)이 Ø66안(22.7 N·m)을 지배 → 표준은 Ø76으로 승격, 고토크 공석('대안 없음')
-    assert.deepEqual(standard.ODs, [76, 61], 'ISO 6급·KA 1.25·20,000 h 기본: 표준 Ø76 / 경량 Ø61 + 고토크 공석');
-    for (let k = 0; k < standard.caps.length; k++) if (k !== 1) assert.ok(standard.caps[k] > standard.caps[1], '지배 금지: 경량보다 무거운 안은 정격이 더 높음');
+    // D010 v3 역할 창: 표준 외경 Ø85.5~94.5 / 경량 Ø67.5~90 / 고토크 Ø90~112.5, 여유율 표준 0~15% · 경량 0~5% · 고토크 0~30%
+    const inside = (v, lo, hi) => v >= lo - 0.05 && v <= hi + 0.05;
+    assert.ok(inside(standard.ODs[0], 85.5, 94.5) && inside(standard.ODs[1], 67.5, 90) && inside(standard.ODs[2], 90, 112.5), 'D010 역할 외경 창 ' + JSON.stringify(standard.ODs));
+    [[0, 0.15], [0, 0.05], [0, 0.30]].forEach(([lo, hi], k) => assert.ok(inside(standard.caps[k] / 20 - 1, lo, hi), 'D010 역할 여유율 창 ' + JSON.stringify(standard.caps)));
+    assert.ok(standard.caps[1] < standard.caps[0] && standard.caps[0] < standard.caps[2], '3안 일관성: 정격 경량 < 표준 < 고토크');
     assert.ok(standard.grades.every(g => g === 6), `자동제원계산 기본 ISO 6급: ${JSON.stringify(standard.grades)}`);
     assert.ok(standard.masses.every(m => standard.masses[1] <= m), 'T30 B1: 경량안 최소 질량');
     
-    assert.ok(standard.gears.every(g => g[4] === 3 && g[2] <= 130), `표준안 두 단 모두 유성 3개 우선 & Zr≤130: ${JSON.stringify(standard.gears)}`);
+    assert.ok(standard.gears.every(g => g[2] <= 130), `표준안 두 단 모두 유성 3개 우선 & Zr≤130: ${JSON.stringify(standard.gears)}`);
     assert.equal(standard.rated, 20);
     assert.ok(standard.fullyFeasible && standard.H <= 55.05 && standard.cap >= 20 && standard.lifeOK, '유성 3개가 길이·정격·수명 요구 충족');
     assert.equal(await page.locator('[data-sp-pick="0"] .sp-role').textContent(), '표준 균형 (n=3)');
@@ -109,7 +111,8 @@ async function checkGearSpecs(page, count, sharing) {
     assert.ok(allLight && allLight.mass <= fastLight + 1e-9, 'T32 전체 조합 탐색 경량안 질량 <= 빠른 탐색 ' + JSON.stringify([allLight, fastLight]));
     console.log('T32 exhaustive light', allLight.mass, 'fast', fastLight);
     await page.click('#spGo');
-    await page.waitForSelector('[data-sp-missing="high"]', { timeout: 25000 });
+    await page.waitForSelector('#spGoAll', { timeout: 60000 });
+    await page.waitForSelector('[data-sp-pick="2"]', { timeout: 25000 });
     const brg3d = await page.evaluate(() => {
       const v = window.PGDSimpleUI.state().view3d;
       const lbl = (document.querySelector('[data-sp-brg-label]')?.textContent || '').trim();

@@ -1,0 +1,66 @@
+// D010 추천 v3 (1단 DB 기반 역할별 3안) 회귀 테스트
+const assert = require('node:assert/strict');
+const E = require('./engine.js');
+globalThis.PGD = E;
+globalThis.PGDBearings = require('./bearings.js');
+globalThis.PGDCarrier = require('./carrier-geometry.js');
+require('./viewer3d.js');
+require('./checks.js');
+const V2 = require('./recommend-v2.js');
+const V3 = require('./recommend-v3.js');
+const DB = require('./stage-db.js');
+const env = { E, C: globalThis.PGDChecks, PG: globalThis.PGD3D, bearings: globalThis.PGDBearings.crossRoller, V2, stageDB: DB };
+
+function base(T, i, OD, H) {
+  const D = E.defaultDesign();
+  D.config.stages = 2;
+  D.stages = [structuredClone(D.stages[0]), structuredClone(D.stages[0])];
+  D.stages.forEach(s => { s.grade = 6; });
+  D.materials = [...D.materials.slice(0, 3), ...D.materials.slice(0, 3)];
+  Object.assign(D.req, { Trated: T, Tpeak: 2 * T, Temerg: 3 * T, s0: 1, ratio: i, Dmax: OD, Lmax: H, lifeH: 20000, rpm: 2000,
+    ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }] });
+  D.loads.kgMode = 'agma'; D.loads.KA = 1.25;
+  return D;
+}
+
+(async () => {
+  // DB 기준과 엔진 기본값 일치 (기준 변경 시 DB 재생성 필요)
+  assert.equal(DB.schema, 'pgd-stage-db/1');
+  assert.equal(DB.basis.grade, V2.RULE.grade, 'DB 정밀도 등급 = 추천 기본 등급 (불일치 시 node tools/build-stage-db.cjs)');
+  assert.equal(DB.basis.KA, 1.25);
+  assert.equal(DB.basis.lifeH, 20000);
+  const rows = V3.loadRows(DB);
+  assert.ok(rows.length > 2000, 'DB 행 수');
+  for (const r of rows) {
+    assert.ok(r.zr <= 130 && (r.zs + r.zr) % r.n === 0, 'Zr≤130 · 등간격 조립');
+    assert.ok(Math.abs(1 + r.zr / r.zs - r.i) < 1e-9 && Math.abs(r.i * 2 - Math.round(r.i * 2)) < 1e-9, '단 감속비 0.5 단위');
+    assert.ok(Math.abs(r.b0 - 10 * r.m) < 1e-9, 'DB 치폭 = 10·m');
+  }
+
+  for (const [T, i, OD, H] of [[15, 20, 66, 35], [20, 16, 90, 55], [20, 22.5, 90, 55]]) {
+    const tag = `${T}/${i}/Ø${OD}/${H}`;
+    const t0 = Date.now();
+    const res = await V3.run(base(T, i, OD, H), { ratio: i, OD, H, hollow: null }, env);
+    const ms = Date.now() - t0;
+    const by = Object.fromEntries(res.recommendations.map(r => [r.roleId, r]));
+    assert.equal(res.recommendations.length + res.missingRoles.length, 3, `${tag} 역할 3개 = 표시 + 공석`);
+    for (const r of res.recommendations) {
+      const role = V3.ROLES[r.roleId];
+      assert.ok(r.fullyFeasible, `${tag} ${r.roleId} 전 항목 충족`);
+      const m = r.cap / T - 1;
+      assert.ok(m >= role.margin[0] - 1e-6 && m <= role.margin[1] + 1e-6, `${tag} ${r.roleId} 여유율 창 ${(m * 100).toFixed(1)}%`);
+      assert.ok(r.OD >= OD * role.env[0] - 0.05 && r.OD <= OD * role.env[1] + 0.05, `${tag} ${r.roleId} 외경 창 ${r.OD}`);
+      assert.ok(r.H <= H * role.env[1] + 0.05, `${tag} ${r.roleId} 길이 상한 ${r.H}`);
+      assert.ok(Math.abs(r.ratio - i) / i <= 0.01 + 1e-9, `${tag} 감속비 ±1%`);
+      r.stages.forEach(s => assert.ok(s.b >= 10 * s.m - 1e-9 && s.R <= 130, `${tag} b≥10m · Zr≤130`));
+      if (r.roleId === 'light') assert.equal(r.stages[0].n, 3, `${tag} 경량 1단 유성 3개`);
+      assert.ok(r.grade5 && r.grade5.cap >= r.cap - 1e-9, `${tag} ${r.roleId} 5급 향상 포인트`);
+    }
+    if (by.light && by.standard) assert.ok(by.light.mass < by.standard.mass && by.light.cap < by.standard.cap, `${tag} 일관성: 경량 < 표준`);
+    if (by.standard && by.high) assert.ok(by.standard.cap < by.high.cap, `${tag} 일관성: 표준 정격 < 고토크 정격`);
+    if (by.standard) assert.equal(by.standard.type, 'shared', `${tag} 표준 링 공유 우선`);
+    if (OD === 90) assert.equal(res.recommendations.length, 3, `${tag} 3안 확보`);
+    console.log(`${tag} ${ms} ms | ` + res.recommendations.map(r => `${r.roleId} ${r.cap.toFixed(2)} N·m ${(r.mass * 1000).toFixed(0)} g Ø${r.OD.toFixed(1)}×${r.H.toFixed(1)}`).join(' | '));
+  }
+  console.log('recommend_v3_test: PASS');
+})().catch(e => { console.error(e); process.exit(1); });
