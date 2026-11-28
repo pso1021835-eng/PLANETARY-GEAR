@@ -587,6 +587,7 @@ body.expert-mode .exp-toggle{border-color:var(--acc);color:var(--ink);background
 @media(max-width:980px){.sp-in-row{grid-template-columns:repeat(2,minmax(0,1fr))}.sp-cards3,.sp-detail{grid-template-columns:1fr}.sp-viewer{position:relative;top:auto;height:360px}}
 /* ---- stage-db viewer (D010-B) */
 dialog.sdb-dlg{max-width:min(1380px,97vw);width:97vw;max-height:92vh;padding:0;overflow:hidden}
+.sdb-pop[hidden]{display:none!important}
 dialog.sdb-dlg::backdrop{background:rgba(0,0,0,.62)}
 .sdb-wrap{display:flex;flex-direction:column;height:min(88vh,860px);position:relative;padding:14px 16px;gap:10px}
 .sdb-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--rule);padding-bottom:10px}
@@ -639,7 +640,6 @@ dialog.sdb-dlg::backdrop{background:rgba(0,0,0,.62)}
   <button type="button" class="btn" id="bTry">예제로 체험</button>
  </div>
  <nav id="tabs" class="tabs" aria-label="화면"></nav>
- <button type="button" class="btn" id="bStageDb" title="1단 사전계산 기어 DB 보기">기어 DB</button>
  <div class="name"><input id="dname" aria-label="설계명"></div>
  <button id="vchip" class="vchip" aria-label="판정 요약 열기"></button>
  <label class="exp-toggle" for="bExpert"><input type="checkbox" id="bExpert"> 전문가 모드</label>

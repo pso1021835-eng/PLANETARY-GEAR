@@ -44,12 +44,14 @@ function serve() {
     page.on('console', m => { if (m.type() === 'error') errors.push(`console.error: ${m.text()}`); });
 
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('#bStageDb');
+    await page.waitForSelector('#bMore');
 
-    // 1) 상단 "내 설계" 옆 "기어 DB" 버튼으로 별도 창 열기
-    await page.click('#bStageDb');
+    // 1) [파일] 메뉴의 "기어 DB"로 별도 창 열기 (상단 줄 넘침 방지로 메뉴에 둠)
+    await page.click('#bMore');
+    await page.click('#bStageDbMenu');
     await page.waitForSelector('#stageDbDlg[open]');
     await page.waitForFunction(() => window.PGDStageDBView?.state()?.loaded === true, null, { timeout: 15000 });
+    assert.equal(await page.isVisible('#sdbPop'), false, '필터 팝업은 열기 전 숨김 (제목 가림 방지)');
 
     const init = await page.evaluate(() => ({
       st: window.PGDStageDBView.state(),
