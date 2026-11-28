@@ -1255,8 +1255,10 @@
     const ob = D.outBearing || {}, s0Req = pos(D.req?.s0) ? D.req.s0 : 1;
     const limitBearing = pos(ob.C0) && pos(ob.dp) && ob.type === 'roller' ? ob.C0 * ob.dp / (2000 * s0Req) : null;
     // Rating comparison uses nominal torsion. Shock Fr/Fa/M are carried on a separate support path.
-    const pureD = { ...D, req: { ...D.req, ext: { Fr: 0, Fa: 0, M: 0 } } };
-    const pureCtx = { ...ctx, D: pureD };
+    // 역구동 정적 스크리닝은 엔진 Kγ 힘평형 모델(틈새 0 가정)을 적용해 유성별 불균등 하중을 산출한다.
+    const bdLoads = { ...D.loads, basis: D.loads?.basis === 'ideal' ? 'iso' : (D.loads?.basis || 'iso'), kgMode: 'model' };
+    const pureD = { ...D, loads: bdLoads, req: { ...D.req, ext: { Fr: 0, Fa: 0, M: 0 } } };
+    const pureCtx = { ...ctx, D: pureD, basis: bdLoads.basis, idealSample: null };
     const limitTooth = capacity(pureCtx, { rpm: 0, static: true }, { SH: 0, SF: 1 });
     const maxShock = limitBearing == null ? null : Math.min(limitBearing, limitTooth);
     const torque = p.torque ?? maxShock, rpmOut = p.rpmOut ?? Math.abs(D.req.rpm / ctx.ratio);
@@ -1270,8 +1272,8 @@
     const validExt = validateExt(ext);
     if (errors.length) return { errors, limitBearing, limitTooth, maxShock };
 
-    const shockD = { ...D, req: { ...D.req, Trated: torque, ext } };
-    const shockCtx = { ...ctx, D: shockD };
+    const shockD = { ...D, loads: bdLoads, req: { ...D.req, Trated: torque, ext } };
+    const shockCtx = { ...ctx, D: shockD, basis: bdLoads.basis, idealSample: null };
     const direction = p.flank === 'drive' ? 1 : -1;
     const stat = evaluate(shockCtx, { Tout: direction * torque, rpm: 0, static: true });
     const running = rpmOut > 0 ? evaluate(shockCtx, { Tout: direction * torque, rpm: rpmOut * ctx.ratio, cycles: () => 1e8 }) : null;
@@ -1310,23 +1312,35 @@
       ? stages.reduce((eta, s) => eta * s.etaBack, 1) : null;
     const nu = viscosityAt(D.lube, D.lube.temp);
     const nuN = nu * rpmOut;
-    // Schaeffler TPI 176 p.38. f0 is model-specific; dm is assumed to be dp when bore/OD are absent.
+    // Schaeffler TPI 176 p.38. f0 미입력 시 그리스 윤활 롤러 베어링 대표 가정값 f0=2.0, 씰 미입력 시 0 N·m(가정값) 적용.
     const dm = pos(ob.d) && pos(ob.D) ? (ob.d + ob.D) / 2 : ob.dp;
-    const bearingNm = p.bearingNm ?? (running && p.bearingF0 != null && pos(dm) && pos(nu)
-      ? p.bearingF0 * (nuN >= 2000 ? nuN ** (2 / 3) : 160) * dm ** 3 * 1e-10 : null);
-    const sealNm = p.sealNm ?? null;
-    const etaBack = etaMesh != null && bearingNm != null && sealNm != null
+    const f0Used = p.bearingF0 ?? 2;
+    const bearingNmStatic = pos(dm) ? f0Used * 160 * dm ** 3 * 1e-10 : 0;
+    const bearingNm = p.bearingNm ?? (running && pos(dm) && pos(nu)
+      ? f0Used * (nuN >= 2000 ? nuN ** (2 / 3) : 160) * dm ** 3 * 1e-10 : null);
+    const bearingNmSource = p.bearingNm != null
+      ? '입력'
+      : bearingNm != null
+        ? (p.bearingF0 != null ? 'Schaeffler f₀ 식 (출력 베어링만)' : '가정값: Schaeffler f₀=2.0 (출력 베어링)')
+        : null;
+    const sealNm = p.sealNm ?? 0;
+    const sealNmSource = p.sealNm != null ? '입력' : '가정값 0 (씰 미입력)';
+    const etaBack = etaMesh != null && bearingNm != null
       ? etaMesh * Math.max(0, 1 - (bearingNm + sealNm) / torque) : null;
-    const gearboxStart = p.startBearingNm != null && p.startSealNm != null ? p.startBearingNm + p.startSealNm : null;
+    const startBearingNm = p.startBearingNm ?? +(1.5 * (bearingNm ?? bearingNmStatic)).toFixed(6);
+    const startSealNm = p.startSealNm ?? sealNm;
+    const gearboxStart = startBearingNm + startSealNm;
+    const startFrictionAssumed = p.startBearingNm == null || p.startSealNm == null;
+    const frictionAssumed = p.bearingNm == null || p.sealNm == null;
     const motorHold = p.inputHoldNm ?? 0; // 가정: 모터 개방
-    const startTorque = gearboxStart == null ? null : motorHold === 0 ? gearboxStart
+    const startTorque = motorHold === 0 ? gearboxStart
       : etaMesh > 0 ? gearboxStart + motorHold * ctx.ratio / etaMesh : null;
     const meshLock = etaMesh == null ? null : etaMesh <= 0;
     const omegaOut = rpmOut * Math.PI / 30;
     return { errors, torque, automatic: p.torque == null, rpmOut, flank: stat.flank, limitBearing, limitTooth,
       maxShock, withinLimit: maxShock == null ? null : torque <= maxShock, bearing, stages, staticTargets,
-      etaMesh, etaBack, bearingNm, bearingNmSource: p.bearingNm != null ? '입력' : bearingNm != null ? 'Schaeffler f₀ 식 (출력 베어링만)' : null,
-      sealNm, nu, lossPower: bearingNm == null || sealNm == null ? null : omegaOut * (bearingNm + sealNm),
+      etaMesh, etaBack, bearingNm, bearingNmSource, sealNm, sealNmSource, frictionAssumed, startFrictionAssumed,
+      nu, lossPower: bearingNm == null ? null : omegaOut * (bearingNm + sealNm),
       deliveredInputTorque: etaBack == null ? null : torque / ctx.ratio * etaBack,
       startTorque, motorHold, meshLock, starts: meshLock === true ? false : startTorque == null ? null : torque > startTorque };
   }

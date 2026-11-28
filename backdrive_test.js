@@ -22,14 +22,22 @@ for (const make of [E.defaultDesign, E.templateDesign]) {
   assert.equal(b.stages.length, D.config.stages);
   assert.deepEqual(b.stages.map(s => s.stage), Array.from({ length: D.config.stages }, (_, i) => D.config.stages - i));
   assert.ok(b.etaMesh > 0 && b.etaMesh <= 1);
-  assert.equal(b.etaBack, null);
-  assert.equal(b.startTorque, null);
+  assert.ok(b.etaBack > 0 && b.etaBack <= b.etaMesh, '기본 가정 마찰로 역구동 효율 숫자 산출');
+  assert.ok(b.bearingNm > 0 && /가정값/.test(b.bearingNmSource), '기본 베어링 마찰 가정값 표기');
+  assert.equal(b.sealNm, 0);
+  assert.match(b.sealNmSource, /가정값/, '기본 씰 마찰 가정값 표기');
+  assert.ok(b.startTorque > 0 && b.startFrictionAssumed === true, '역구동 시작 토크 숫자 산출 + 가정값 표기');
+  assert.equal(b.starts, true);
   assert.equal(b.meshLock, false);
   assert.equal(b.flank, 'coast');
   for (const s of b.stages) {
+    assert.equal(s.KgSource, '모델', '역구동 Kγ 힘평형 모델 적용');
+    assert.ok(s.Kg > 1.0, `역구동 Kγ > 1.0 (${s.Kg})`);
+    assert.equal(s.sharingAssumed, false, '힘평형 유성별 하중 직접 반영');
     near(s.carrierTorque, s.sunTorque + s.ringReactionTorque);
     near(s.carrierTorque / s.sunTorque, s.ratio);
     assert.equal(s.planets.length, D.stages[s.stage - 1].n);
+    assert.ok(s.planets[0].pinN > s.planets[1].pinN, '1번 유성 하중 > 나머지 유성 (Kγ 반영)');
     for (const p of s.planets) {
       zero(vectorSum(vectorSum(p.sp.xyz, p.pr.xyz), p.pin));
       near(p.pinN, Math.hypot(...p.pin));

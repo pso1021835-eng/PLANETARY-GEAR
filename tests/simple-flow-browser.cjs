@@ -49,17 +49,26 @@ function serve() {
     await page.waitForSelector('[data-sp-pick="2"]', { timeout: 25000 });
     await page.waitForSelector('#spViewer canvas', { timeout: 15000 });
 
-    // 3) 카드 2 클릭 → 카드 여유율 === 요약 여유율(요구 정격 대비 통일) & 한계(베어링) 별도 표기 확인
+    // 3) 카드 2 클릭 → 카드 여유율 === 요약 여유율(설계 요구 정격 = max(의뢰, 한계/3) 대비 통일) & 한계(베어링) 별도 표기 확인
     await page.click('[data-sp-pick="1"]');
     const check = await page.evaluate(() => ({
       cardMargin: (document.querySelector('[data-sp-card-margin="1"]')?.textContent || '').trim(),
+      cardReq: (document.querySelector('[data-sp-card-req="1"]')?.textContent || '').trim(),
       sumMargin: (document.querySelector('[data-sp-sum-margin]')?.textContent || '').trim(),
+      sumReq: (document.querySelector('[data-sp-sum-req]')?.textContent || '').trim(),
       blim: (document.querySelector('[data-sp-sum-blim]')?.textContent || '').trim(),
       chip: (document.querySelector('#vchip')?.textContent || '').trim(),
     }));
     assert.equal(check.cardMargin, check.sumMargin, '카드와 요약 여유율 통일');
     assert.match(check.blim, /N·m/, '한계(베어링) 별도 표기');
     assert.match(check.chip, /허용 정격.*요구 정격/, '상단 칩 용어 통일');
+    // 사용자 규칙: 한계 88.8 → 한계/3 = 29.6 > 의뢰 20.0 → 요구 정격 29.6, 의뢰 20.0 보조 표기
+    const blVal = parseFloat(check.blim);
+    const reqExpected = Math.max(20, blVal / 3).toFixed(1);
+    assert.equal(check.cardReq, `${reqExpected} N·m`, `카드 요구 정격 = max(의뢰, 한계/3) = ${reqExpected}`);
+    assert.ok(check.sumReq.includes(`/ ${reqExpected} N·m`), `요약 요구 정격 ${reqExpected} 일치: ${check.sumReq}`);
+    assert.ok(check.chip.includes(`요구 정격 ${reqExpected} N·m`), `상단 칩 요구 정격 ${reqExpected} 일치: ${check.chip}`);
+    if (blVal / 3 > 20.05) assert.ok(check.chip.includes('의뢰 20.0'), `상단 칩 의뢰 보조 표기: ${check.chip}`);
 
     // 4) [내 설계에 저장] → [1페이지 리포트 보기]
     await page.click('#spSave');

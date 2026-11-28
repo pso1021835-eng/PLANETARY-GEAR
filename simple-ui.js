@@ -54,15 +54,21 @@
     if (b?.C0 > 0 && b?.dp > 0) return b.C0 * b.dp / 2000;
     return capOf(r) * 3;
   };
-  // 여유율은 "사용자 요구 정격 대비" 하나로 통일
-  const marginPctOf = (r, reqTrated) => reqTrated > 0 ? ((capOf(r) / reqTrated) - 1) * 100 : 0;
+  // 사용자 규칙: 설계 요구 정격 = max(의뢰 정격, 베어링 한계/3). 여유율은 설계 요구 정격 대비로 통일.
+  const designReqOf = (r, inputReq) => {
+    const bl = brgLimitOf(r);
+    return Math.max(inputReq, fin(bl) && bl > 0 ? bl / 3 : 0);
+  };
+  const marginPctOf = (r, designReq) => designReq > 0 ? ((capOf(r) / designReq) - 1) * 100 : 0;
 
   function applyReqToDesign(item) {
     const D = JSON.parse(JSON.stringify(item.D));
-    const T = Math.max(0.5, +S.input.Trated || 20);
-    D.req.Trated = T;
-    D.req.Tpeak = T * 2;
-    D.req.Temerg = T * 2;
+    const inputT = Math.max(0.5, +S.input.Trated || 20);
+    const designT = +designReqOf(item, inputT).toFixed(2);
+    D.req.reqInput = inputT;
+    D.req.Trated = designT;
+    D.req.Tpeak = +(designT * 2).toFixed(2);
+    D.req.Temerg = +(designT * 2).toFixed(2);
     D.name = `추천안 · ${roleOf(item, S.pick)} (i=${item.ratio.toFixed(1)})`;
     return D;
   }
@@ -71,17 +77,19 @@
     const inp = S.input;
     const reqT = Math.max(0.5, +inp.Trated || 20);
     const cardsHTML = S.recs.length ? S.recs.map((r, i) => {
-      const cap = capOf(r), fails = failOf(r), m = marginPctOf(r, reqT), bl = brgLimitOf(r);
+      const cap = capOf(r), fails = failOf(r), bl = brgLimitOf(r);
+      const dReq = designReqOf(r, reqT), m = marginPctOf(r, dReq);
+      const raised = dReq > reqT + 0.05;
       const cls = fails === 0 ? 'ok' : fails <= 1 ? 'warn' : 'bad';
       const lbl = fails === 0 ? '충족' : `미달 ${fails}건`;
       return `<article class="sp-opt ${i === S.pick ? 'sel' : ''}" data-sp-pick="${i}" tabindex="0" role="button" aria-pressed="${i === S.pick}">
         <div class="sp-opt-top"><span class="sp-role">${esc(roleOf(r, i))}</span><span class="sp-light ${cls}"><i></i>${esc(lbl)}</span></div>
         <div class="sp-big">${cap.toFixed(1)} <small>N·m (허용 정격)</small></div>
         <div class="sp-meta">
-          <div>여유율 (요구 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
+          <div>여유율 (요구 ${dReq.toFixed(1)} 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
           <div>한계(베어링)<b>${bl.toFixed(1)} N·m</b></div>
-          <div>질량<b>${massGOf(r)} g</b></div>
-          <div>외경×길이 · 구성<b>Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}</b></div>
+          <div>요구 정격${raised ? ` (의뢰 ${reqT.toFixed(1)})` : ''}<b data-sp-card-req="${i}">${dReq.toFixed(1)} N·m</b></div>
+          <div>질량 · 외경×길이<b>${massGOf(r)} g · Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}</b></div>
         </div>
       </article>`;
     }).join('') : `<div class="sp-empty note">${S.busy ? esc(S.prog || '추천 제원을 계산하고 있습니다…') : '요구 조건 5항목을 입력하고 [추천 제원 찾기]를 누르면 최적 3안이 표시됩니다.'}</div>`;
@@ -89,7 +97,9 @@
     const sel = S.recs[S.pick];
     let sumHTML = '<p class="note">위에서 추천안을 선택하면 3D 형상과 판정 요약이 표시됩니다.</p>';
     if (sel) {
-      const cap = capOf(sel), fails = failOf(sel), ok = fails === 0, m = marginPctOf(sel, reqT), bl = brgLimitOf(sel);
+      const cap = capOf(sel), fails = failOf(sel), ok = fails === 0, bl = brgLimitOf(sel);
+      const dReq = designReqOf(sel, reqT), m = marginPctOf(sel, dReq);
+      const raised = dReq > reqT + 0.05;
       sumHTML = `
         <div>
           <div class="sp-sum-head">
@@ -97,7 +107,7 @@
             <span class="sp-light ${ok ? 'ok' : 'bad'}"><i></i>${ok ? '전 항목 충족' : `미달 ${fails}건`}</span>
           </div>
           <div class="sp-kpis">
-            <div class="sp-kpi"><span>허용 정격 / 요구 정격</span><b>${cap.toFixed(1)} / ${reqT.toFixed(1)} N·m</b></div>
+            <div class="sp-kpi"><span>허용 정격 / 요구 정격${raised ? ` (의뢰 ${reqT.toFixed(1)})` : ''}</span><b data-sp-sum-req>${cap.toFixed(1)} / ${dReq.toFixed(1)} N·m</b></div>
             <div class="sp-kpi"><span>여유율 (요구 정격 대비)</span><b class="${m >= 0 ? 'good' : 'bad'}" data-sp-sum-margin>${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
             <div class="sp-kpi"><span>한계 토크 (베어링 상한)</span><b data-sp-sum-blim>${bl.toFixed(1)} N·m</b></div>
             <div class="sp-kpi"><span>감속비 · 외형 · 질량</span><b>${sel.ratio.toFixed(2)}:1 · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · ${massGOf(sel)}g</b></div>

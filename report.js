@@ -338,12 +338,12 @@
       <p><b>출력 크로스롤러</b> ${esc(ob.name || '')} · Fr ${n(ob.Fr, 1)} N · Fa ${n(ob.Fa, 1)} N · M ${n(ob.M)} N·m<br>
       정등가 P₀ ${n(ob.P0, 1)} N · s₀ ${n(ob.s0)} / ${n(ob.s0Required)} ${positive(ob.ok)}${ob.rollerQmax != null ? ` · 최대 롤러 ${n(ob.rollerQmax, 1)} N · 롤러 모델 s₀ ${n(ob.rollerS0)}` : ''}
       ${ob.errors.length ? `<br><span class="bad">${ob.errors.map(esc).join(' · ')}</span>` : ''}</p>
-      <p><b>역구동 효율 ${pct(b.etaBack)}</b> · 치합만 ${pct(b.etaMesh)} @ 출력 ${n(b.rpmOut, 0)} rpm<br>
-      운전 무부하 마찰 (출력 환산) 베어링 ${n(b.bearingNm, 4)} N·m${b.bearingNmSource ? ` (${esc(b.bearingNmSource)})` : ''} · 씰 ${n(b.sealNm, 4)} N·m · 손실 ${n(b.lossPower)} W · 입력축 전달토크 ${n(b.deliveredInputTorque)} N·m<br>
-      치합 자기잠금 ${b.meshLock === false ? '없음 (모델)' : b.meshLock === true ? '역전달 불가 (모델)' : '미확정'} · 역구동 시작 토크 ${n(b.startTorque, 3)} N·m · 입력 충격에서 기동 ${b.starts === true ? '가능 (모델)' : b.starts === false ? '불가 (모델)' : '미확정'}</p>
+      <p><b>역구동 효율 ${pct(b.etaBack)}${b.frictionAssumed && fin(b.etaBack) ? ' (가정값 포함)' : ''}</b> · 치합만 ${pct(b.etaMesh)} @ 출력 ${n(b.rpmOut, 0)} rpm<br>
+      운전 무부하 마찰 (출력 환산) 베어링 ${n(b.bearingNm, 4)} N·m${b.bearingNmSource ? ` (${esc(b.bearingNmSource)})` : ''} · 씰 ${n(b.sealNm, 4)} N·m${b.sealNmSource ? ` (${esc(b.sealNmSource)})` : ''} · 손실 ${n(b.lossPower)} W · 입력축 전달토크 ${n(b.deliveredInputTorque)} N·m<br>
+      치합 자기잠금 ${b.meshLock === false ? '없음 (모델)' : b.meshLock === true ? '역전달 불가 (모델)' : '미확정'} · 역구동 시작 토크 ${n(b.startTorque, 4)} N·m${b.startFrictionAssumed && fin(b.startTorque) ? ' (기동마찰 1.5× 가정값)' : ''} · 입력 충격에서 기동 ${b.starts === true ? '가능 (모델)' : b.starts === false ? '불가 (모델)' : '미확정'}</p>
       ${stages}
       <p class="note">정적 스크리닝. 출력축의 비틀림은 캐리어로, Fr·Fa·기울임 M은 출력 베어링 지지로 전달됩니다. 치합력은 관성·백래시 충돌과 마찰 감쇠를 제외한 공칭 평형값입니다. 동심 베어링 분담은 단순 지지 평형 모델이며, 지지 치수를 입력하면 표시합니다. 치면 강도와 역효율은 참고값입니다.</p>
-      <p class="note">기동값은 입력한 조립 기동 마찰과 모터 저항 기준입니다. 모터 저항 빈칸은 0 N·m(모터 개방 가정값). 운전 마찰값이 비면 치합 효율만 산출합니다. 치합 마찰계수는 현행 윤활 모델을 양방향에 적용한 근사입니다.</p>
+      <p class="note">운전·기동 마찰 미입력 시 기본 가정값(Schaeffler f₀=2.0 출력 베어링, 씰 0 N·m, 기동마찰 1.5×, 모터 저항 0 N·m 개방)으로 산출합니다. 실측값을 입력하면 입력값이 우선합니다. 치합 마찰계수는 현행 윤활 모델을 양방향에 적용한 근사입니다.</p>
       <p class="note">근거 <a href="https://www.mdpi.com/2076-0825/15/7/396">Willis 역전달 식 (16)</a> · <a href="https://wsupress.wayne.edu/9780814316634/">Müller</a> · <a href="https://djvu.online/file/1S57VDTRPNxl8">Kudryavtsev 편람</a> · <a href="https://www.iso.org/standard/30109.html">ISO/TR 14179-2</a> · <a href="https://tech.thk.com/en/products/pdf/en_b18_008.pdf">THK B18-8</a> · <a href="https://evolution.skf.com/us/using-a-friction-model-as-an-engineering-tool-2/">SKF 기동 마찰</a> · <a href="https://www.schaeffler.com/remotemedien/media/_shared_media/08_media_library/01_publications/schaeffler_2/tpi/downloads_8/tpi_176_de_en.pdf">Schaeffler TPI 176 p.38</a></p>`;
   }
 
