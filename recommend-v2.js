@@ -1790,6 +1790,9 @@
   async function run(baseDesign, rawSpec, env, opt = {}) {
     const t0 = Date.now();
     const { signal, onProgress } = opt;
+    // 사용자 Q6-B: 전체 조합 탐색 — 가지치기 상한(그룹 top-K·베어링 치수 수)만 해제. 모듈·전위·수급 순위 규칙은 그대로 적용.
+    const EX = !!opt.exhaustive, EXKEEP = 1e6;
+    if (EX) opt = Object.assign({}, opt, { groupKeep: EXKEEP });
     const E = env.E || root.PGD;
     const C = env.C || root.PGDChecks;
     const PG = env.PG || root.PGD3D;
@@ -1821,7 +1824,7 @@
       basis: rawSpec.basis || baseDesign.loads?.basis || 'iso',
       bearing: rawSpec.bearing || null,
       lockBearing: !!rawSpec.lockBearing,
-      maxBearings: rawSpec.maxBearings || RULE.maxBearings,
+      maxBearings: EX ? Infinity : (rawSpec.maxBearings || RULE.maxBearings),
       topN: Math.max(RULE.topMin, rawSpec.topN || RULE.topDefault),
     };
 
@@ -1848,11 +1851,11 @@
     const shiftPhases = [
       [
         { name: 'n3-zero', ns: RULE.planetPrimary, allowShift: false, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: opt.groupKeep || RULE.groupKeep },
-        { name: 'n4to6-zero', ns: RULE.planetExtended, allowShift: false, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: 2 },
+        { name: 'n4to6-zero', ns: RULE.planetExtended, allowShift: false, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: EX ? EXKEEP : 2 },
       ],
       [
-        { name: 'n3-shift', ns: RULE.planetPrimary, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: Math.min(2, opt.groupKeep || RULE.groupKeep) },
-        { name: 'n4to6-shift', ns: RULE.planetExtended, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: 1 },
+        { name: 'n3-shift', ns: RULE.planetPrimary, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: EX ? EXKEEP : Math.min(2, opt.groupKeep || RULE.groupKeep) },
+        { name: 'n4to6-shift', ns: RULE.planetExtended, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: EX ? EXKEEP : 1 },
       ],
     ];
 
@@ -1897,7 +1900,7 @@
           const physVisitKey = pKey + "/" + tierStage.tier + "/" + pass.name;
           if (physPassResult.get(physVisitKey) === false) continue;
           const baseKeep = pass.keep || opt.groupKeep || RULE.groupKeep;
-          const tierKeep = tierStage.tier > 1 ? Math.max(1, baseKeep - 1) : baseKeep;
+          const tierKeep = EX ? baseKeep : (tierStage.tier > 1 ? Math.max(1, baseKeep - 1) : baseKeep);
           const sl = await searchShortlistAsync(tierSpec, bEntry, pass, E, {
             signal, onProgress, chunkSize: opt.chunkSize || RULE.chunkSize,
             groupKeep: tierKeep,
