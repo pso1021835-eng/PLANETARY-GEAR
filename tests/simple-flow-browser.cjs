@@ -45,9 +45,23 @@ function serve() {
     const initTabs = await page.$$eval('#tabs button', bs => bs.map(b => b.textContent.trim()));
     assert.deepEqual(initTabs, ['설계', '결과 · 리포트', '내 설계'], '기본 상단 메뉴 3개');
 
-    // 2) 자동 추천 3안 카드 생성 및 3D 캔버스 확인
+    // 2) 자동 추천 3안 카드 생성 및 3D 캔버스 + T20 출력 크로스롤러 베어링(캐리어 보스 단 안착) 확인
     await page.waitForSelector('[data-sp-pick="2"]', { timeout: 25000 });
     await page.waitForSelector('#spViewer canvas', { timeout: 15000 });
+    const brg3d = await page.evaluate(() => {
+      const v = window.PGDSimpleUI.state().view3d;
+      const lbl = (document.querySelector('[data-sp-brg-label]')?.textContent || '').trim();
+      const ids = v?.partIds?.() || [];
+      const bb = v?.partBounds?.('xroller');
+      const info = v?.layoutInfo?.();
+      return { lbl, hasXroller: ids.includes('xroller'), bb, info };
+    });
+    assert.ok(brg3d.hasXroller, 'T20: 간소 3D에 출력 크로스롤러 베어링(xroller) 메쉬 존재');
+    assert.match(brg3d.lbl, /CRB.*\d+×\d+×\d+/, `T20: 베어링 형번·치수 라벨 표시 (${brg3d.lbl})`);
+    assert.ok(brg3d.bb && brg3d.info, 'T20: 베어링 경계 및 보스 단 좌표 조회');
+    const brgZMinLocal = brg3d.bb.min[2] - brg3d.info.rootOffsetZ;
+    assert.ok(Math.abs(brgZMinLocal - brg3d.info.zBossShoulder) < 0.35,
+      `T20: 베어링 내륜 축방향 위치(${brgZMinLocal.toFixed(2)}) === 캐리어 보스 단(${brg3d.info.zBossShoulder.toFixed(2)})`);
 
     // 3) 카드 2 클릭 → 카드 여유율 === 요약 여유율(설계 요구 정격 = max(의뢰, 한계/3) 대비 통일) & 한계(베어링) 별도 표기 확인
     await page.click('[data-sp-pick="1"]');

@@ -164,7 +164,19 @@
     if (C) { C.ensure(D); C.applyNeedles(D); }
     const R = E.analyze(D);
     if (!R?.ctx || R.errors?.length) return;
-    try { S.view3d = PG.mount(host, { R, D, mode: 'gears', names: {}, save: () => { } }); } catch (_) { }
+    const ob = D.outBearing || {};
+    const dimTxt = ob.d > 0 && ob.D > 0 && ob.B > 0 ? `${ob.d}×${ob.D}×${ob.B}` : '';
+    const brgName = sel.bearing ? `${sel.bearing.maker ? sel.bearing.maker + ' ' : ''}${sel.bearing.model}` : (ob.name || '출력 크로스롤러');
+    const brgLabel = `${brgName}${dimTxt ? ' ' + dimTxt : ''}`;
+    try {
+      S.view3d = PG.mount(host, { R, D, mode: 'gears', showBearing: true, names: { xroller: `출력 베어링 (${brgLabel})` }, save: () => { } });
+      host.querySelector('[data-sp-brg-label]')?.remove();
+      const tag = document.createElement('div');
+      tag.setAttribute('data-sp-brg-label', '');
+      tag.style.cssText = 'position:absolute;left:12px;bottom:10px;z-index:3;pointer-events:none;background:rgba(20,15,11,.84);border:1px solid rgba(214,160,90,.35);color:#f4ede4;padding:4px 10px;border-radius:6px;font-size:12px;line-height:1.35;backdrop-filter:blur(4px);';
+      tag.textContent = `출력 베어링 · ${brgLabel} (캐리어 보스 단 안착)`;
+      host.appendChild(tag);
+    } catch (_) { }
   }
 
   async function runRecommend(hooks) {

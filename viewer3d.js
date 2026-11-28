@@ -331,6 +331,9 @@
     const ob = D.outBearing || {}, cat = ob.d > 0 && ob.D > ob.d && ob.B > 0;
     const dp = ob.dp || (cat ? (ob.d + ob.D) / 2 : 60), Dw = ob.Dw || 4, Bw = ov('xroller', 'width', cat ? ob.B : Dw * 1.5);
     const raceIn = cat ? ob.d / 2 : dp / 2 - Dw * 1.1, raceOut = cat ? ob.D / 2 : dp / 2 + Dw * 1.1;
+    const last = S[S.length - 1];
+    const zBossShoulder = last.z0 + (last.carrier?.boss ? last.carrier.boss[0] : last.carrier.axial[1]);
+    const zBearShoulder = [zBossShoulder, zBossShoulder + Bw];
     const zBear = [z + .6, z + .6 + Bw];
     const zFlange = [zBear[1], zBear[1]];
     const ringOD = Math.max(...S.map(x => x.ringOD || 0));
@@ -343,14 +346,14 @@
     const zIn = S[0].carrier.axial[0];
     const zB1 = [zIn, zIn];
     // 출력단 중공축 (rides with the output) and 2단 썬기어 베어링 between it and the last sun bore
-    const last = S[S.length - 1], sunBoreR = Math.max(1, (last.sunBore || 2 * (hollowR + 3)) / 2);
+    const sunBoreR = Math.max(1, (last.sunBore || 2 * (hollowR + 3)) / 2);
     const s2on = false, b2h = 0, b2w = 0, oshaftR = 0, oshaftIR = 0;
     const zOS = [last.z0 - (S.length > 1 ? .2 : 0), zFlange[1]];
     const zB2 = [last.z0 + (last.b - b2w) / 2, last.z0 + (last.b + b2w) / 2];
     // 출력단 커버: retainer ring over the outer race on the output face
     const ocT = 0, ocIR = 0;
     const zOC = [zBear[1] + .15, zBear[1] + .15 + ocT];
-    return { S, zStart, gearEnd, zEnd: z, ob, cat, dp, Dw, Bw, raceIn, raceOut, zBear, zFlange, ringOD, hollowR, shaftR, shaftExt, sealW, sealH, housR, flangeR, hubR, coverBoltR, flangeBoltR, zIn, sh, auto,
+    return { S, zStart, gearEnd, zEnd: z, ob, cat, dp, Dw, Bw, raceIn, raceOut, zBear, zBossShoulder, zBearShoulder, zFlange, ringOD, hollowR, shaftR, shaftExt, sealW, sealH, housR, flangeR, hubR, coverBoltR, flangeBoltR, zIn, sh, auto,
       s1on, b1w, b1h, zB1, s2on, b2h, b2w, zB2, sunBoreR, oshaftR, oshaftIR, zOS, ocT, ocIR, zOC, shared: !!(D.config.sharedRing && S.length > 1) };
   }
 
@@ -579,13 +582,13 @@
 
     // ---- housing, cover, input shaft, output bearing, flange, seals, bolts (full mode)
     // cross roller: inner race rides the output, outer race fixed, rollers on a half-speed cage
-    const drawXroller = (outG, fixG, cageG) => {
+    const drawXroller = (outG, fixG, cageG, zRange = L.zBear) => {
       const raceMat = mkMat('race');
       // 카탈로그 형번: 단순 내륜·외륜 링 (내륜 내경·외륜 외경 삽입부 R 표현, 볼트 탭 취부는 후순위)
       const secW = L.raceOut - L.raceIn, Dw = L.cat ? Math.min(L.Dw, secW * .3, L.Bw * .7) : L.Dw, gap = L.cat ? Math.min(Dw * .35, secW * .1) : L.Dw * .35;
       const rI = L.cat ? (L.ob.rIn ?? L.ob.r ?? .5) : 0, rO = L.cat ? (L.ob.rOut ?? L.ob.r ?? .5) : 0;
-      add(new TH.Mesh(L.cat ? ringRounded(L.raceIn, L.dp / 2 - gap, L.zBear[0], L.zBear[1], rI, 0) : ringSolid(L.raceIn, L.dp / 2 - gap, L.zBear[0], L.zBear[1], .3), raceMat), 'xroller', outG, 3, unit * 2.6);
-      add(new TH.Mesh(L.cat ? ringRounded(L.dp / 2 + gap, L.raceOut, L.zBear[0], L.zBear[1], 0, rO) : ringSolid(L.dp / 2 + gap, L.raceOut, L.zBear[0], L.zBear[1], .3), raceMat), 'xroller', fixG, 3, unit * 2.6);
+      add(new TH.Mesh(L.cat ? ringRounded(L.raceIn, L.dp / 2 - gap, zRange[0], zRange[1], rI, 0) : ringSolid(L.raceIn, L.dp / 2 - gap, zRange[0], zRange[1], .3), raceMat), 'xroller', outG, 3, unit * 2.6);
+      add(new TH.Mesh(L.cat ? ringRounded(L.dp / 2 + gap, L.raceOut, zRange[0], zRange[1], 0, rO) : ringSolid(L.dp / 2 + gap, L.raceOut, zRange[0], zRange[1], .3), raceMat), 'xroller', fixG, 3, unit * 2.6);
       const Z = Math.max(8, Math.round(L.ob.Z || (L.cat ? Math.PI * L.dp / (Dw * 1.3) : 40))), Lw = L.cat ? Dw * .9 : L.ob.Lw || Dw * .9;
       const rollers = new TH.InstancedMesh(new TH.CylinderGeometry(Dw / 2, Dw / 2, Lw, 16), mkMat('roller'), Z);
       const m4 = new TH.Matrix4(), q = new TH.Quaternion(), e = new TH.Euler(), sc = new TH.Vector3(1, 1, 1), p = new TH.Vector3();
@@ -594,13 +597,18 @@
         // roller axis in the (radial, axial) plane at ±45°
         const axis = new TH.Vector3(Math.cos(ang) * Math.SQRT1_2, Math.sin(ang) * Math.SQRT1_2, s * Math.SQRT1_2).normalize();
         q.setFromUnitVectors(new TH.Vector3(0, 1, 0), axis);
-        p.set(L.dp / 2 * Math.cos(ang), L.dp / 2 * Math.sin(ang), (L.zBear[0] + L.zBear[1]) / 2);
+        p.set(L.dp / 2 * Math.cos(ang), L.dp / 2 * Math.sin(ang), (zRange[0] + zRange[1]) / 2);
         m4.compose(p, q, sc); rollers.setMatrixAt(j, m4);
       }
       rollers.frustumCulled = false;
       add(rollers, 'xroller', cageG, 3, unit * 2.6);
     };
     let outRot = null, cage = null, inRot = null;
+    // 간소 3D(mode:'gears', showBearing:true): 출력 2단 캐리어 보스 돌출 단(어깨) 위치에 실제 치수 출력 크로스롤러 베어링 표시
+    if (!full && opt.showBearing && partOn(D, 'xroller') && (L.cat || L.ob.dp > 0)) {
+      outRot = new TH.Group(); root.add(outRot); cage = new TH.Group(); root.add(cage);
+      drawXroller(outRot, root, cage, L.zBearShoulder);
+    }
     // 3D 종합판정(가공 부품만)에서도 카탈로그에서 고른 출력 베어링은 구매 부품으로 표시
     if (full && !extras && L.cat && partOn(D, 'xroller')) { outRot = new TH.Group(); root.add(outRot); cage = new TH.Group(); root.add(cage); drawXroller(outRot, root, cage); }
     if (extras) {   // 하우징 · 커버 · 중공축 · 썬 베어링 · 오일 실 · 플랜지 · 볼트 삭제 (BOM-1) — 출력 베어링만
@@ -946,7 +954,15 @@
       setGrid(on) { grid.visible = prefs.grid = on; savePrefs(); },
       dispose, select, focus, resetView, setExplode, setSection, setIssues, setOpacity, showAll, setVisible, isolate,
       get state() { return st; }, getView: () => ({ az: goal.az, el: goal.el, dist: goal.dist, target: goal.target.toArray(), explode: st.explodeTarget, theta: st.theta, playing: st.playing, section: st.section, secAngle: st.secAngle, selected: st.selected }), setSectionAngle: a => { st.secAngle = a; }, togglePlay: () => (st.playing = !st.playing),
-      partIds: () => [...parts.keys()]
+      partIds: () => [...parts.keys()],
+      partBounds: id => {
+        const p = parts.get(id); if (!p) return null;
+        const bb = new TH.Box3();
+        const nonInst = p.objs.filter(o => !o.isInstancedMesh);
+        (nonInst.length ? nonInst : p.objs).forEach(o => bb.expandByObject(o));
+        return { min: bb.min.toArray(), max: bb.max.toArray(), center: p.center?.toArray() };
+      },
+      layoutInfo: () => ({ zBossShoulder: L.zBossShoulder, zBearShoulder: L.zBearShoulder, zBear: L.zBear, rootOffsetZ: root.position.z })
     };
   }
 
