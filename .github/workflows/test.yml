@@ -49,6 +49,8 @@ jobs:
         run: node bearing_first_test.js
       - name: 추천 알고리즘 v2 (D009 28단계 · 결정성 · 취소 · GC-01~03)
         run: node recommend_v2_test.js
+      - name: 배포 차단 B1~B7 재현 (대표안 불변식 · 공석 · 경량 베어링 · 감속비 완화 · 분리 비교 · 개선안)
+        run: node release_blockers_test.js
       - name: 설계 DB 저장소 (IndexedDB · 개정 · 확정 잠금 · 백업 무손실)
         run: node storage_test.js
       - name: 1페이지 리포트 · 기어 제원표 · 2D 도면 정합 (D007)
