@@ -55,7 +55,7 @@
         <td><b>${fx(x.cap, 2)}</b></td><td class="${x.cap >= T ? 'good' : 'bad'}">${fx(100 * x.cap / T, 0)} %</td><td>${x.stageCap.map(v => fx(v, 2)).join(' / ')}</td><td>${fx(x.balance, 2)}</td><td>${fx(x.mass * 1000, 0)}</td>
         <td class="l note rq-gov" title="${esc(x.gov || '')}">${esc(x.gov || '')}</td><td><button class="btn${k === S.pick ? ' primary' : ''}" data-rqpick="${k}">${k === S.pick ? '선택됨' : '선택'}</button></td></tr>`; }).join('')}</table>
       <p class="note">외경 = 2단 링기어 림 포함 외경 · 길이 = 1단 치폭 + 캐리어 간격 ${r.spec.gap} mm + 2단 치폭 · 한계 토크 = 기어 · 베어링 · 핀 중 최소 (정격 수명 ${r.spec.lifeH} h, ${r.spec.rpm} rpm) · 밸런스 = 단별 한계 최소 / 최대 (1에 가까울수록 고름).
-      목표 출력 토크(정격)는 베어링 대용 한계 M0의 1/3입니다. ISO 6336 판정은 소형 저하중 영역에서 실물보다 낮게 나옵니다 (실물 RH065: ISO 2.31 / 시험 28 N·m).</p></div>`;
+      목표 출력 토크(정격)는 구 베어링 기준 양식의 M0/3(M0는 기울임 참고값)입니다. ISO 6336 판정은 소형 저하중 영역에서 실물보다 낮게 나옵니다 (실물 RH065: ISO 2.31 / 시험 28 N·m).</p></div>`;
   }
   function detailHTML(r) {
     const x = r.top[S.pick]; if (!x) return '';
@@ -66,7 +66,7 @@
     return `<div class="card rq-res"><h3>${esc(x.tag)}</h3>
       <p class="rq-act"><button class="btn primary" id="rqApply">이 안으로 사이트 편집 → 3D · 항목</button> <button class="btn" id="rqXlsx">비교·결과 엑셀 내보내기</button> <button class="btn" id="rqSave">설계 DB에 저장</button> <span class="note" id="rqSaved"></span></p>
       <div class="rq-prev" id="rqPrev" aria-label="선택안 3D 미리보기"></div>
-      <p class="note">치 파손 한계 토크 ${fx(x.rootCapacity, 1)} N·m (베어링 한계 대비 ${fx(x.rootCapacity / r.bt.M0, 2)}배) · 한계 치근 SF ${fx(x.rootAtLimit.SF, 2)} · 치면 SH ${fx(x.rootAtLimit.SH, 2)} (참고)</p>
+      <p class="note">치 파손 한계 토크 ${fx(x.rootCapacity, 1)} N·m (M0 참고 대비 ${fx(x.rootCapacity / r.bt.M0, 2)}배) · 비상 치근 SF ${fx(x.rootAtLimit.SF, 2)} · 치면 SH ${fx(x.rootAtLimit.SH, 2)} (참고)</p>
       ${fails.length ? `<p class="bad">판정 미달 ${fails.length}건: ${fails.map(esc).join(' · ')}</p>` : '<p class="good">판정 항목 모두 충족</p>'}
       <div class="scroll"><h4 class="rq-g">기어 제원</h4><table class="dbt"><tr><th>단</th><th class="l">부품</th><th>z</th><th>mn</th><th>β°</th><th>x</th><th>d</th><th>da</th><th>df</th><th>b</th><th>등급</th><th>수량</th><th>SH</th><th>SF</th></tr>${gearRows}</table></div>
       <div class="scroll"><h4 class="rq-g">BOM</h4><table class="dbt"><tr><th>No</th><th class="l">부품</th><th>수량</th><th class="l">재질</th><th>질량 g</th><th class="l">판정</th></tr>${bomRows}</table></div></div>`;
@@ -137,7 +137,7 @@
     const cmp = [['안', '구성', '1단', '2단', '전위 S/P/R', 'b1', 'b2', '외경 (2단 링)', '1단 링 외경', '길이', '감속비', '한계 토크 N·m', '목표 대비 %', '1단 한계', '2단 한계', '밸런스', '질량 g', '지배'],
       ...r.top.map(x => { const st = x.stages, two = st.length > 1; return [x.rank, TYPE[x.type], two ? zs(st[0]) : '', zs(st[st.length - 1]), st.map(xs).join(' · '), two ? x.bs[0] : '', x.bs[x.bs.length - 1], +fx(x.OD, 2), two ? +fx(x.ring1, 2) : '', +fx(x.L, 2), +fx(x.ratio, 4), +fx(x.cap, 3), +fx(100 * x.cap / T, 1), +fx(x.stageCap[0], 3), two ? +fx(x.stageCap[1], 3) : '', +fx(x.balance, 3), +fx(x.mass * 1000, 0), x.gov || '']; })];
     const sum = [['항목', '값', '단위', '비고'], ['출력 베어링', BF().bearingKey(q.bearing), '', `d ${q.bearing.d} × D ${q.bearing.D} × B ${q.bearing.B} · C0 ${q.bearing.C0} N`],
-      ['베어링 한계 M0', +fx(r.bt.M0, 2), 'N·m', `C0·dp/(2000·s0), s0 ${r.bt.s0}`], ['목표 출력 토크(정격)', +fx(T, 3), 'N·m', 'M0/3'], ['선택안', r.top[S.pick]?.tag || '', '', ''],
+      ['베어링 M0 (참고)', +fx(r.bt.M0, 2), 'N·m', `C0·dp/(2000·s0), s0 ${r.bt.s0}`], ['목표 출력 토크(정격)', +fx(T, 3), 'N·m', '구 양식 M0/3'], ['선택안', r.top[S.pick]?.tag || '', '', ''],
       ['판정 기준', r.spec.basis === 'ideal' ? '이론 (오차 0, 옵션)' : 'ISO 6336:2019 (KISSsoft 방식)', '', 'SH ≥ 1.0 · SF ≥ 1.4'], [], ['의뢰 조건', '', '', ''], ['ID', '항목', '값', '단위 · 구분'], ...req.map(x => [x[0], x[1], x[2], [x[3], x[4]].filter(Boolean).join(' · ')]),
       [], ['가정 (빈칸)', '', '', ''], ...(q.assumptions || []).map(a => [a.id, a.msg])];
     const x = r.top[S.pick], gears = x && AD() ? AD().gearTable(x.R, x.D) : [], bom = x && AD() ? AD().bom(root.PGD3D, { R: x.R }, x.D) : [];

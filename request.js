@@ -171,7 +171,7 @@
     if (!given.hollow) { q.hollow = null; asm('I10', '중공 미입력 → 가능한 최대 (썬 림 한계까지 보어 확대)'); }
     if (!given.lifeH) { q.lifeH = LIFE0; asm('I11', `정격 수명 ${LIFE0.toLocaleString('en-US')} h`); }
     for (const k of ['Fr', 'Fa', 'M']) if (!given[k]) q[k] = 0;
-    if (!isBlank(cells.K1)) asm('K1', '이전 토크 계수 대신 현행 D009 정격 M0/3 적용');
+    if (!isBlank(cells.K1)) asm('K1', '구 베어링 기준 양식 전용: 이전 토크 계수 대신 M0/3 적용 (M0는 기울임 참고값)');
     if (!given.s0) q.s0 = 1;
     const ok = !errors.length;
     let derived = null;

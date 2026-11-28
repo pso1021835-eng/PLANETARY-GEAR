@@ -1052,7 +1052,7 @@
     const failMap = new Map();
     const addFail = (key, label, need, have, unit, bound, basis) => failMap.set(key, { key, label, need, have, unit, bound, basis });
 
-    // 토크 기준 B: 비상 토크(기본 5×)에서 치근 정적 굽힘 SF ≥ 1.0 필수 (치면 SH 참고)
+    // 토크 기준 B: 비상 토크(기본 3×)에서 치근 정적 굽힘 SF ≥ 1.0 필수 (치면 SH 참고)
     const rootAtLimit = gearRootAtLimit(R.ctx, D.req.Temerg > 0 ? D.req.Temerg : cand.lim.T_emerg, E);
     if (!rootAtLimit.ok) {
       addFail('gear:root-at-emerg', '비상 토크 치근 정적 굽힘',
@@ -1064,7 +1064,7 @@
         addFail(`verdict:${v.k}`, v.k, v.target, v.value, v.unit || '', 'min', RULE.src.sfsh);
       }
     }
-    // 토크 기준 B: 출력 베어링 정격 외력 fs≥3 AND 비상(×5) 외력 fs≥1 + 수명 L10 필수 (M0는 점검 표시)
+    // 토크 기준 B: 출력 베어링 정격 외력 fs≥3 AND 비상(×3) 외력 fs≥1 + 수명 L10 필수 (M0는 점검 표시)
     if (cand.lim && cand.lim.hasExt && !cand.lim.extOk) {
       if (cand.lim.s0Ext < cand.lim.s0Req) {
         addFail('brg:fs', '출력 베어링 정격 외력 안전율 fs', cand.lim.s0Req, cand.lim.s0Ext, '', 'min', cand.lim.formulaSource);

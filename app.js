@@ -21,7 +21,7 @@ function migrateLoaded(d) {
   const diff = E.syncSharedRing(d);
   LOADNOTES = diff.length ? [`불러온 파일의 공용 링: 2단에 1단과 다른 값이 있어 1단 값을 채택했습니다 — ${diff.map(x => `${x.label} ${JSON.stringify(x.was ?? '빈칸')} → ${JSON.stringify(x.now ?? '빈칸')}`).join(' · ')}`] : [];
   if (window.PGDChecks) LOADNOTES.push(...PGDChecks.migrateNeedles(d));
-  if (window.PGDBearingFirst?.migrateLegacyLimit(d)) LOADNOTES.push('이전 베어링 기준안의 토크를 정격 M0/3 · 피크 2M0/3으로 보정했습니다. M0는 베어링 상한입니다.');
+  if (window.PGDBearingFirst?.migrateLegacyLimit(d)) LOADNOTES.push('저장 토크를 구 베어링 기준에서 보정했습니다. M0는 베어링 기울임 참고값입니다.');
   return d;
 }
 function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.schema === 'pgd/1') { s.config.floatingSun = false; return migrateLoaded(s); } } catch (e) { } return E.defaultDesign(); }
@@ -125,7 +125,7 @@ const STEPS = [
   ['s3', '기어설계', '4. 제원–형상'], ['s4', '', '5. 치형 검사'], ['s5', '', '6. 정밀도–치형 수정'],
   ['s7', '구조 해석–강도', '7. 하중 계수'], ['s8', '', '8. 기어 강도'], ['s9', '', '9. 베어링'], ['scar', '', '10. 캐리어–핀'],
   ['shous', '', '11. 조립·부품 형상'], ['smat', '', '12. 소재'],
-  ['s10', '검증', '13. 성능 예측'], ['s11', '', '14. 가상 검증'], ['reg', '', '15. 가정 대장'], ['out', '', '출력물·가공·원가']
+  ['s10', '검증', '13. 성능 예측'], ['s11', '', '14. 가상 검증'], ['reg', '', '15. 가정 대장'], ['out', '', '출력물·가공성']
 ];
 function status(id) {
   if (!R || R.errors?.length) return ['s3', 's4', 'overview'].includes(id) ? 'bad' : '';
@@ -145,7 +145,7 @@ function status(id) {
 }
 // ------------------------------------------------------------------ design process (PGDProc)
 const VIEW_TITLE = { s1: '요구사양', s2: '구성–감속비', s3: '제원–형상', s4: '치형 검사', s5: '정밀도–치형 수정', s7: '하중 계수', s8: '기어 강도',
-  scar: '캐리어–핀', s9: '베어링', shous: '조립·부품 형상', smat: '소재', s10: '성능 예측', s11: '가상 검증', reg: '가정 대장', out: '출력물·가공·원가' };
+  scar: '캐리어–핀', s9: '베어링', shous: '조립·부품 형상', smat: '소재', s10: '성능 예측', s11: '가상 검증', reg: '가정 대장', out: '출력물·가공성' };
 let XC = null, XC_MC;
 function procExtra() {
   if (XC && XC_MC === MC) return XC;
@@ -155,7 +155,7 @@ function procExtra() {
   XC = X; XC_MC = MC; return X;
 }
 function procEval() { return window.PGDProc ? PGDProc.evaluate(R, D, procExtra()) : []; }
-// 간소 입력 모드: 30분 초안에 쓰지 않는 11 검증 · 12 출력물 · D 가공·원가 단계는 목록에서 숨긴다 ('입력 전체'에서 다시 보임)
+// 간소 입력 모드: 30분 초안에 쓰지 않는 11 검증 · 12 출력물 · D 가공성 단계는 목록에서 숨긴다 ('입력 전체'에서 다시 보임)
 const HIDE_MIN = ['11', '12', 'D'];
 function procNav() { const E2 = procEval(); return FULLIN ? E2 : E2.filter(g => !HIDE_MIN.includes(String(g.n))); }
 const gateCls = ok => ok === true ? 'ok' : ok === false ? 'bad' : '';
@@ -275,7 +275,7 @@ function itemPage(id) {
   const ext = c.CK[id] ? (c.CK[id].html || '') + extraHTML(id, c.CK[id]) : '';
   const wid = (sp.w || []).map(widgetHTML).join('');
   return `${prog}
-    <div class="ihead"><span class="iid">${id}</span><div class="ittl"><div class="ist"><button class="lnk" data-v="st-${k}">${k === 'D' ? 'D 가공·원가' : k + '단계 · ' + esc(it.sname)}</button> · ${idx + 1} / ${O.length}</div><h2>${esc(it.t)}</h2><div class="isrc">${srcChips(id)}</div></div>
+    <div class="ihead"><span class="iid">${id}</span><div class="ittl"><div class="ist"><button class="lnk" data-v="st-${k}">${k === 'D' ? 'D 가공성' : k + '단계 · ' + esc(it.sname)}</button> · ${idx + 1} / ${O.length}</div><h2>${esc(it.t)}</h2><div class="isrc">${srcChips(id)}</div></div>
       <div class="ibadge">${rvBadge(st)}<span>${RV[st][1]}</span></div></div>
     ${errBox()}${alerts}
     ${wwwHTML(sp)}
@@ -318,10 +318,10 @@ function stagePage(k) {
   const E2 = procEval(), g = E2.find(x => String(x.n) === k);
   if (!g) return head('설계 단계', '단계를 찾을 수 없습니다.');
   const c = ictx(), idx = STAGE_KEYS.indexOf(k), prev = STAGE_KEYS[idx - 1], next = STAGE_KEYS[idx + 1];
-  const nameOf = key => key === 'D' ? '가공·원가' : E2.find(y => String(y.n) === key)?.name || '';
+  const nameOf = key => key === 'D' ? '가공성' : E2.find(y => String(y.n) === key)?.name || '';
   const sts = g.items.map(i => rvState(i.id, c)), done = sts.filter(s => s === 'done').length, stale = sts.filter(s => s === 'stale').length;
   const first = g.items.find((i, n) => sts[n] !== 'done')?.id || g.items[0].id;
-  return `<div class="shead"><span class="snum">${k}</span><div><h2>${esc(k === 'D' ? '가공·원가 (병행 트랙)' : g.name)}</h2><p class="lead">항목 ${g.total}개 · 검토 완료 ${done}${stale ? ` · <b class="bad">재검토 ${stale}</b>` : ''} · 항목을 누르면 전용 페이지로 갑니다.</p></div><button class="btn primary" data-goit="${first}">${first}부터 검토 →</button></div>
+  return `<div class="shead"><span class="snum">${k}</span><div><h2>${esc(k === 'D' ? '가공성 (병행 트랙)' : g.name)}</h2><p class="lead">항목 ${g.total}개 · 검토 완료 ${done}${stale ? ` · <b class="bad">재검토 ${stale}</b>` : ''} · 항목을 누르면 전용 페이지로 갑니다.</p></div><button class="btn primary" data-goit="${first}">${first}부터 검토 →</button></div>
     <div class="pgate ${gateCls(g.gate.ok)}">단계 게이트 · ${esc(g.gate.t)} — ${g.gate.ok === true ? '통과' : g.gate.ok === false ? '미달' : '판정 기준 없음 (설계자 확인)'}</div>
     <ol class="slist">${g.items.map((i, n) => { const sp = IT()[i.id] || {}, ok = itemOk(i.id, c); return `<li><button data-goit="${i.id}"><span class="pid">${i.id}</span><span class="st"><b>${esc(i.t)}</b><small>${esc(sp.what || '')}</small></span><span class="srcs">${srcChips(i.id)}</span><span class="pval">${esc(String(i.val ?? ''))}</span>${okMark(ok)}${rvBadge(sts[n])}</button></li>`; }).join('')}</ol>
     <div class="pager">${prev ? `<button class="btn" data-v="st-${prev}">← ${prev} ${esc(nameOf(prev))}</button>` : '<span></span>'}${next ? `<button class="btn primary" data-v="st-${next}">${next} ${esc(nameOf(next))} →</button>` : ''}</div>`;
@@ -366,7 +366,7 @@ function corePage() {
   return `<div class="shead"><span class="snum">핵심</span><div><h2>핵심 검토 ${O.length}</h2><p class="lead">99개 공정 항목을 서로 얽힌 것끼리 ${O.length}개로 묶은 축소 흐름입니다. 검토 완료 ${done} / ${O.length}${stale ? ` · <b class="bad">재검토 ${stale}</b>` : ''}. 묶음 페이지에서 입력·계산·판정을 한 번에 보고, 세부 항목은 99개 항목 페이지로 바로 갈 수 있습니다.</p></div><button class="btn primary" data-gocg="${first}">${gnum(first)}부터 검토 →</button></div>` +
     (errBox() || '') +
     Gs.PH.map(p => `<h3 class="cardsh">${p.n}. ${esc(p.name)}</h3><ol class="slist">${p.items.map(id => { const g = Gs.G[id]; return `<li><button data-gocg="${id}"><span class="pid">${gnum(id)}</span><span class="st"><b>${esc(g.t)}</b><small>${esc(g.what)}</small></span><span class="srcs">${srcChips(id)}</span><span class="pval">세부 ${g.m.length}</span>${okMark(gOk(id, c))}${rvBadge(sts[id])}</button></li>`; }).join('')}</ol>`).join('') +
-    `<p class="note" style="margin-top:16px">묶음에 넣지 않은 공정 항목(출력물 12-1~12-6, 조립 순서 8-7, 가공·원가 D1·D2·D5·D6)은 '전체 항목'에 그대로 있습니다.</p>`;
+    `<p class="note" style="margin-top:16px">묶음에 넣지 않은 공정 항목(출력물 12-1~12-6, 조립 순서 8-7, 가공성 D1~D4)은 '전체 항목'에 그대로 있습니다.</p>`;
 }
 function groupPage(id) {
   const c = ictx(), Gs = GR(), g = Gs.G[id], sp = gspec(id);
@@ -595,7 +595,7 @@ function renderRail() {
   const all = ord(), sts = Object.fromEntries(all.map(x => [x, rvState(x, c)])), nd = all.filter(x => sts[x] === 'done').length, ns = all.filter(x => sts[x] === 'stale').length;
   $('#rail').innerHTML = `<div class="rprog"><div><b>${nd}</b> / ${all.length} 검토${ns ? ` · <span class="bad">재검토 ${ns}</span>` : ''}</div><i style="width:${nd / all.length * 100}%"></i></div><div class="grp">설계 단계</div>` +
     E2.map(g => { const k = String(g.n), open = k === cur, d = g.items.filter(i => sts[i.id] === 'done').length, s = g.items.some(i => sts[i.id] === 'stale');
-      return `<button data-v="st-${k}" class="stg" aria-current="${open && !curItem}" aria-expanded="${open}"><span class="dot ${gateCls(g.gate.ok)}"></span><span class="sn">${k}</span>${esc(k === 'D' ? '가공·원가' : g.name)}<small class="${s ? 'bad' : ''}">${d}/${g.total}</small></button>` +
+      return `<button data-v="st-${k}" class="stg" aria-current="${open && !curItem}" aria-expanded="${open}"><span class="dot ${gateCls(g.gate.ok)}"></span><span class="sn">${k}</span>${esc(k === 'D' ? '가공성' : g.name)}<small class="${s ? 'bad' : ''}">${d}/${g.total}</small></button>` +
         (open ? `<div class="its">${g.items.map(i => { const ok = itemOk(i.id, c); return `<button data-v="it-${i.id}" class="it ${curItem === i.id ? 'on' : ''}"><span class="dot ${ok === true ? 'ok' : ok === false ? 'bad' : ''}"></span><span class="iid">${i.id}</span><span class="itt">${esc(i.t)}</span>${rvBadge(sts[i.id])}</button>`; }).join('')}</div>` : ''); }).join('');
   $('#rail').querySelectorAll('button[data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
   $('#rail').querySelector('.it.on')?.scrollIntoView({ block: 'nearest' });
@@ -612,7 +612,7 @@ function go(id, anchor) {
   try { history.replaceState(null, '', '#' + id); } catch (e) { }
   renderRail(); render(); window.scrollTo(0, 0); applyFocus();
 }
-function bearingLimitNm(d = D) {
+function bearingM0Nm(d = D) {
   const b = d?.outBearing;
   if (!(b?.C0 > 0 && b?.dp > 0)) return NaN;
   const s0 = Math.max(1, d?.req?.s0 || 1);
@@ -866,7 +866,7 @@ function procView() {
   const cnt = { D: 0, C: 0, M: 0, A: 0 }; all.forEach(id => { const k = srcCounts(id); for (const g in k) cnt[g] += k[g]; });
   const rvc = s => all.filter(x => (sts[x] || '') === s).length;
   const bar = ['D', 'C', 'M', 'A'].map(g => `<span class="pbar ${S[g].c}" style="flex:${cnt[g]}">${S[g].t} ${cnt[g]}</span>`).join('');
-  const card = g => `<div class="card pcard"><div class="ph"><h3>${g.n} ${esc(g.n === 'D' ? '가공·원가' : g.name)}</h3><span class="x">${g.items.filter(i => sts[i.id] === 'done').length}/${g.total} 검토</span></div>
+  const card = g => `<div class="card pcard"><div class="ph"><h3>${g.n} ${esc(g.n === 'D' ? '가공성' : g.name)}</h3><span class="x">${g.items.filter(i => sts[i.id] === 'done').length}/${g.total} 검토</span></div>
     <ul class="plist">${g.items.map(i => `<li data-goit="${i.id}" tabindex="0" role="button" title="${i.id} 전용 페이지로"><span class="pid">${i.id}</span><span class="pt">${esc(i.t)}</span><span class="srcs">${srcChips(i.id)}</span>${okMark(itemOk(i.id, c))}${rvBadge(sts[i.id])}</li>`).join('')}</ul>
     <div class="pgate ${gateCls(g.gate.ok)}">게이트 · ${esc(g.gate.t)} ${g.gate.ok === true ? '통과' : g.gate.ok === false ? '미달' : '판정 기준 없음'}</div></div>`;
   return head('설계 공정 체크리스트', `${all.length}개 항목 · 검토 완료 ${rvc('done')} · 재검토 필요 ${rvc('stale')} · 보류 ${rvc('hold')} · 문제 ${rvc('ng')} · 검토 전 ${rvc('')}. 항목을 누르면 전용 페이지로 갑니다. 아래 막대는 전체 데이터 행을 출처별로 센 것입니다.`) +
@@ -1149,7 +1149,7 @@ const W = {
   },
   limits() {
     if (!R?.ctx || R.errors?.length) return '';
-    const bl = bearingLimitNm(D);
+    const bl = bearingM0Nm(D);
     return `<div class="card"><h3>허용 정격 · 한계 토크</h3><table>
       <tr><td>목표 수명 ${D.req.lifeH} h · ${D.req.rpm} rpm (기어)</td><td><button type="button" class="btn" data-torque-trace>${fmt(R.capacityLife)} N·m · 근거</button></td></tr>
       <tr><td>무한 수명 (10¹⁰회)</td><td>${fmt(R.capacityInf)} N·m</td></tr>
@@ -1932,7 +1932,7 @@ function overviewView() {
             <div data-cad-panel="results"><div class="ov-sum">${issues.length ? `<div class="card"><h3>기준 미달·주의 ${issues.length}곳</h3><ol class="iss">${issues.map((g, k) => `<li class="${g.sev}"><button data-iss="${k}">${esc(g.title)}</button></li>`).join('')}</ol></div>` : '<div class="card"><h3 class="good">모든 항목이 기준을 만족합니다</h3></div>'}
     ${W.limits()}<div class="card"><h3>먼저 손댈 것</h3>${advice()}</div>${R.warns.length ? `<div class="card"><h3>주의</h3><ul class="warns">${R.warns.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}${componentsHTML()}</div></div>
           </div></aside></section></div>
-    <footer class="cad-status"><span>감속비 <b>${fmt(R.ratio,2)} : 1</b></span><span>허용 정격 <b>${fmt(R.reducerCap,2)} N·m</b></span>${Number.isFinite(bearingLimitNm(D)) ? `<span>한계(베어링) <b>${fmt(bearingLimitNm(D),1)} N·m</b></span>` : ''}<span class="note">드래그 회전 · Shift+드래그 이동 · 휠 확대 · 우클릭 보기 설정</span></footer>
+    <footer class="cad-status"><span>감속비 <b>${fmt(R.ratio,2)} : 1</b></span><span>허용 정격 <b>${fmt(R.reducerCap,2)} N·m</b></span>${Number.isFinite(bearingM0Nm(D)) ? `<span>M0 참고 <b>${fmt(bearingM0Nm(D),1)} N·m</b></span>` : ''}<span class="note">드래그 회전 · Shift+드래그 이동 · 휠 확대 · 우클릭 보기 설정</span></footer>
   </section>`;
 }
 

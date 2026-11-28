@@ -46,7 +46,7 @@ async function run() {
     assert.ok(picks >= 3 && picks <= 5, `비교안 ${picks}`);
     await page.locator('[data-rqpick="1"]').click();
     await page.locator('.rq-res h3', { hasText: '2안' }).waitFor();
-    assert.match(await page.locator('.rq-res').textContent(), /치 파손 한계 토크 [\d.]+ N·m \(베어링 한계 대비 [\d.]+배\)/);
+    assert.match(await page.locator('.rq-res').textContent(), /치 파손 한계 토크 [\d.]+ N·m \(M0 참고 대비 [\d.]+배\)/);
     const gears = await page.locator('.rq-res table').nth(0).locator('tr').count(), bom = await page.locator('.rq-res table').nth(1).locator('tr').count();
     assert.ok(gears >= 7 && bom >= 10, `제원표 ${gears} · BOM ${bom}`);
     // 결과 엑셀

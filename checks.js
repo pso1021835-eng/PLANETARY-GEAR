@@ -258,7 +258,7 @@
     put('12-6', { kind: 'in', val: `${RV[D.review.status] || D.review.status}${D.review.by ? ' · ' + D.review.by : ''}${D.review.date ? ' · ' + D.review.date : ''}`, ok: D.review.status === 'approved' ? true : D.review.status === 'rejected' ? false : null });
     put('gate-12', { ok: D.review.status === 'approved' ? true : null, val: '' });
 
-    // D1 ~ D6 가공·원가
+    // D1 ~ D4 가공성
     const PN = { hob: '호빙', shape: '셰이핑', skive: '스카이빙', broach: '브로칭', wire: '와이어컷', mill: '선삭+밀링', plate: '판 조립', sinter: '소결·MIM', turn: '선삭', cast: '주조+가공', buy: '구매품', grind: '연삭' };
     put('D1', { kind: 'in', val: Object.entries(D.dfm.proc).map(([k, v]) => `${{ sun: '썬', planet: '유성', ring: '링', carrier: '캐리어', pin: '핀' }[k]} ${PN[v] || v}`).join(' · ') });
     {
