@@ -98,6 +98,9 @@
     const capMax = T * (1 + role.margin[1]);
     const okRow = (r, ns) => ns.includes(r.n) && r.OD <= ODmax && hollowOK(r, spec.hollow);
     const s1 = rows.filter(r => okRow(r, role.n1)), s2 = rows.filter(r => okRow(r, role.n2));
+    // 탈락 단계 집계 (보고서·공석 사유용)
+    const fn = { od: rows.filter(r => r.OD > ODmax).length, hollow: rows.filter(r => r.OD <= ODmax && !hollowOK(r, spec.hollow)).length,
+      ratio: 0, stage1Big: 0, bore: 0, width: 0, over: 0, length: 0, pass: 0 };
     const byI = new Map();
     for (const r of s2) { if (!byI.has(r.i)) byI.set(r.i, []); byI.get(r.i).push(r); }
     const out = [];
@@ -107,15 +110,18 @@
         if (Math.abs(iTot - spec.ratio) / spec.ratio > RULE.ratioTol + 1e-9) continue;
         for (const b of list) {
           if (b.beta !== a.beta) continue;
-          if (a.OD > b.OD + 0.05) continue;
-          if (minBore + 1.2 > ringDaOf(b) - 0.6) continue;          // 출력 베어링 보스가 2단 링 안에 들어갈 수 없음
+          fn.ratio++;
+          if (a.OD > b.OD + 0.05) { fn.stage1Big++; continue; }
+          if (minBore + 1.2 > ringDaOf(b) - 0.6) { fn.bore++; continue; }         // 출력 베어링 보스가 2단 링 안에 들어갈 수 없음
           //                        // 1단 링 외경 ≤ 2단 (사용자: 1단이 2단보다 커지면 안 됨)
           const shared = a.m === b.m && a.zr === b.zr && Math.abs(a.xr - b.xr) < 1e-6;   // 공유 링 = 모듈·잇수·링 전위 동일 (R-D010B-2)
           if (role.ring === 'shared' && !shared && roleId === 'standard') { /* 분리도 후순위 허용 */ }
           const w = sizeWidths(a, b, need, role.split);
-          if (!w || w.cap > capMax * 1.08) continue;                // b≥10m 강제로 상한 크게 초과 → 과설계
+          if (!w) { fn.width++; continue; }                         // 치폭 ≤ 썬 지름 안에서 요구 토크 불가
+          if (w.cap > capMax * 1.08) { fn.over++; continue; }               // b≥10m 강제로 상한 크게 초과 → 과설계
           const Lest = (w.tot + RULE.bPerMod * (a.m + b.m)) * RULE.hScreen;
-          if (Lest > Hmax) continue;
+          if (Lest > Hmax) { fn.length++; continue; }
+          fn.pass++;
           const type = shared ? 'shared' : 'sep';
           if (role.ring === 'sep' && type === 'shared') { /* 공유도 후순위 허용 */ }
           const vol = Math.max(a.OD, b.OD) ** 2 * w.tot;
@@ -132,6 +138,7 @@
       seen.add(k); uniq.push(p);
       if (uniq.length >= keep) break;
     }
+    uniq.funnel = fn;
     return uniq;
   }
 
@@ -174,7 +181,7 @@
     const spec = { ratio: +rawSpec.ratio, OD: +rawSpec.OD, H: +rawSpec.H, hollow: rawSpec.hollow };
     const bearings = env.bearings || root.PGDBearings?.crossRoller || [];
     const progress = opt.onProgress || (() => {});
-    const results = {}, missingRoles = [], tried = {};
+    const results = {}, missingRoles = [], tried = {}, diag = {};
     let done = 0;
 
     // 3안 일관성(사용자 D010): 경량 먼저 → 표준은 경량보다 정격↑·질량↑ → 고토크는 표준(없으면 경량)보다 정격↑
@@ -192,6 +199,8 @@
       const pairs = screen(rows, spec, T, roleId, (opt.exhaustive ? 4 : 1) * (roleId === 'high' ? 2 : 1) * RULE.screenKeep, minBore);
       tried[roleId] = { screened: pairs.length, evaluated: 0 };
       const ok = [];
+      const evalFails = {};
+      const bump = k => { evalFails[k] = (evalFails[k] || 0) + 1; };
       for (const p of pairs) {
         if (opt.signal?.aborted) throw opt.signal.reason || new Error('취소');
         const ringOD = Math.max(p.a.OD, p.b.OD);
@@ -227,6 +236,14 @@
             row.cap > floorCap && row.mass >= floorMass && widthRuleOK(row, p, role) &&
             !row.R.ctx.stages.some(st => (st.carrier?.warnings || []).some(w => w.includes('링 이끝 내경')));  // 캐리어-링 간섭 형상 제외
           if (inWin) { ok.push({ ...row, screen: p }); break; }
+          if (!row.fullyFeasible) (row.fails || []).forEach(x => bump(x.label || x.key));
+          else if (row.cap > capHi + 1e-6) bump('여유율 상한 초과(과설계)');
+          else if (row.cap < capLo - 1e-6) bump('요구 정격 미달');
+          else if (row.H > Hhi + 0.05) bump('길이 초과');
+          else if (ringODof(row) > ODhi + 0.05) bump('외경 초과');
+          else if (!(row.cap > floorCap)) bump('이전 역할보다 정격 낮음');
+          else if (!(row.mass >= floorMass)) bump('질량 순서 위반');
+          else bump('치폭 배분·형상 규칙');
         }
         done++;
         progress({ phase: 'eval', role: roleId, done, total: pairs.length * 3, pct: Math.min(100, Math.round(done / (RULE.screenKeep * 3) * 100)) });
@@ -241,6 +258,9 @@
       };
       ok.sort((x, y) => cmpKey(rank(x), rank(y)));
       ok.screened = pairs.length;
+      ok.funnel = pairs.funnel;
+      ok.evalFails = evalFails;
+      diag[roleId] = { funnel: pairs.funnel, evalFails, ok: ok.length };
       return ok;
     }
     const finalize = (roleId, r) => ({ ...r, ringOD: ringODof(r), roleId, role: roleLabel(ROLES[roleId].title, r), marginPct: (r.cap / T - 1) * 100, grade5: grade5Of(r, T, env.E) });
@@ -281,7 +301,7 @@
       if (seen.has(k)) { missingRoles.push({ roleId, title: ROLES[roleId].title, reason: '다른 역할과 동일안' }); continue; }
       seen.add(k); recommendations.push(r);
     }
-    return { engine: 'v3-stage-db', recommendations, missingRoles, tried, ms: Date.now() - t0,
+    return { engine: 'v3-stage-db', recommendations, missingRoles, tried, diag, ms: Date.now() - t0,
       basis: { db: db.basis, roles: ROLES } };
   }
 
