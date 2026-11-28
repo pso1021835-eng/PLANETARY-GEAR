@@ -15,7 +15,7 @@
   };
   const ROLE_ORDER = ['standard', 'light', 'high'];
   const RULE = {
-    ratioTol: 0.01,          // 총 감속비 ±1% (기존 규칙)
+    ratioTol: 1e-6,          // 총 감속비 = 요청값과 정확히 일치 (외부 리뷰·사용자 추천 A, 2026-11-29: ±1% 근사 금지)
     bPerMod: 10,             // b ≥ 10·m (T29 사용자)
     bPerD1: 1.0,             // b ≤ 1.0·d(썬) (AD-2 설계 상한, 치폭 하중 쏠림 방지)
     screenKeep: 14,          // 역할별 정밀 재검증 후보 수 (탐색 가정값)
@@ -412,7 +412,7 @@
   // 탐색 모드 (사용자 2026-11-29): 정격 토크·감속비를 비우고 목표 외경(필수)·길이만 넣으면
   // 그 외형 안에 들어가는 소형 감속기 조합을 감속비별로 넓게 찾아 '허용 정격'을 보여 준다.
   // 각 감속비마다 링 외경이 작은(가벼운) 짝 2개 + 큰(센) 짝 2개를 고르고, 치폭은 최소(10m)·최대(b=d썬, 길이 안) 두 가지로 정밀 계산.
-  const EXPLORE_RATIOS = [9, 10.5, 12, 14, 16, 20, 25, 30, 36, 42, 49];
+  const EXPLORE_RATIOS = [9, 10, 12, 14, 16, 20, 25, 30, 36, 42, 49];
   async function explore(baseDesign, rawSpec, env, opt = {}) {
     const t0 = Date.now();
     const V2 = env.V2 || root.PGDRecommendV2;

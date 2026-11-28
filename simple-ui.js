@@ -36,6 +36,7 @@
     // 토크·감속비는 비워도 됨 → 탐색 모드 (사용자 2026-11-29). 단 둘 중 하나라도 비면 목표 외경 필수
     if (!blank(S.input.Trated) && !(T > 0)) err.spT = '정격 토크는 0보다 커야 합니다 (비우면 탐색 모드)';
     if (!blank(S.input.ratio) && !(i >= 3)) err.spR = '감속비는 3 이상 (비우면 여러 감속비 탐색)';
+    else if (!blank(S.input.ratio) && Math.abs(i * 2 - Math.round(i * 2)) > 1e-9) err.spR = '감속비는 0.5 단위로 입력하세요 (예: 22.5) — 요청값과 정확히 같은 조합만 찾습니다';
     if ((blank(S.input.Trated) || blank(S.input.ratio)) && blank(S.input.OD)) err.spD = '토크나 감속비를 비우면 목표 외경은 꼭 입력하세요 (그 외경 안의 조합을 탐색)';
     if (!blank(S.input.OD) && !(+S.input.OD >= 20)) err.spD = '목표 외경은 20 mm 이상 (비우면 자동)';
     if (!blank(S.input.H) && !(+S.input.H >= 10)) err.spL = '목표 길이는 10 mm 이상 (비우면 자동)';

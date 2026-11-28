@@ -61,7 +61,7 @@ function base(T, i, OD, H) {
       assert.ok(Math.max(r.OD, r.ringOD) <= OD * role.env[1] + 0.05, `${tag} ${r.roleId} 전체 외경(베어링 포함) 상한 ${r.OD}`);
       assert.ok(r.bearing.D < OD * role.env[1], `${tag} 베어링 D < 외경 상한`);
       assert.ok(r.H <= H * role.env[1] + 0.05, `${tag} ${r.roleId} 길이 상한 ${r.H}`);
-      assert.ok(Math.abs(r.ratio - i) / i <= 0.01 + 1e-9, `${tag} 감속비 ±1%`);
+      assert.ok(Math.abs(r.ratio - i) / i <= 1e-6, `${tag} 감속비 정확 일치 (요청 ${i}, 결과 ${r.ratio})`);
       r.stages.forEach(s => {
         const dSun = s.m * s.s / Math.cos(r.D.stages[0].beta * Math.PI / 180);
         assert.ok(s.b >= 10 * s.m - 1e-9 && s.b <= dSun + 1e-9 && s.R <= 130, `${tag} b≥10m · b≤d썬 · Zr≤130`);
