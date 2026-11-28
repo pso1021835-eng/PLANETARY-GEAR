@@ -73,6 +73,7 @@ function serve() {
     await page.click('#sdbPop [data-sdb-none]');
     await page.check('#sdbPop input[data-sdb-val="3"]');
     await page.click('#sdbPop [data-sdb-pop-close]');
+    assert.equal(await page.isVisible('#sdbPop'), false, '분류 팝업 닫기 버튼으로 실제로 닫힘 (사용자 보고)');
 
     const afterN3 = await page.evaluate(() => {
       const st = window.PGDStageDBView.state();
