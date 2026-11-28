@@ -47,9 +47,8 @@ function serve() {
     await page.waitForSelector('#bMore');
 
     // 1) [파일] 메뉴의 "기어 DB"로 별도 창 열기 (상단 줄 넘침 방지로 메뉴에 둠)
-    // 설계 화면에 바로 보이는 [기어 DB 보기] 버튼 (사용자: 메뉴 안이라 찾기 어려움)
-    await page.waitForSelector('#spStageDb');
-    await page.click('#spStageDb');
+    await page.click('#bMore');
+    await page.click('#bStageDbMenu');
     await page.waitForSelector('#stageDbDlg[open]');
     await page.waitForFunction(() => window.PGDStageDBView?.state()?.loaded === true, null, { timeout: 15000 });
     assert.equal(await page.isVisible('#sdbPop'), false, '필터 팝업은 열기 전 숨김 (제목 가림 방지)');

@@ -167,7 +167,6 @@
           <div class="sp-btn-col">
             <button class="btn primary" id="spGo" type="button" ${S.busy ? 'disabled' : ''}>${S.busy ? '계산 중…' : '추천 제원 찾기'}</button>
             ${S.busy ? '<button class="btn" id="spCancel" type="button">취소</button>' : '<button class="btn" id="spGoAll" type="button" title="후보를 줄이지 않고 모든 조합을 평가해 더 가벼운·더 강한 안을 찾습니다 (느림)">전체 조합 탐색</button>'}
-            <button class="btn" id="spStageDb" type="button" title="미리 계산한 1단 기어 조합 DB를 엑셀처럼 보기">기어 DB 보기</button>
           </div>
         </div>
         ${S.busy && S.prog ? `<p class="note" id="spProg" style="margin:8px 0 0">${esc(S.prog)}</p>` : ''}
@@ -290,8 +289,6 @@
     });
     const goBtn = m.querySelector('#spGo');
     if (goBtn) goBtn.onclick = () => { readInputs(); runRecommend(hooks); };
-    const dbBtn = m.querySelector('#spStageDb');
-    if (dbBtn) dbBtn.onclick = () => root.PGDStageDBView?.open();
     const allBtn = m.querySelector('#spGoAll');
     if (allBtn) allBtn.onclick = () => { readInputs(); runRecommend(hooks, true); };
     const cancelBtn = m.querySelector('#spCancel');
