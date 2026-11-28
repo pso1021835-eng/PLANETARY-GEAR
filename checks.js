@@ -210,6 +210,25 @@
       });
       put('3-6', { val: req.map((q, i) => q ? `${i + 1}단 m ${q.m} / 필요 ${f(q.mr, 3)} (${q.mode}) → 규격 ${q.std}` : '').join(' · '), ok: req.every(q => !q || q.m >= q.mr - 1e-6), req });
     }
+    // 3-7 치폭 b ≥ 10·m 규칙 (T29, 전문가 수동 설계 경고)
+    {
+      const bChecks = S.map((s, i) => {
+        const minB = 10 * s.st.m;
+        const ok = s.st.b >= minB - 1e-6;
+        return { i, b: s.st.b, minB, ok, txt: `${i + 1}단 b ${f(s.st.b, 1)} mm${ok ? '' : ` < 10m(${f(minB, 1)} mm)`}` };
+      });
+      put('3-7', { val: bChecks.map(c => c.txt).join(' · ') + ' (기준 b ≥ 10m)', ok: bChecks.every(c => c.ok) });
+    }
+    // 6-6 캐리어 두께 규칙: 양단 b+10·m / 편단 10·m (T29, 전문가 수동 설계 경고)
+    {
+      const cChecks = S.map((s, i) => {
+        const car = s.carrier, dbl = s.st.pin?.type !== 'single';
+        const w = car?.width, minW = dbl ? s.st.b + 10 * s.st.m : 10 * s.st.m;
+        const ok = Number.isFinite(w) ? w >= minW - 1e-6 : true;
+        return { ok, txt: `${i + 1}단 ${dbl ? '양단' : '편단'} ${f(w, 1)} / 권장 ${f(minW, 1)} mm` };
+      });
+      put('6-6', { val: cChecks.map(c => c.txt).join(' · '), ok: cChecks.every(c => c.ok) });
+    }
 
     // 7-2 / 9-4 니들
     {

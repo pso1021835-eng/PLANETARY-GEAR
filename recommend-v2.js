@@ -34,6 +34,7 @@
     ringTeethBand: 2,                        // 롤러 피치원 근처 하한 밴드 (AD-2)
     adjMargin: 2.5,                          // KHK 무전위 P+2 + 0.5m 탐색 가정값
     bMin: 3,                                 // 최소 치폭 mm (AD-2)
+    bMinPerMod: 10,                          // T29 사용자 규칙: 각 단 치폭 b ≥ 10·m
     bPerD1: 1.0,                             // b/d1 ≤ 1.0 (AD-2 설계 상한)
     sunRimFactor: 1.25,                      // ISO 6336-3 sR/ht ≥ 1.2 (YB=1) + 0.05 여유 가정값
     shiftLimit: 0.5,                         // 전위계수 ±0.5 탐색 가정값
@@ -545,9 +546,9 @@
 
     const makeCandRaw = (type, beta, stages, dev2, od2, od1) => {
       const bGuess = stages.map(s => Math.min(RULE.bPerD1 * (s.m / Math.cos(beta * RAD)) * Math.min(s.s, s.p), 12));
-      const pArr = stages.map((s, k) => stageProxy(s, Math.max(RULE.bMin, bGuess[k]), beta));
+      const pArr = stages.map((s, k) => stageProxy(s, Math.max(RULE.bMin, RULE.bMinPerMod * s.m, bGuess[k]), beta));
       const proxyCap = stages.length === 1 ? pArr[0] : Math.min(pArr[0] * stages[1].ratio, pArr[1]);
-      const proxyJ1 = proxyInertia1(stages[0], Math.max(RULE.bMin, bGuess[0]), beta, hollow);
+      const proxyJ1 = proxyInertia1(stages[0], Math.max(RULE.bMin, RULE.bMinPerMod * stages[0].m, bGuess[0]), beta, hollow);
       const lastS = stages[stages.length - 1];
       const mtLast = lastS.m / Math.cos(beta * RAD);
       const orbitLast = mtLast * (lastS.s + lastS.p) / 2;
@@ -853,7 +854,9 @@
       const Z = Math.max(6, Math.floor(PI * (pin + nDw) / (nDw * 1.05)));
       D.needle.push({ use: true, apply: true, Dw: nDw, Lw: null, Z, HRCpin: 60, HRCbore: 58 });
       const bscale = (Z * nDw * b) / (11 * 1.5 * tpl.b);
-      const plate = Math.max(2.5, r05((out ? 2.9 : 4.0) * kScale));
+      // T29 사용자 규칙: 캐리어 축방향 두께 = 양단지지 b + 10·m, 편단지지 10·m
+      const carrierW = +(out ? (b + 10 * m) : (10 * m)).toFixed(2);
+      const plate = +(out ? Math.max(1.0, (10 * m - 0.6) / 2) : carrierW).toFixed(2);
 
       // 출력 캐리어 보스: carrier-geometry.js 핀홀 간섭 규칙(rb ≥ orbit+pinR 또는 rb ≤ orbit-pinR) 및 checks.js 2-8 어깨(≥0.5mm) 동시 충족 시 자동 안착
       const orbit = mt * (c.s + c.p) / 2;
@@ -886,8 +889,8 @@
           ? { d: pin, type: 'double', material: 'SUJ2', wall: plate, allow: 1200, holeMode: 'through', depth: null }
           : { d: pin, type: 'single', material: 'SUJ2', wall: plate, allow: 1200, holeMode: 'through', depth: null },
         carrier: out
-          ? { width: null, groove: null, pocket: null, pocketShape: 'slot', outerD, innerD: null, bossD, bossT, material: 'S45C' }
-          : { width: plate, outerD: null, innerD: null, bossT: 0, bossD: null, axialClearance: 0.3, material: 'S45C' },
+          ? { width: carrierW, groove: null, pocket: null, pocketShape: 'slot', outerD, innerD: null, bossD, bossT, material: 'S45C' }
+          : { width: carrierW, outerD: null, innerD: null, bossT: 0, bossD: null, axialClearance: 0.3, material: 'S45C' },
       });
     });
 
@@ -1103,6 +1106,12 @@
     if (spec.H > 0 && H > spec.H + 0.05) {
       addFail('env:H', '최대 높이', spec.H, H, 'mm', 'max', '요구 외형 제약');
     }
+    for (let si = 0; si < D.stages.length; si++) {
+      const st = D.stages[si], minB = Math.max(RULE.bMin, RULE.bMinPerMod * st.m);
+      if (st.b < minB - 1e-6) {
+        addFail(`gear:b-min-${si + 1}`, `${si + 1}단 치폭 b≥10m`, minB, st.b, 'mm', 'min', 'T29 사용자 규칙 (b ≥ 10·m)');
+      }
+    }
     if (mountStatus === 'fail') {
       const badChecks = mountChecks.filter(c => c.status === 'fail').map(c => c.label).join(', ');
       addFail('mount:2-8', `출력 베어링 장착(${badChecks || '미달'})`, 'pass', 'fail', '', 'status', 'checks.js 2-8 (제조사 치수)');
@@ -1204,8 +1213,9 @@
     const { E } = env;
     const cosB = Math.cos(cand.beta * RAD);
     const d1Of = s => (s.m / cosB) * Math.min(s.s, s.p);
-    const bMaxOf = s => Math.max(RULE.bMin, r05(RULE.bPerD1 * d1Of(s)));
-    const clampB = (s, v) => Math.min(bMaxOf(s), Math.max(RULE.bMin, r05(v)));
+    const bMinOf = s => Math.max(RULE.bMin, r05(RULE.bMinPerMod * s.m));
+    const bMaxOf = s => Math.max(bMinOf(s), r05(RULE.bPerD1 * d1Of(s)));
+    const clampB = (s, v) => Math.min(bMaxOf(s), Math.max(bMinOf(s), r05(v)));
 
     // 초기 치폭 추정 (의뢰 정격 토크 기준)
     const Ttarget = base.req?.Trated > 0 ? base.req.Trated : (cand.lim.T_rated || 20);
@@ -1225,7 +1235,7 @@
           const Hpre = Lpre.zFlange[1] - Lpre.zIn;
           if (Hpre > spec.H + 0.05) {
             const Hfixed = Hpre - bs.reduce((a, b) => a + b, 0);
-            const Havail = Math.max(RULE.bMin * bs.length, spec.H - Hfixed);
+            const Havail = Math.max(cand.stages.reduce((acc, s) => acc + bMinOf(s), 0), spec.H - Hfixed);
             const tot = bs.reduce((a, b) => a + b, 0);
             const ratioH = Havail / Math.max(tot, 1e-9);
             bs = bs.map((b, k) => clampB(cand.stages[k], f05(b * ratioH)));
@@ -1265,7 +1275,7 @@
         });
         if (spec.H > 0) {
           const Hfixed = best.H - bs.reduce((a, b) => a + b, 0);
-          const Havail = Math.max(RULE.bMin * bs.length, spec.H - Hfixed);
+          const Havail = Math.max(cand.stages.reduce((acc, s) => acc + bMinOf(s), 0), spec.H - Hfixed);
           const sumNb = nb.reduce((a, b) => a + b, 0);
           if (sumNb > Havail) {
             const ratioH = Havail / sumNb;
@@ -1290,7 +1300,7 @@
         if (Math.min(c0, c1) / Math.max(c0, c1, 1e-9) >= RULE.balanceMinRatio) break;
         const weak = c0 <= c1 ? 0 : 1, strong = 1 - weak;
         const step = Math.min(2, Math.max(0.5, r05(bs[strong] * 0.2)));
-        if (bs[strong] - step < RULE.bMin) break;
+        if (bs[strong] - step < bMinOf(cand.stages[strong])) break;
         const nb = bs.slice();
         nb[strong] = +(nb[strong] - step).toFixed(1);
         nb[weak] = clampB(cand.stages[weak], nb[weak] + step);

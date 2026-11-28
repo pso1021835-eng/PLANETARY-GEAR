@@ -1017,12 +1017,14 @@ const nst = () => D.stages.slice(0, D.config.stages);
 function simpleGearSpecs(design) {
   const { stages, ratio } = E.prepare(design);
   const sharing = stages.length === 1 ? '해당 없음 (1단)' : design.config.sharedRing ? '1·2단 공유' : '단별 분리';
-  const cards = stages.map(({ i, st, geo }) => {
+  const cards = stages.map(({ i, st, geo, carrier }) => {
     const fields = [
       ['비틀림각', `${fmt(st.beta, 2)}°`], ['치직각 모듈', `${fmt(st.m, 3)} mm`],
       ['유성 치폭', `${fmt(st.b, 2)} mm`], ['유성 개수', `${fmt(st.n, 0)}개`],
       ['단 감속비', `${fmt(geo.ratio, 3)} : 1`], ['유성핀 PCD', `Ø${fmt(2 * geo.meshes[0]?.center, 3)} mm`],
     ];
+    const dbl = st.pin?.type !== 'single';
+    const carTxt = Number.isFinite(carrier?.width) ? ` · 캐리어 두께 ${fmt(carrier.width, 1)} mm (${dbl ? '양단 b+10m' : '편단 10m'})` : '';
     const label = `${i + 1}단 기어 제원`;
     return `<section class="sp-spec-stage" aria-labelledby="spSpecStage${i}">
       <h4 id="spSpecStage${i}">${label}</h4>
@@ -1030,7 +1032,7 @@ function simpleGearSpecs(design) {
       ${geo.parts.length ? `<div class="ov-scroll" tabindex="0" role="region" aria-label="${label} 치수표">
         <table aria-labelledby="spSpecStage${i}"><thead><tr><th scope="col">기어</th><th scope="col">잇수</th><th scope="col">PCD</th><th scope="col">이끝원경</th><th scope="col">이뿌리원경</th><th scope="col">리드</th></tr></thead>
         <tbody>${geo.parts.map(p => `<tr><th scope="row">${esc(p.name)}</th><td>${p.z}</td><td>${fmt(p.d, 3)}</td><td>${fmt(p.da, 3)}</td><td>${fmt(p.df, 3)}</td><td>${geo.br ? fmt(Math.PI * p.d / Math.tan(geo.br), 3) : '∞'}</td></tr>`).join('')}</tbody></table>
-      </div><p class="note sp-spec-units">직경 mm · 리드 mm/rev</p>` : '<p class="note">기어 치수를 계산할 수 없습니다.</p>'}
+      </div><p class="note sp-spec-units">직경 mm · 리드 mm/rev${carTxt}</p>` : '<p class="note">기어 치수를 계산할 수 없습니다.</p>'}
     </section>`;
   }).join('');
   return `<section class="sp-spec" id="spSpecs" aria-labelledby="spSpecTitle">
@@ -2218,7 +2220,7 @@ function runRecV2(design, spec, opt) {
   const { signal, onProgress } = opt;
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(signal.reason); return; }
-    const worker = new Worker('recommend-worker.js?v=t26c-1');
+    const worker = new Worker('recommend-worker.js?v=t29-1');
     const finish = (callback, value) => {
       signal.removeEventListener('abort', abort);
       worker.terminate();

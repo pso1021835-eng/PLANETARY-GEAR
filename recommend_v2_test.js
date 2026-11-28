@@ -358,6 +358,25 @@ async function main() {
       `T26c: 경량안 경량 1순위 THK RAU & D < 90 (${recLight.bearing.model} D=${recLight.bearing.D})`);
     assert.ok(rT1.recommendations.every(r => r.stages.every(s => s.R <= 130)),
       `T26c: 전 추천안 1·2단 링기어 잇수 Zr ≤ 130 (${rT1.recommendations.slice(0,3).map(r=>r.stages.map(s=>s.R).join('/')).join(', ')})`);
+    // T29 설계 규칙 회귀: 전 단 b ≥ 10·m & 캐리어 두께(양단 b+10·m / 편단 10·m) + 전문가 수동 경고(checks 3-7, 6-6)
+    for (const r of rT1.recommendations.slice(0, 3)) {
+      r.stages.forEach((s, si) => {
+        assert.ok(s.b >= 10 * s.m - 1e-6, `T29: ${si + 1}단 치폭 b(${s.b}) ≥ 10m(${10 * s.m})`);
+        const stg = r.R.ctx.stages[si];
+        const dbl = stg.st.pin?.type !== 'single';
+        const expW = dbl ? s.b + 10 * s.m : 10 * s.m;
+        assert.ok(Math.abs(stg.carrier.width - expW) < 1e-2, `T29: ${si + 1}단 캐리어 두께 ${stg.carrier.width} === ${expW}`);
+      });
+    }
+    {
+      const thinD = JSON.parse(JSON.stringify(recStd.D));
+      thinD.stages[0].b = 2.5; // < 10*m
+      thinD.stages[0].carrier.width = 2.0; // < 10*m
+      const thinR = E.analyze(thinD);
+      const thinCK = ENV.C.compute(thinR, thinD, {});
+      assert.equal(thinCK['3-7'].ok, false, 'T29 전문가 수동 설계: b < 10m 시 3-7 미달 경고');
+      assert.equal(thinCK['6-6'].ok, false, 'T29 전문가 수동 설계: 캐리어 두께 미달 시 6-6 미달 경고');
+    }
     assert.ok(recLight.OD < recStd.OD && recStd.OD < recHigh.OD,
       `T22b 규칙 C: 3안 외경 분산 필수 (경량 ${recLight.OD} < 표준 ${recStd.OD} < 고토크 ${recHigh.OD})`);
     assert.ok(recHigh.OD >= 81, `T22b: 고토크안 외경 ≥ Ø81(90% of 90), 실제 Ø${recHigh.OD}`);

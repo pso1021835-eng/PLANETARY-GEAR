@@ -301,6 +301,11 @@
     const priority = opts.PGDRecommendV2 || root.PGDRecommendV2;
     const stageSettings = (srcR.ctx?.stages || []).map(({ st }) => st);
     const modPriority = stageSettings.length && priority ? priority.modTierLabel(priority.designModTier(stageSettings)) : null;
+    const carrierWidths = (srcR.ctx?.stages || []).map(({ i, st, carrier }) => ({
+      stage: i + 1,
+      support: st.pin?.type === 'single' ? '편단' : '양단',
+      width: carrier?.width,
+    })).filter(c => fin(c.width));
     const ratedFactors = (srcR.rated?.stages || []).map(s => ({
       stage: s.i + 1, kg: s.Kg, kgSource: s.KgNote || s.KgSrc,
       kv: (s.meshK || []).map(m => m.Kv),
@@ -346,6 +351,7 @@
       verdict,
       ratedFactors,
       modPriority,
+      carrierWidths,
       hasShift: gearSpec.some(g => Math.abs(g.x) > 1e-4),
       holdReasons,
       assumptions,
@@ -406,7 +412,8 @@
     const k = snap.kpi;
     const legacyRated = fin(k.requestRated) && k.requestRated > 0 && Math.abs(k.Trated - k.requestRated) > .005;
     const specified = (value, factor) => fin(value) && fin(k.Trated) && Math.abs(value - k.Trated * factor) > .005 ? ' (지정)' : '';
-    const setup = [snap.modPriority, snap.hasShift ? '전위 적용' : '무전위'].filter(Boolean).join(' · ');
+    const carTxt = (snap.carrierWidths || []).length ? `캐리어 두께 ${snap.carrierWidths.map(c => `${c.stage}단 ${f(c.width, 1)}(${c.support})`).join('/')}` : null;
+    const setup = [snap.modPriority, snap.hasShift ? '전위 적용' : '무전위', carTxt].filter(Boolean).join(' · ');
     const factors = snap.ratedFactors || [];
     const factorSource = [...new Set(factors.map(s => s.kgSource).filter(Boolean))].join(' / ');
     const marginCls = fin(k.marginPct) ? (k.marginPct >= 0 ? 'good' : 'bad') : '';
