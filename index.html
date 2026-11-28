@@ -573,6 +573,17 @@ body.expert-mode .exp-toggle{border-color:var(--acc);color:var(--ink);background
 .sp-kpi span{display:block;font-size:11.5px;color:var(--mute)}.sp-kpi b{display:block;font-size:14.5px;color:var(--ink);margin-top:2px;font-variant-numeric:tabular-nums}
 .sp-gov{margin:10px 0 0;font-size:12.5px}.sp-gov b{color:var(--text)}
 .sp-actions{display:flex;gap:8px}.sp-actions .btn{flex:1}
+.sp-detail-side{min-width:0}
+.sp-spec{margin-top:16px;padding:12px;border:1px solid var(--rule);border-radius:8px;background:var(--soft)}
+.sp-spec-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 12px;margin-bottom:6px}
+.sp-spec .sp-spec-head h3{margin:0}.sp-spec-head a{color:var(--acc);font-size:12px}
+.sp-spec-stage{border-top:1px solid var(--rule);margin-top:10px;padding-top:10px}
+.sp-spec-stage h4{margin:0 0 6px;color:var(--ink)}
+.sp-spec-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:6px 12px;margin:0 0 8px;font-size:12px}
+.sp-spec-fields dt{color:var(--mute)}.sp-spec-fields dd{margin:0;color:var(--ink);font-variant-numeric:tabular-nums}
+.sp-spec table{display:table;font-size:12px;white-space:nowrap}
+.sp-spec table :is(th,td){padding:5px 4px;text-align:right}.sp-spec table :is(th,td):first-child{text-align:left}
+.sp-spec .sp-spec-units{margin:4px 0 0}
 @media(max-width:980px){.sp-in-row{grid-template-columns:repeat(2,minmax(0,1fr))}.sp-cards3,.sp-detail{grid-template-columns:1fr}}
 </style>
 <link rel="stylesheet" href="overview-workspace.css?v=cad1">
@@ -684,7 +695,7 @@ body.expert-mode .exp-toggle{border-color:var(--acc);color:var(--ink);background
 <script src="request-ui.js?v=rated-2"></script>
 <script src="storage.js?v=t9-1"></script>
 <script src="report.js?v=backdrive-1"></script>
-<script src="simple-ui.js?v=t13-2"></script>
-<script defer src="app.js?v=backdrive-1"></script>
+<script src="simple-ui.js?v=gear-panel-1"></script>
+<script defer src="app.js?v=gear-panel-1"></script>
 </body>
 </html>
