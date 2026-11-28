@@ -61,12 +61,17 @@ function evaluate(st) {
     stages: [{ m: st.m, s: st.s, p: st.p, R: st.r, n: st.n, ratio: 1 + st.r / st.s, profile: { xs: st.xs, xp: st.xp, xr: st.xr } }] };
   const D = V2.buildDesign(BASE, { ratio: 1 + st.r / st.s, OD: 0, H: 0, hollow: 0 }, cand, [st.b], { grade: BASIS.grade }, E);
   D.req.ext = { Fr: 0, Fa: 0, M: 0 };
+  // R-D010B 차단2: 추천 엔진과 같은 니들·유성 베어링 보정 후 판정
+  const C = globalThis.PGDChecks;
+  if (C) { C.ensure(D); C.applyNeedles(D); }
   const R = E.analyze(D);
   if (R.errors?.length) return null;
   const s = R.ctx?.stages?.[0];
   const OD = s?.geo?.rims?.[2]?.diameter;
   const fatigue = R.capacityLife, stat = R.staticCap;
-  const rated = Math.min(fatigue, stat / 2);            // 피크 = 정격×2 정적 조건
+  // 정격 허용 = min(감속기 정격(기어·유성 베어링 포함), 피크 정적/2, 비상 정적(SH≥1·SF≥1.2)/3)
+  const emerg = E.capacity(R.ctx, { rpm: 0, static: true }, { SH: 1, SF: 1.2 });
+  const rated = Math.min(Number.isFinite(R.reducerCap) ? R.reducerCap : fatigue, stat / 2, emerg / 3);
   return { OD, fatigue, stat, rated };
 }
 
@@ -83,12 +88,16 @@ for (const beta of BETAS) for (const m of MODS) for (const i of RATIOS) {
     for (const n of NS) {
       if ((S + Rr) % n !== 0) continue;                  // 등간격 조립 조건
       const nominal = (Rr - S) / 2;
-      const Ps = Number.isInteger(nominal) ? [nominal] : [Math.floor(nominal), Math.ceil(nominal)];
+      // R-D010B 차단3: 정수 중심값도 무전위 실패 시 P−1 전위 조합 탐색
+      const Ps = Number.isInteger(nominal) ? [nominal, nominal - 1] : [Math.floor(nominal), Math.ceil(nominal)];
+      let nominalZeroOK = false;
       for (const P of Ps) {
         if (P < ZMIN) continue;
+        if (P === nominal - 1 && nominalZeroOK) continue;   // 무전위 성립 시 전위 대안 불필요 (사용자: 배치 불가일 때만 전위)
         const st = { s: S, p: P, r: Rr, n, m, beta, alpha: 20, b: +(10 * m).toFixed(3), xs: 0, xp: 0, xr: 0 };
         let shift = false;
         const zeroOK = S + 2 * P === Rr && (S + P) * Math.sin(Math.PI / n) > P + ADJ && !geomFails(E.geometry(st)).length;
+        if (zeroOK && P === nominal) nominalZeroOK = true;
         if (!zeroOK) {
           const prof = findProfile(st);
           if (!prof) continue;
@@ -96,7 +105,7 @@ for (const beta of BETAS) for (const m of MODS) for (const i of RATIOS) {
         }
         const ev = evaluate(st);
         if (!ev || !Number.isFinite(ev.rated)) continue;
-        rows.push([i, m, beta, n, S, P, Rr, shift ? 1 : 0, +st.xs.toFixed(3), +st.xp.toFixed(3), +st.xr.toFixed(3),
+        rows.push([i, m, beta, n, S, P, Rr, shift ? 1 : 0, +st.xs.toFixed(6), +st.xp.toFixed(6), +st.xr.toFixed(6),   // R-D010B 차단1: 중심거리 보존
           st.b, +ev.OD.toFixed(2), +ev.rated.toFixed(3), +ev.fatigue.toFixed(3), +ev.stat.toFixed(3)]);
         if (rows.length >= LIMIT) break outer;
       }
