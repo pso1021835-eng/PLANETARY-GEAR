@@ -267,7 +267,7 @@
       const bscale = (Z * nDw * b) / (11 * 1.5 * tpl.b);
       const plate = ax((out ? 2.9 : 4) * kz, 2.5);
       return Object.assign(clone(tpl), {
-        s: c.s, p: c.p, r: c.profile ? c.R : null, n: c.n, m, beta, b,
+        s: c.s, p: c.p, r: c.profile ? c.R : null, n: c.n, m, beta, b, grade: spec.grade || 5,
         ...(c.profile || { xs: 0, xp: 0, xr: 0 }), autoRingShift: !c.profile, sunBore: spec.hollow > 0 ? +spec.hollow.toFixed(1) : null, planetBore: bore, ringOD,   // 중공 = 썬 보어 (중공축은 범위 밖, BOM-1)
         tipChamfer: [0, 0, 0],
         bearing: { name: `풀니들 Ø${nDw} × ${Z} (추정)`, C: Math.round(1600 * bscale), C0: Math.round(1500 * bscale), count: 1 },

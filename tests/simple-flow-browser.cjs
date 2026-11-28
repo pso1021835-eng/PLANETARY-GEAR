@@ -83,11 +83,13 @@ async function checkGearSpecs(page, count, sharing) {
       return {
         ODs: recs.map(rec => rec.OD), H, fullyFeasible,
         caps: recs.map(rec => rec.cap), masses: recs.map(rec => rec.mass),
+        grades: recs.flatMap(rec => rec.D.stages.map(s => s.grade)),
         gears: D.stages.map(s => [s.s, s.p, s.r, s.m, s.n]),
         cap: assessment.reducerCap, rated: D.req.Trated, lifeOK: assessment.spectrum.minLife >= D.req.lifeH,
       };
     });
-    assert.deepEqual(standard.ODs, [66, 51, 76], 'T30 B1: 표준(RA5008 Ø66)/경량(RAU4005 Ø51)/고토크(RA6008 Ø76 최대 정격 28.3 N·m) 외경 분산 유지 (모두 D < 90)');
+    assert.deepEqual(standard.ODs, [66, 51, 86], 'ISO 5급+T29 기준: 표준(RA5008 Ø66)/경량(RAU4005 Ø51)/고토크(RA7008 Ø86) 외경 분산 유지 (모두 D < 90)');
+    assert.ok(standard.grades.every(g => g === 5), `자동제원계산 전체 ISO 5급 기준: ${JSON.stringify(standard.grades)}`);
     assert.ok(standard.masses[1] <= standard.masses[0] && standard.masses[1] <= standard.masses[2], 'T30 B1: 경량안 최소 질량');
     assert.ok(standard.caps[2] >= standard.caps[0] && standard.caps[2] >= standard.caps[1], 'T30 B1: 고토크안 최대 정격');
     assert.ok(standard.gears.every(g => g[4] === 3 && g[2] <= 130), `표준안 두 단 모두 유성 3개 우선 & Zr≤130: ${JSON.stringify(standard.gears)}`);

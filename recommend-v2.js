@@ -25,6 +25,7 @@
     mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0],   // 호브 가공 가능 모듈 (사용자 Q15)
     modTiers: [[0.4, 0.6], [0.5, 0.8], [0.7, 1.0]], // D009 모듈 우선순위: 1순위→2순위→3순위
     betas: [0, 12],                          // 스퍼 0° + 헬리컬 12° 교차 탐색 (사양 9)
+    grade: 5,                                // 사용자 확정(2026-11-28): 자동제원계산 전체 ISO 5급 기준 탐색
     planetPrimary: [3],                      // 유성 3개 최우선 (사양 13)
     planetExtended: [4, 5, 6],               // 토크·3안 부족 시 확장 (사양 14)
     stageRatio: [3, 10],                     // 단 감속비 범위 (AD-2)
@@ -56,7 +57,7 @@
       torqueProxy: 'D009 100-결정 Q1-A: 베어링 기울임 모멘트 M0를 감속기 한계토크 대용 지표(근사 정책)로 사용, 외력은 ISO 76/281 별도 검증',
       sfsh: 'ISO 6336:2019 (KISSsoft 방식) · 정격 SH≥1.0/SF≥1.4 · 피크·비상 SH≥1.0/SF≥1.2 (SF-1 사용자 합의 기준)',
       rim: 'ISO 6336-3 림 계수 YB=1 경계 sR/ht ≥ 1.2 (여유 1.25·ht 가정값)',
-      q15: '사용자 Q15: 호브+이온질화 5~6급, m≥0.4, 침탄 연삭은 m>0.4 외치만 (링 연삭 불가)',
+      q15: '사용자 확정(2026-11-28): 자동제원계산 전체 ISO 5급 기준 탐색 (호브+이온질화 5~6급, m≥0.4, 침탄 연삭은 m>0.4 외치만, 링 연삭 불가)',
       modPriority: 'D009 사용자 모듈 우선순위: 1순위 {0.4, 0.6} → 2순위 {0.5, 0.8} → 3순위 {0.7, 1.0}',
     },
   };
@@ -840,7 +841,7 @@
       obFit: { inner: null },
     };
 
-    const grade = opts.grade ?? base.stages?.[0]?.grade ?? 6;
+    const grade = opts.grade ?? RULE.grade;
     D.needle = [];
     D.stages = cand.stages.map((c, i) => {
       const out = i === ns - 1;
@@ -1027,8 +1028,10 @@
       // These failures already stop width tuning. Rate them only when needed to explain a shortfall.
       const mountFailure = fit?.inner?.checks.find(check => check.status === 'fail');
       const outsideOD = spec.OD > 0 && 2 * Math.max(layout.housR, layout.flangeR) > spec.OD + 0.05;
-      if (mountFailure || outsideOD) {
-        return { ok: false, deferred: true, D, bs, why: mountFailure?.note || '외경 상한 초과' };
+      const atMinB = D.stages.every(s => s.b <= Math.max(RULE.bMin, RULE.bMinPerMod * s.m) + 1e-6);
+      const outsideH = atMinB && spec.H > 0 && (layout.zFlange[1] - layout.zIn) > spec.H + 0.05;
+      if (mountFailure || outsideOD || outsideH) {
+        return { ok: false, deferred: true, D, bs, why: mountFailure?.note || (outsideOD ? '외경 상한 초과' : '높이 상한 초과') };
       }
     }
 
@@ -1308,7 +1311,8 @@
       if (best.fullyFeasible && Math.min(c0, c1) / Math.max(c0, c1, 1e-9) >= RULE.balanceMinRatio) return;
       const weak = c0 <= c1 ? 0 : 1, strong = 1 - weak;
       const step0 = Math.min(2, Math.max(0.5, r05(bs[strong] * 0.2)));
-      for (const step of [...new Set([step0, 1.0, 0.5])].filter(x => x > 0 && bs[strong] - x >= bMinOf(cand.stages[strong]) - 1e-9)) {
+      const steps = best.cap >= Ttarget * 0.85 ? [...new Set([step0, 1.0])] : [step0];
+      for (const step of steps.filter(x => x > 0 && bs[strong] - x >= bMinOf(cand.stages[strong]) - 1e-9)) {
         const nb = bs.slice();
         nb[strong] = +(nb[strong] - step).toFixed(1);
         nb[weak] = clampB(cand.stages[weak], nb[weak] + step);
@@ -1346,7 +1350,7 @@
 
     // 3) 단계 22 재검토 (최대 maxReworkIters회): 미충족 후보(실현가능권 cap ≥ 0.55·Ttarget)에 대해 전위 최적화 → 5급 → 침탄(외치, m>0.4)
     let reworkCount = 0;
-    const canImprove = () => !best.fullyFeasible && best.cap >= Ttarget * 0.55;
+    const canImprove = () => !best.fullyFeasible && !best.failKeys.has('env:H') && best.cap >= Ttarget * 0.55;
     if (passOpts.allowShift && canImprove() && cand.type !== 'shared' && E.shiftCandidates && reworkCount < RULE.maxReworkIters) {
       reworkCount++;
       const Dt = clone(best.D);
@@ -1527,7 +1531,7 @@
 
     // 4) 정밀도 5급
     await tryAction('정밀도 ISO 5급', () => {
-      if (row.D.stages.every(s => s.grade <= 5)) return { ok: false, why: '이미 5급 이하' };
+      if (row.D.stages.every(s => s.grade <= 5)) return { ok: false, why: '이미 ISO 5급 기준 적용' };
       const Dt = clone(row.D);
       Dt.stages.forEach(s => { s.grade = 5; });
       return evaluateDesign(Dt, spec, row.cand, Dt.stages.map(x => x.b), { ...row.opts, grade: 5, fastStageCap: true }, env);
@@ -1675,13 +1679,20 @@
     if (high) used.add(representativeKey(high));
 
     const midpoint = light && high ? (light.OD + high.OD) / 2 : null;
-    const standard = general.filter(r => available(r) && (!light || r.mass >= light.mass) && (!high || r.cap <= high.cap))
+    // ① 고토크 정격 > 표준 정격 (엄격 초과): 같은 정격의 중복 역할 방지 — 엄격 미만 표준 후보 없으면 고토크안을 표준으로 두고 고토크 공석("대안 없음")
+    let finalHigh = high;
+    let standard = general.filter(r => available(r) && (!light || r.mass >= light.mass) && (!high || r.cap < high.cap - 1e-3))
       .sort((a, b) => bySupply(a, b) ||
         (midpoint == null ? 0 : compareQuantized(Math.abs(a.OD - midpoint), Math.abs(b.OD - midpoint), 10)) ||
         cmpStandard(a, b))[0];
+    if (!standard && high) {
+      // 고토크보다 낮은 정격의 별도 표준안이 없으면 high를 표준 균형으로 승격하고 고토크는 공석("대안 없음") 처리
+      standard = high;
+      finalHigh = undefined;
+    }
 
-    const choices = { standard, light, high };
-    // 역할 부여 전 불변식: 경량안 질량 최소 · 고토크안 정격 최대 · 대표키 중복 없음. 위반 역할은 공석(missingRoles) 처리.
+    const choices = { standard, light, high: finalHigh };
+    // 역할 부여 전 불변식: 경량안 질량 최소 · 고토크안 정격 > 표준 정격 · 대표키 중복 없음. 위반 역할은 공석(missingRoles) 처리.
     const keys = new Set();
     const selected = recommendationRoles.flatMap(([roleId, title]) => {
       const row = choices[roleId];
@@ -1689,7 +1700,7 @@
       const key = representativeKey(row);
       const violates = keys.has(key) ||
         (roleId !== 'light' && light && row.mass < light.mass) ||
-        (roleId !== 'high' && high && row.cap > high.cap);
+        (roleId !== 'high' && finalHigh && row.cap >= finalHigh.cap - 1e-3);
       if (violates) return [];
       keys.add(key);
       used.add(key);
@@ -2060,6 +2071,7 @@
       spec.OD > 0 ? `외경 ≤ Ø${spec.OD} mm` : '외경 자유',
       spec.H > 0 ? `길이 ≤ ${spec.H} mm` : '길이 자유',
       `중공 상태: ${hollowStateOf(spec.hollow)}${spec.hollow > 0 ? ` (Ø${spec.hollow} mm)` : ''}`,
+      `기어 정밀도: ISO ${RULE.grade}급 기준`,
       `모듈 우선순위: ${modTierLabel(modTierUsed)}까지 탐색 (1순위 0.4·0.6 → 2순위 0.5·0.8 → 3순위 0.7·1.0)`,
     ];
     const failReasons = [];

@@ -110,7 +110,7 @@
       <div class="card"><h3>2. 자동 설계</h3>
         <div class="grid"><label class="f">판정 기준<select id="rqBasis"><option value="iso"${S.basis === 'iso' ? ' selected' : ''}>ISO 6336:2019 (KISSsoft 방식) · 기본</option><option value="ideal"${S.basis === 'ideal' ? ' selected' : ''}>이론 (오차 0) · 옵션</option></select></label></div>
         <p><button class="btn primary" id="rqRun" ${q.ok && !S.busy ? '' : 'disabled'}>자동 설계 실행</button> <span class="note" id="rqProg">${S.busy ? '계산 중…' : '보통 5~30초'}</span></p>
-        <p class="note">설계 규칙: 모듈 ${BF().RULE.mods.join('·')} · β ${BF().RULE.beta}° · 유성 ${BF().RULE.n}개 · 단 감속비 ${BF().RULE.stageRatio.join('~')} · 2단 링 피치원 ≥ 롤러 피치원 근처 · 치폭 ${BF().RULE.bMin} mm ~ 작은 기어 피치원 × ${BF().RULE.bPerD1} · ${BF().RULE.grade}급 (미달 시 5급) · SCM440 이온질화 (침탄 연삭 옵션) · 2단 링 외경 ≤ 베어링 외경 · SH ≥ 1.0 · SF ≥ 1.4</p></div>
+        <p class="note">설계 규칙: 모듈 ${BF().RULE.mods.join('·')} · β ${BF().RULE.beta}° · 유성 ${BF().RULE.n}개 · 단 감속비 ${BF().RULE.stageRatio.join('~')} · 2단 링 피치원 ≥ 롤러 피치원 근처 · 치폭 ${BF().RULE.bMin} mm ~ 작은 기어 피치원 × ${BF().RULE.bPerD1} · ISO ${BF().RULE.grade}급 기준 · SCM440 이온질화 (침탄 연삭 옵션) · 2단 링 외경 ≤ 베어링 외경 · SH ≥ 1.0 · SF ≥ 1.4</p></div>
       <div id="rqResult">${resultHTML(S.run)}</div>`;
   }
 

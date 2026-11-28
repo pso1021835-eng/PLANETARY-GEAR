@@ -90,21 +90,26 @@ const synthRow = (overrides) => ({
     assert.equal(res.strictInteger, true, `B4 ${tag} 정수 목표 완화 차단`);
     for (const r of res.recommendations) assert.ok(Math.abs(r.ratio - i) / i <= 0.01 + 1e-9, `B4 ${tag} 감속비 ±1%`);
     const roles = res.recommendations.filter(r => r.roleId);
-    // B2: 대표안 중복 금지 + 빠진 역할은 missingRoles로 명시
+    // B2: 대표안 중복 금지 + 빠진 역할은 missingRoles로 명시 (Ø90은 3안 확보, Ø66은 고토크 엄격 초과 대안 없으면 고토크 공석 허용)
     assert.equal(new Set(roles.map(key)).size, roles.length, `B2 ${tag} 대표안 중복`);
     assert.equal(roles.length + res.missingRoles.length, 3, `B2 ${tag} 역할 3개 = 표시 + 공석`);
-    assert.equal(roles.length, 3, `B1/B2 ${tag} 두 기준 입력 모두 3안 확보`);
-    // B1: 경량안 질량 최소, 고토크안 정격 최대 (같은 수급·모듈 순위 전체 충족안 대비)
-    const light = roles.find(r => r.roleId === 'light'), high = roles.find(r => r.roleId === 'high');
-    assert.ok(light && high, `B1 ${tag} 경량/고토크 존재`);
+    if (OD === 90) assert.equal(roles.length, 3, `B1/B2 ${tag} 3안 확보`);
+    else assert.ok(roles.length >= 2, `B1/B2 ${tag} 최소 2안 + 공석 명시`);
+    // B1: 경량안 질량 최소, 고토크안 정격 > 표준 정격 (엄격 초과) & 같은 수급·모듈 순위 전체 충족안 대비 최대
+    const standard = roles.find(r => r.roleId === 'standard'), light = roles.find(r => r.roleId === 'light'), high = roles.find(r => r.roleId === 'high');
+    assert.ok(light && standard, `B1 ${tag} 경량/표준 존재`);
     for (const r of roles) assert.ok(r.mass >= light.mass - 1e-12, `B1 ${tag} 경량안 질량 최소`);
-    for (const r of roles) assert.ok(r.cap <= high.cap + 1e-12, `B1 ${tag} 고토크안 정격 최대`);
-    for (const r of res.recommendations.filter(x => x.fullyFeasible && x.supplyTier === high.supplyTier && x.modTier === high.modTier)) {
-      assert.ok(r.cap <= high.cap + 1e-12, `B1 ${tag} 동일 순위 추가 충족안 정격(${r.cap}) ≤ 고토크(${high.cap})`);
+    if (high) {
+      assert.ok(high.cap > standard.cap + 1e-3, `B1/B2 ${tag} 고토크 정격(${high.cap}) > 표준 정격(${standard.cap})`);
+      for (const r of roles) assert.ok(r.cap <= high.cap + 1e-12, `B1 ${tag} 고토크안 정격 최대`);
+      for (const r of res.recommendations.filter(x => x.fullyFeasible && x.supplyTier === high.supplyTier && x.modTier === high.modTier)) {
+        assert.ok(r.cap <= high.cap + 1e-12, `B1 ${tag} 동일 순위 추가 충족안 정격(${r.cap}) ≤ 고토크(${high.cap})`);
+      }
     }
-    // B6: 두 입력 모두 무전위 1순위로 3안 확보 → 전위 적용 0건
+    // B6: 두 입력 모두 무전위 1순위로 3안 확보 → 전위 적용 0건 · 모든 자동제원계산 ISO 5급 기준
     for (const r of res.recommendations.filter(x => x.fullyFeasible)) {
       assert.equal(r.shiftApplied, false, `B6 ${tag} 무전위 단계에서 전위 적용 금지`);
+      assert.ok(r.stages.every(s => s.grade === 5) && r.D.stages.every(s => s.grade === 5), `ISO 5급 기준 ${tag}`);
     }
     // B5: 더 가벼운 무전위 분리 링이 존재하면 비교표 제공 (T29 b≥10m 적용 후 Ø90/20Nm에서는 공유 링이 유리할 수 있어 존재 시 불변식 검증)
     if (res.separateComparison) assert.ok(res.separateComparison.separate.massG < res.separateComparison.shared.massG, `B5 ${tag}`);
@@ -131,6 +136,23 @@ const synthRow = (overrides) => ({
       }
     }
     console.log(`B7 shortfall rank4+ whatIf & bearing constraint: PASS (rows=${rTight.recommendations.length}, ${rTight.ms} ms)`);
+  }
+
+  // 자동제원계산 전체 ISO 5급 기준 (v2, v1, autodesign, bearing-first — 입력 기본 설계가 7급이어도 5급으로 탐색)
+  {
+    const REC = require('./recommend.js');
+    const AD = require('./autodesign.js');
+    const BF = require('./bearing-first.js');
+    assert.equal(V2.RULE.grade, 5, 'recommend-v2 기본 등급 5급');
+    assert.equal(AD.RULE.grade, 5, 'autodesign 기본 등급 5급');
+    assert.equal(BF.RULE.grade, 5, 'bearing-first 기본 등급 5급');
+    const base7 = base(15, 20, 66, 35);
+    base7.stages.forEach(s => { s.grade = 7; });
+    const res7 = await V2.run(base7, { ratio: 20, OD: 66, H: 35, hollow: null, mods: [0.4, 0.6], betas: [0, 12] }, ENV);
+    assert.ok(res7.recommendations.length > 0 && res7.recommendations.every(r => r.stages.every(s => s.grade === 5)), 'recommend-v2 7급 입력도 5급 탐색');
+    const v1 = REC.runSync(base7, { ratio: 16, OD: 90, H: 55, mods: [0.6], beta: 0, ns: [3], modes: { one: false, shared: true, sep: false }, allowShift: false }, E, ENV.PG.layout);
+    assert.ok(v1.res.length > 0 && v1.res.every(r => r.D.stages.every(s => s.grade === 5)), 'recommend v1 7급 입력도 5급 탐색');
+    console.log('ISO grade-5 baseline (v2/v1/autodesign/bearing-first): PASS');
   }
 
   lines.forEach(l => console.log(l));

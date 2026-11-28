@@ -11,7 +11,7 @@ const one = { I1: 1.3, I2: 3.8, I3: 3000, I5: 5, I6: '모름', I7: 5, I8: 60, I9
   let r = await A.run(q, env('ideal'));
   assert.strictEqual(r.status, 'pass', JSON.stringify(r.short));
   assert(r.score.OD <= 60 + .05 && r.score.L <= 40 + .05, `외형 ${r.score.OD} × ${r.score.L}`);
-  assert(r.gears.length === 3 && r.gears.every(g => g.mn >= .4 && g.beta === 12 && g.grade === 6), JSON.stringify(r.gears));
+  assert(r.gears.length === 3 && r.gears.every(g => g.mn >= .4 && g.beta === 12 && g.grade === 5), JSON.stringify(r.gears));
   assert.strictEqual(r.gears.find(g => g.part === '유성').qty, 3);
   assert(r.bom.length > 5 && r.bom.every(b => b.qty >= 1));
   assert.strictEqual(r.D.loads.basis, 'ideal'); assert.strictEqual(r.D.config.floatingSun, false);
