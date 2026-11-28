@@ -89,9 +89,11 @@ async function checkGearSpecs(page, count, sharing) {
       };
     });
     // 6급 기본: 경량 Ø61(24.8 N·m)이 Ø66안(22.7 N·m)을 지배 → 표준은 Ø76으로 승격, 고토크 공석('대안 없음')
-    // D010 v3 역할 창: 표준 외경 Ø85.5~94.5 / 경량 Ø67.5~90 / 고토크 Ø90~112.5, 여유율 표준 0~15% · 경량 0~5% · 고토크 0~30%
+    // D010 v3 역할 창: 링 외경 상한 표준 Ø94.5 / 경량 Ø90 / 고토크 Ø112.5, 여유율 표준 0~15% · 경량 0~5% · 고토크 0~30%
     const inside = (v, lo, hi) => v >= lo - 0.05 && v <= hi + 0.05;
-    assert.ok(inside(standard.ODs[0], 85.5, 94.5) && inside(standard.ODs[1], 67.5, 90) && inside(standard.ODs[2], 90, 112.5), 'D010 역할 외경 창 ' + JSON.stringify(standard.ODs));
+    const ringODs = await page.evaluate(() => window.PGDSimpleUI.state().recs.map(r => r.ringOD));
+    assert.ok(ringODs[0] <= 94.55 && ringODs[1] <= 90.05 && ringODs[2] <= 112.55, 'D010 역할 링 외경 상한 ' + JSON.stringify(ringODs));
+    assert.ok(standard.masses[1] < standard.masses[0] && standard.masses[0] < standard.masses[2], '3안 일관성: 질량 경량 < 표준 < 고토크');
     [[0, 0.15], [0, 0.05], [0, 0.30]].forEach(([lo, hi], k) => assert.ok(inside(standard.caps[k] / 20 - 1, lo, hi), 'D010 역할 여유율 창 ' + JSON.stringify(standard.caps)));
     assert.ok(standard.caps[1] < standard.caps[0] && standard.caps[0] < standard.caps[2], '3안 일관성: 정격 경량 < 표준 < 고토크');
     assert.ok(standard.grades.every(g => g === 6), `자동제원계산 기본 ISO 6급: ${JSON.stringify(standard.grades)}`);

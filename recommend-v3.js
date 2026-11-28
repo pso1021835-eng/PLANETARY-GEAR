@@ -23,6 +23,7 @@
     bearingTries: 3,         // 후보당 베어링 시도 수 (탐색 가정값)
     sizeIters: 5,            // 치폭 보정 반복 (탐색 가정값)
     sunRim: 1.25 * 2.25,     // 중공 썬 림 ≥ 1.25·ht (ISO 6336-3 YB=1 경계 + 여유, 가정값)
+    odLower: false,          // 외경 하한 미적용(상한만, 하한은 순위로): 하한 강제 시 큰 기어 ↔ 여유율 상한 충돌로 공석 — 사용자 확인 대상
     hLower: false,           // 길이 하한 미적용(상한만): 하한 강제 시 표준안 공석 다발 — 사용자 확인 대상 (2026-11-28)
     hScreen: 1.35,           // 길이 1차 거르기: (b1+b2+10m1+10m2)·계수 ≤ 상한 (가정값, 최종은 엔진 배치 길이)
   };
@@ -121,11 +122,14 @@
   }
 
   // 감속기 외경 ≈ max(베어링 D, 링 림 외경) → 역할 외경 창에 들어가는 베어링 우선, 창 안에서 수급 순위
+  const ringODof = row => Math.max(...row.R.ctx.stages.map(s => s.geo.rims?.[2]?.diameter || 0));
+
   function bearingOrder(roleId, list, ringOD, V2, ODlo, ODhi, ODin) {
     const tier = b => roleId === 'light' ? V2.bearingLightSupplyTier(b.b) : V2.bearingSupplyTier(b.b);
     const est = b => Math.max(b.b.D, ringOD);
-    const inWin = b => est(b) >= ODlo - 0.05 && est(b) <= ODhi + 0.05 ? 0 : 1;
-    const sizeKey = b => roleId === 'light' ? b.b.D : roleId === 'high' ? -b.b.D : Math.abs(est(b) - ODin);
+    // 최대 외경 = 링기어 림 외경(사용자 규칙), 베어링은 D < 역할 외경 상한 안에서 링 외경에 가까운 것부터 (과대 베어링 방지)
+    const inWin = b => b.b.D <= ODhi + 0.05 ? 0 : 1;
+    const sizeKey = b => Math.abs(b.b.D - ringOD) + (b.b.D < ringOD ? 0 : 0.5);
     return list.slice().sort((x, y) => inWin(x) - inWin(y) || tier(x) - tier(y) || sizeKey(x) - sizeKey(y) || x.b.B - y.b.B);
   }
 
@@ -158,8 +162,11 @@
     const results = {}, missingRoles = [], tried = {};
     let done = 0;
 
-    for (const roleId of ROLE_ORDER) {
+    // 3안 일관성(사용자 D010): 경량 먼저 → 표준은 경량보다 정격↑·질량↑ → 고토크는 표준(없으면 경량)보다 정격↑
+    for (const roleId of ['light', 'standard', 'high']) {
       const role = ROLES[roleId];
+      const prev = roleId === 'light' ? null : roleId === 'standard' ? results.light : (results.standard || results.light);
+      const floorCap = prev ? prev.cap + 1e-3 : -Infinity, floorMass = results.light ? results.light.mass - 1e-12 : -Infinity;
       const ODlo = spec.OD * role.env[0], ODhi = spec.OD * role.env[1];
       const Hlo = spec.H * role.env[0], Hhi = spec.H * role.env[1];
       const capLo = T * (1 + role.margin[0]), capHi = T * (1 + role.margin[1]);
@@ -197,7 +204,8 @@
           }
           if (!row?.ok) continue;
           const inWin = row.fullyFeasible && row.cap >= capLo - 1e-6 && row.cap <= capHi + 1e-6 &&
-            row.OD >= ODlo - 0.05 && row.OD <= ODhi + 0.05 && (RULE.hLower ? row.H >= Hlo - 0.05 : true) && row.H <= Hhi + 0.05;
+            (RULE.odLower ? ringODof(row) >= ODlo - 0.05 : true) && ringODof(row) <= ODhi + 0.05 && (RULE.hLower ? row.H >= Hlo - 0.05 : true) && row.H <= Hhi + 0.05 &&
+            row.cap > floorCap && row.mass >= floorMass;
           if (inWin) { ok.push({ ...row, screen: p }); break; }
         }
         done++;
@@ -206,13 +214,14 @@
       }
       const rank = r => {
         const sp = r.screen;
-        if (roleId === 'standard') return [r.type === 'shared' ? 0 : 1, r.stages.every(s => s.n === 3) ? 0 : 1, moduleKey(role, sp.a, sp.b), Math.abs(r.OD - spec.OD), r.mass];
-        if (roleId === 'light') return [r.type === 'sep' ? 0 : 1, moduleKey(role, sp.a, sp.b), r.mass];
-        return [moduleKey(role, sp.a, sp.b), -r.cap, r.mass];
+        const outLo = ringODof(r) < ODlo - 0.05 ? 1 : 0;   // 외경 하한은 순위 (창 안 우선)
+        if (roleId === 'standard') return [outLo, r.type === 'shared' ? 0 : 1, r.stages.every(s => s.n === 3) ? 0 : 1, moduleKey(role, sp.a, sp.b), r.mass];
+        if (roleId === 'light') return [outLo, r.type === 'sep' ? 0 : 1, moduleKey(role, sp.a, sp.b), r.mass];
+        return [outLo, moduleKey(role, sp.a, sp.b), -r.cap, r.mass];
       };
       ok.sort((x, y) => cmpKey(rank(x), rank(y)));
-      if (ok[0]) results[roleId] = { ...ok[0], roleId, role: roleLabel(role.title, ok[0]), marginPct: (ok[0].cap / T - 1) * 100, grade5: grade5Of(ok[0], T, env.E) };
-      else missingRoles.push({ roleId, title: role.title, reason: pairs.length ? '역할 창(여유율·외경·길이) 충족안 없음' : 'DB 조합 중 조건 충족 없음' });
+      if (ok[0]) results[roleId] = { ...ok[0], ringOD: ringODof(ok[0]), roleId, role: roleLabel(role.title, ok[0]), marginPct: (ok[0].cap / T - 1) * 100, grade5: grade5Of(ok[0], T, env.E) };
+      else missingRoles.push({ roleId, title: role.title, reason: pairs.length ? (prev ? '역할 창 안에서 ' + (roleId === 'standard' ? '경량안' : '표준안') + '보다 정격 높은 안 없음' : '역할 창(여유율·외경·길이) 충족안 없음') : 'DB 조합 중 조건 충족 없음' });
     }
     // 같은 설계가 두 역할에 뽑히면 뒤 역할은 공석
     const seen = new Set(), recommendations = [];

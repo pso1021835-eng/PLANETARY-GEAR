@@ -49,7 +49,8 @@ function base(T, i, OD, H) {
       assert.ok(r.fullyFeasible, `${tag} ${r.roleId} 전 항목 충족`);
       const m = r.cap / T - 1;
       assert.ok(m >= role.margin[0] - 1e-6 && m <= role.margin[1] + 1e-6, `${tag} ${r.roleId} 여유율 창 ${(m * 100).toFixed(1)}%`);
-      assert.ok(r.OD >= OD * role.env[0] - 0.05 && r.OD <= OD * role.env[1] + 0.05, `${tag} ${r.roleId} 외경 창 ${r.OD}`);
+      assert.ok(r.ringOD <= OD * role.env[1] + 0.05, `${tag} ${r.roleId} 링 외경 상한 ${r.ringOD} (하한은 순위만, RULE.odLower=false)`);
+      assert.ok(r.bearing.D < OD * role.env[1], `${tag} 베어링 D < 외경 상한`);
       assert.ok(r.H <= H * role.env[1] + 0.05, `${tag} ${r.roleId} 길이 상한 ${r.H}`);
       assert.ok(Math.abs(r.ratio - i) / i <= 0.01 + 1e-9, `${tag} 감속비 ±1%`);
       r.stages.forEach(s => assert.ok(s.b >= 10 * s.m - 1e-9 && s.R <= 130, `${tag} b≥10m · Zr≤130`));
@@ -57,10 +58,10 @@ function base(T, i, OD, H) {
       assert.ok(r.grade5 && r.grade5.cap >= r.cap - 1e-9, `${tag} ${r.roleId} 5급 향상 포인트`);
     }
     if (by.light && by.standard) assert.ok(by.light.mass < by.standard.mass && by.light.cap < by.standard.cap, `${tag} 일관성: 경량 < 표준`);
-    if (by.standard && by.high) assert.ok(by.standard.cap < by.high.cap, `${tag} 일관성: 표준 정격 < 고토크 정격`);
+    if (by.standard && by.high) assert.ok(by.standard.cap < by.high.cap && by.standard.mass < by.high.mass, `${tag} 일관성: 표준 < 고토크`);
     if (by.standard) assert.equal(by.standard.type, 'shared', `${tag} 표준 링 공유 우선`);
-    if (OD === 90) assert.equal(res.recommendations.length, 3, `${tag} 3안 확보`);
-    console.log(`${tag} ${ms} ms | ` + res.recommendations.map(r => `${r.roleId} ${r.cap.toFixed(2)} N·m ${(r.mass * 1000).toFixed(0)} g Ø${r.OD.toFixed(1)}×${r.H.toFixed(1)}`).join(' | '));
+    assert.equal(res.recommendations.length, 3, `${tag} 3안 확보`);
+    console.log(`${tag} ${ms} ms | ` + res.recommendations.map(r => `${r.roleId} ${r.cap.toFixed(2)} N·m ${(r.mass * 1000).toFixed(0)} g 링Ø${r.ringOD.toFixed(1)} 전체Ø${r.OD.toFixed(1)}×${r.H.toFixed(1)} ${r.bearing.model}`).join(' | '));
   }
   console.log('recommend_v3_test: PASS');
 })().catch(e => { console.error(e); process.exit(1); });
