@@ -66,7 +66,20 @@
     return best;
   }
 
+  function sizeWidth1(a, need) {
+    const c1 = a.T0 / a.b0;
+    const bMin = RULE.bPerMod * a.m;
+    const b1 = Math.ceil(Math.max(need / c1, bMin) * 2) / 2;
+    if (b1 > RULE.bPerD1 * a.m * a.zs / Math.cos(a.beta * RAD) + 1e-9) return null;
+    return { b1, tot: b1, cap: b1 * c1 };
+  }
+
   function moduleKey(role, a, b) {
+    if (!b) {
+      if (role.module === 'same') return 0;
+      if (role.module === 'small') return a.m;
+      return -a.m * 10 + a.m;
+    }
     const sum = a.m + b.m;
     if (role.module === 'same') return a.m === b.m ? 0 : 1;
     if (role.module === 'small') return sum;
@@ -75,15 +88,19 @@
   }
 
   function screenKey(roleId, role, p) {
-    const shared = p.type === 'shared';
-    if (roleId === 'standard') return [shared ? 0 : 1, (p.a.n === 3 && p.b.n === 3) ? 0 : 1, moduleKey(role, p.a, p.b), p.shift, p.vol];
-    if (roleId === 'light') return [shared ? 1 : 0, moduleKey(role, p.a, p.b), p.shift, p.vol];
+    const isOne = p.type === 'one', shared = p.type === 'shared';
+    if (roleId === 'standard') return [isOne || shared ? 0 : 1, (p.b ? p.a.n === 3 && p.b.n === 3 : p.a.n === 3) ? 0 : 1, moduleKey(role, p.a, p.b), p.shift, p.vol];
+    if (roleId === 'light') return [isOne || !shared ? 0 : 1, moduleKey(role, p.a, p.b), p.shift, p.vol];
     return [moduleKey(role, p.a, p.b), p.shift, -p.cap, p.vol];     // 1차 거르기는 2단 큰 모듈 순 (최종 순위는 무게 대비 토크)
   }
   const cmpKey = (x, y) => { for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return x[k] < y[k] ? -1 : 1; return 0; };
 
-  // 보정 후에도 치폭 배분 ±10%p · b ≤ d(썬) 유지 (b ≥ 10m 클램프로 이탈 방지, R-D010B-2)
+  // 보정 후에도 치폭 배분 ±10%p · b ≤ d(썬) 유지 (b ≥ 10m 클램프로 이탈 방지, R-D010B-2). 1단은 배분 규칙 해당 없음.
   function widthRuleOK(row, p, role) {
+    if (!p.b) {
+      const b1 = row.bs[0];
+      return b1 >= RULE.bPerMod * p.a.m - 1e-9 && b1 <= RULE.bPerD1 * p.a.m * p.a.zs / Math.cos(p.a.beta * RAD) + 1e-9;
+    }
     const [b1, b2] = row.bs, w = b1 / (b1 + b2);
     if (Math.abs(w - role.split) > RULE.splitTol + 1e-9) return false;
     return [p.a, p.b].every((r, k) => row.bs[k] <= RULE.bPerD1 * r.m * r.zs / Math.cos(r.beta * RAD) + 1e-9);
@@ -104,6 +121,16 @@
     const byI = new Map();
     for (const r of s2) { if (!byI.has(r.i)) byI.set(r.i, []); byI.get(r.i).push(r); }
     const out = [];
+    // 1단 후보: 목표 감속비가 DB 단비(3~10, 0.5)로 ±1% 가능하면 1단 조합도 생성 (링 공유/분리 해당 없음, 2단과 동일 순위 경쟁)
+    for (const a of s1) {
+      if (Math.abs(a.i - spec.ratio) / spec.ratio > RULE.ratioTol + 1e-9) continue;
+      if (minBore + 1.2 > ringDaOf(a) - 0.6) continue;
+      const w = sizeWidth1(a, need);
+      if (!w || w.cap > capMax * 1.08) continue;
+      const Lest = (w.tot + RULE.bPerMod * a.m) * RULE.hScreen;
+      if (Lest > Hmax) continue;
+      out.push({ a, b: null, type: 'one', w, cap: w.cap, vol: a.OD ** 2 * w.tot, shift: Number(a.shift), Lest, iTot: a.i });
+    }
     for (const a of s1) {
       for (const [i2, list] of byI) {
         const iTot = a.i * i2;
@@ -133,7 +160,9 @@
     // 같은 잇수 조합 중복 제거
     const seen = new Set(), uniq = [];
     for (const p of out) {
-      const k = [p.a.m, p.a.zs, p.a.zp, p.a.zr, p.a.n, p.b.m, p.b.zs, p.b.zp, p.b.zr, p.b.n, p.a.beta, p.type].join('/');
+      const k = p.b
+        ? [p.a.m, p.a.zs, p.a.zp, p.a.zr, p.a.n, p.b.m, p.b.zs, p.b.zp, p.b.zr, p.b.n, p.a.beta, p.type].join('/')
+        : ['1', p.a.m, p.a.zs, p.a.zp, p.a.zr, p.a.n, p.a.beta].join('/');
       if (seen.has(k)) continue;
       seen.add(k); uniq.push(p);
       if (uniq.length >= keep) break;
@@ -203,31 +232,33 @@
       const bump = k => { evalFails[k] = (evalFails[k] || 0) + 1; };
       for (const p of pairs) {
         if (opt.signal?.aborted) throw opt.signal.reason || new Error('취소');
-        const ringOD = Math.max(p.a.OD, p.b.OD);
-        // 출력 캐리어 보스(=베어링 내경)+1.2는 캐리어 몸통 안 → 몸통은 2단 링 이끝원 안 (캐리어가 링과 겹치거나 유성 창이 뚫리는 형상 오류 방지)
-        const ringDa2 = ringDaOf(p.b);
-        const brgFit = brgAll.filter(x => x.b.d + 1.2 <= ringDa2 - 0.6);
+        const outRow = p.b || p.a;
+        const ringOD = p.b ? Math.max(p.a.OD, p.b.OD) : p.a.OD;
+        // 출력 캐리어 보스(=베어링 내경)+1.2는 캐리어 몸통 안 → 몸통은 출력단 링 이끝원 안 (캐리어가 링과 겹치거나 유성 창이 뚫리는 형상 오류 방지)
+        const ringDaOut = ringDaOf(outRow);
+        const brgFit = brgAll.filter(x => x.b.d + 1.2 <= ringDaOut - 0.6);
         const brgs = bearingOrder(roleId, brgFit, ringOD, V2, ODlo, ODhi, spec.OD).slice(0, RULE.bearingTries);
         for (const bE of brgs) {
+          const stageRows = p.b ? [p.a, p.b] : [p.a];
           const cand = {
             beta: p.a.beta, type: p.type, bearing: bE.b, lim: bE.lim,
-            stages: [p.a, p.b].map(r => ({ m: r.m, s: r.zs, p: r.zp, R: r.zr, n: r.n, ratio: r.i, profile: { xs: r.xs, xp: r.xp, xr: r.xr } })),
+            stages: stageRows.map(r => ({ m: r.m, s: r.zs, p: r.zp, R: r.zr, n: r.n, ratio: r.i, profile: { xs: r.xs, xp: r.xp, xr: r.xr } })),
           };
-          let bs = [p.w.b1, p.w.b2], row = null;
+          let bs = p.b ? [p.w.b1, p.w.b2] : [p.w.b1], row = null;
           const espec = { ratio: spec.ratio, OD: ODhi, H: Hhi, hollow: spec.hollow };
           for (let it = 0; it < RULE.sizeIters; it++) {
             const D = V2.buildDesign(baseDesign, espec, cand, bs, { grade: V2.RULE.grade }, env.E);
             row = V2.evaluateDesign(D, espec, cand, bs, { grade: V2.RULE.grade }, env);
             tried[roleId].evaluated++;
             if (!row.ok || !Number.isFinite(row.cap) || row.cap <= 0) break;
-            // 2단 두께 판단: 정격 미달/과설계면 치폭을 비율대로 보정 (b ≥ 10m 유지)
+            // 두께 판단: 정격 미달/과설계면 치폭을 비율대로 보정 (b ≥ 10m 유지)
             const loEff = Math.max(capLo, floorCap);               // 이전 역할보다 정격이 높아야 함 (R-D010B-2)
             const target = Math.max(T * (1 + (role.margin[0] + role.margin[1]) / 2), Math.min(capHi, loEff * 1.03));
             if (row.cap >= loEff && row.cap <= capHi) break;
             if (row.cap < 0.5 * capLo) break;                     // 치폭 보정으로 회복 불가 (하중 쏠림 등)
             const f = Math.min(1.5, Math.max(0.67, target / row.cap));
-            const nb = [Math.max(RULE.bPerMod * p.a.m, Math.round(bs[0] * f * 2) / 2), Math.max(RULE.bPerMod * p.b.m, Math.round(bs[1] * f * 2) / 2)];
-            if (nb[0] === bs[0] && nb[1] === bs[1]) break;
+            const nb = stageRows.map((r, k) => Math.max(RULE.bPerMod * r.m, Math.round(bs[k] * f * 2) / 2));
+            if (nb.every((v, k) => v === bs[k])) break;
             bs = nb;
           }
           if (!row?.ok) continue;
@@ -250,10 +281,10 @@
         if (ok.length >= (opt.exhaustive ? 12 : keepOk)) break;
       }
       const rank = r => {
-        const sp = r.screen;
+        const sp = r.screen, isOne = r.type === 'one';
         const outLo = ringODof(r) < ODlo - 0.05 ? 1 : 0;   // 외경 하한은 순위 (창 안 우선)
-        if (roleId === 'standard') return [outLo, r.type === 'shared' ? 0 : 1, r.stages.every(s => s.n === 3) ? 0 : 1, moduleKey(role, sp.a, sp.b), r.mass];
-        if (roleId === 'light') return [outLo, r.type === 'sep' ? 0 : 1, moduleKey(role, sp.a, sp.b), r.mass];
+        if (roleId === 'standard') return [outLo, isOne || r.type === 'shared' ? 0 : 1, r.stages.every(s => s.n === 3) ? 0 : 1, moduleKey(role, sp.a, sp.b), r.mass];
+        if (roleId === 'light') return [outLo, isOne || r.type === 'sep' ? 0 : 1, moduleKey(role, sp.a, sp.b), r.mass];
         return [outLo, -Math.round(r.cap / r.mass * 10) / 10, moduleKey(role, sp.a, sp.b), r.mass];   // 사용자 2-B: 고토크도 무게 대비 토크 우선, 모듈은 그다음
       };
       ok.sort((x, y) => cmpKey(rank(x), rank(y)));
@@ -261,10 +292,12 @@
       ok.funnel = pairs.funnel;
       ok.evalFails = evalFails;
       diag[roleId] = { funnel: pairs.funnel, evalFails, ok: ok.length };
+      ok.noBrg = !brgAll.length;
       return ok;
     }
     const finalize = (roleId, r) => ({ ...r, ringOD: ringODof(r), roleId, role: roleLabel(ROLES[roleId].title, r), marginPct: (r.cap / T - 1) * 100, grade5: grade5Of(r, T, env.E) });
     const miss = (roleId, reason) => missingRoles.push({ roleId, title: ROLES[roleId].title, reason });
+    const noBrgMsg = '외경 상한 내 외력·수명 충족 출력 베어링 없음';
 
     // 3안 일관성(사용자 D010): 경량 < 표준 < 고토크 (정격·질량), 경량은 표준보다 RULE.lightMassGap(20%) 이상 가벼움
     const lights = await searchRole('light', -Infinity, -Infinity, 6);
@@ -280,17 +313,17 @@
       if (pair) { results.light = finalize('light', pair[0]); results.standard = finalize('standard', pair[1]); }
       else {
         results.light = finalize('light', lights[0]);
-        miss('standard', stds.length ? '경량안보다 20% 이상 무겁고 정격 높은 표준안 없음' : '역할 창 안에서 경량안보다 정격 높은 안 없음');
+        miss('standard', stds.noBrg ? noBrgMsg : stds.length ? '경량안보다 20% 이상 무겁고 정격 높은 표준안 없음' : '역할 창 안에서 경량안보다 정격 높은 안 없음');
       }
     } else {
-      miss('light', '역할 창(여유율 0~5%·외경·길이) 충족안 없음');
+      miss('light', lights.noBrg ? noBrgMsg : '역할 창(여유율 0~5%·외경·길이) 충족안 없음');
       const stds = await searchRole('standard', -Infinity, -Infinity, 4);
-      if (stds[0]) results.standard = finalize('standard', stds[0]); else miss('standard', '역할 창 충족안 없음');
+      if (stds[0]) results.standard = finalize('standard', stds[0]); else miss('standard', stds.noBrg ? noBrgMsg : '역할 창 충족안 없음');
     }
     const prev = results.standard || results.light;
     const highs = await searchRole('high', prev ? prev.cap + 1e-3 : -Infinity, prev ? prev.mass - 1e-12 : -Infinity, 8);
     if (highs[0]) results.high = finalize('high', highs[0]);
-    else miss('high', prev ? '역할 창 안에서 ' + (results.standard ? '표준안' : '경량안') + '보다 정격 높은 안 없음' : '역할 창 충족안 없음');
+    else miss('high', highs.noBrg ? noBrgMsg : prev ? '역할 창 안에서 ' + (results.standard ? '표준안' : '경량안') + '보다 정격 높은 안 없음' : '역할 창 충족안 없음');
 
     // 같은 설계가 두 역할에 뽑히면 뒤 역할은 공석
     const seen = new Set(), recommendations = [];
