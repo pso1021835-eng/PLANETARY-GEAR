@@ -56,7 +56,7 @@ function base(T, i, OD, H) {
       const role = V3.ROLES[r.roleId];
       assert.ok(r.fullyFeasible, `${tag} ${r.roleId} 전 항목 충족`);
       const m = r.cap / T - 1;
-      assert.ok(m >= role.margin[0] - 1e-6 && m <= role.margin[1] + 1e-6, `${tag} ${r.roleId} 여유율 창 ${(m * 100).toFixed(1)}%`);
+      assert.ok(m >= role.margin[0] - 1e-6 && (r.overMargin || m <= role.margin[1] + 1e-6) && r.overMargin === (m > role.margin[1] + 1e-6), `${tag} ${r.roleId} 여유율 창 ${(m * 100).toFixed(1)}%`);
       assert.ok(r.ringOD <= OD * role.env[1] + 0.05, `${tag} ${r.roleId} 링 외경 상한 ${r.ringOD} (하한은 순위만, RULE.odLower=false)`);
       assert.ok(r.bearing.D < OD * role.env[1], `${tag} 베어링 D < 외경 상한`);
       assert.ok(r.H <= H * role.env[1] + 0.05, `${tag} ${r.roleId} 길이 상한 ${r.H}`);

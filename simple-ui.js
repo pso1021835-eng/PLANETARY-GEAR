@@ -110,14 +110,19 @@
       const brgModel = r.bearing?.model || r.D?.outBearing?.name || '—';
       const supplyTag = r.supplyLabel || (r.supplyTier >= 1 && r.supplyTier <= 5 ? `베어링 ${r.supplyTier}순위` : '목록 외');
       const shiftTag = r.shiftApplied ? ' · 전위 적용' : '';
+      // 사용자 3A: 목표 외경·길이 대비 % (외경 = 링 림 외경), 여유율 상한 초과 표시 (1A)
+      const odRef = r.ringOD ?? r.OD, pctOf = (v, ref) => ref > 0 ? Math.round((v / ref - 1) * 100) : 0;
+      const dOD = pctOf(odRef, +inp.OD), dH = pctOf(r.H, +inp.H), sgn = v => (v > 0 ? '+' : '') + v + '%';
+      const envTag = `목표 대비 외경 ${sgn(dOD)} · 길이 ${sgn(dH)}`;
+      const overTag = r.overMargin ? ` (역할 범위 +${(r.marginWindowPct ?? 0).toFixed(0)}% 초과 — 범위 안 안 없음)` : '';
       return `<article class="sp-opt ${i === S.pick ? 'sel' : ''}" data-sp-pick="${i}" tabindex="0" role="button" aria-pressed="${i === S.pick}">
         <div class="sp-opt-top"><span class="sp-role">${esc(roleOf(r, i))}</span><span class="sp-light ${cls}"><i></i>${esc(lbl)}</span></div>
         <div class="sp-big">${cap.toFixed(1)} <small>N·m (허용 정격)</small></div>
         <div class="sp-meta">
-          <div>여유율 (요구 ${reqT.toFixed(1)} 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
+          <div>여유율 (요구 ${reqT.toFixed(1)} 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %${overTag ? `<small class="warn" data-sp-card-over="${i}">${esc(overTag)}</small>` : ''}</b></div>
           <div>베어링 · 정격/비상 fs<b data-sp-card-fs="${i}">${esc(brgModel)} (${esc(supplyTag)}) · fs ${fmtFs(fs)} / ${fmtFs(fsE)}</b></div>
           <div>피크 · 비상 (×2 / ×3)<b data-sp-card-req="${i}">${peakT.toFixed(0)} · ${emergT.toFixed(0)} N·m</b></div>
-          <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}${shiftTag}</b></div>
+          <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${odRef.toFixed(0)}×${r.H.toFixed(0)} <small data-sp-card-env="${i}">(${esc(envTag)})</small> · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}${shiftTag}</b></div>
         </div>
       </article>`;
     }).join('') + S.missingRoles.map(({ roleId, title }) =>
@@ -161,8 +166,8 @@
         <div class="sp-in-row">
           <label class="f">요구 정격 토크 (N·m)<input id="spT" type="number" step="any" min="0.5" value="${esc(inp.Trated)}"></label>
           <label class="f">목표 감속비<input id="spR" type="number" step="any" min="2" value="${esc(inp.ratio)}"></label>
-          <label class="f">최대 외경 (mm)<input id="spD" type="number" step="any" min="20" value="${esc(inp.OD)}"></label>
-          <label class="f">최대 길이 (mm)<input id="spL" type="number" step="any" min="15" value="${esc(inp.H)}"></label>
+          <label class="f">목표 외경 (mm)<input id="spD" title="링기어 림 외경 기준. 역할별 상한: 경량 100% · 표준 105% · 고토크 125%" type="number" step="any" min="20" value="${esc(inp.OD)}"></label>
+          <label class="f">목표 길이 (mm)<input id="spL" title="역할별 상한: 경량 100% · 표준 105% · 고토크 125%" type="number" step="any" min="15" value="${esc(inp.H)}"></label>
           <label class="f">중공 지름 (mm)<input id="spH" type="number" step="any" min="0" value="${esc(inp.hollow)}" placeholder="빈칸=자동 · 0=중실"></label>
           <div class="sp-btn-col">
             <button class="btn primary" id="spGo" type="button" ${S.busy ? 'disabled' : ''}>${S.busy ? '계산 중…' : '추천 제원 찾기'}</button>

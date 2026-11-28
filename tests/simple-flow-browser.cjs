@@ -94,7 +94,14 @@ async function checkGearSpecs(page, count, sharing) {
     const ringODs = await page.evaluate(() => window.PGDSimpleUI.state().recs.map(r => r.ringOD));
     assert.ok(ringODs[0] <= 94.55 && ringODs[1] <= 90.05 && ringODs[2] <= 112.55, 'D010 역할 링 외경 상한 ' + JSON.stringify(ringODs));
     assert.ok(standard.masses[1] < standard.masses[0] && standard.masses[0] < standard.masses[2], '3안 일관성: 질량 경량 < 표준 < 고토크');
-    [[0, 0.15], [0, 0.05], [0, 0.30]].forEach(([lo, hi], k) => assert.ok(inside(standard.caps[k] / 20 - 1, lo, hi), 'D010 역할 여유율 창 ' + JSON.stringify(standard.caps)));
+    // 사용자 1A: 여유율 상한은 우선 순위 — 넘으면 카드에 '범위 초과' 표시가 있어야 함
+    const overs = await page.evaluate(() => window.PGDSimpleUI.state().recs.map(r => !!r.overMargin));
+    for (const [k, [lo, hi]] of [[0, 0.15], [0, 0.05], [0, 0.30]].entries()) {
+      const mm = standard.caps[k] / 20 - 1;
+      assert.ok(mm >= lo - 1e-6 && (overs[k] || mm <= hi + 1e-6), 'D010 역할 여유율 ' + JSON.stringify(standard.caps));
+      assert.equal(await page.locator(`[data-sp-card-over="${k}"]`).count(), overs[k] ? 1 : 0, '여유율 범위 초과 표시');
+    }
+    assert.match(await page.locator('[data-sp-card-env="0"]').textContent(), /목표 대비 외경 [+-]?\d+% · 길이 [+-]?\d+%/, '목표 대비 % 표시 (사용자 3A)');
     assert.ok(standard.caps[1] < standard.caps[0] && standard.caps[0] < standard.caps[2], '3안 일관성: 정격 경량 < 표준 < 고토크');
     assert.ok(standard.grades.every(g => g === 6), `자동제원계산 기본 ISO 6급: ${JSON.stringify(standard.grades)}`);
     assert.ok(standard.masses.every(m => standard.masses[1] <= m), 'T30 B1: 경량안 최소 질량');
