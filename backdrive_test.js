@@ -18,7 +18,7 @@ for (const make of [E.defaultDesign, E.templateDesign]) {
   const b = E.backdrive(D, { ctx: R.ctx });
   assert.deepEqual(b.errors, []);
   assert.equal(b.automatic, true);
-  near(b.torque, Math.min(b.limitBearing, b.limitTooth));
+  near(b.torque, Math.min(b.limitEmerg, b.limitTooth));
   assert.equal(b.stages.length, D.config.stages);
   assert.deepEqual(b.stages.map(s => s.stage), Array.from({ length: D.config.stages }, (_, i) => D.config.stages - i));
   assert.ok(b.etaMesh > 0 && b.etaMesh <= 1);

@@ -39,11 +39,14 @@ async function main() {
     const stBad = V2.bearingStiffness(iko, {});
     assert.equal(stBad.status, 'unconverged');
 
-    const limIko = V2.evaluateBearingLimits(iko, { Trated: 50, Tpeak: 100, Temerg: 150, rpm: 2000, lifeH: 5000, ratio: 16, s0: 1.0, ext: { Fr: 0, Fa: 0, M: 0 } });
-    const limThk = V2.evaluateBearingLimits(thk, { Trated: 50, Tpeak: 100, Temerg: 150, rpm: 2000, lifeH: 5000, ratio: 16, s0: 1.0, ext: { Fr: 0, Fa: 0, M: 0 } });
-    assert.ok(Math.abs(limIko.T_lim - iko.C0 * ((iko.d + iko.D) / 2) / 2000) < 1e-6);
-    assert.ok(Math.abs(limIko.T_rated - limIko.T_lim / 3) < 1e-9);
-    assert.ok(Math.abs(limIko.T_peak - 2 * limIko.T_rated) < 1e-9);
+    const limIko = V2.evaluateBearingLimits(iko, { Trated: 50, rpm: 2000, lifeH: 5000, ratio: 16, ext: { Fr: 80, Fa: 30, M: 10 } });
+    const limThk = V2.evaluateBearingLimits(thk, { Trated: 50, rpm: 2000, lifeH: 5000, ratio: 16, ext: { Fr: 80, Fa: 30, M: 10 } });
+    assert.ok(Math.abs(limIko.M0 - iko.C0 * ((iko.d + iko.D) / 2) / 2000) < 1e-6);
+    assert.equal(limIko.T_rated, 50, '토크 기준 B: 정격 = 의뢰');
+    assert.equal(limIko.T_peak, 125, '토크 기준 B: 피크 = 2.5×');
+    assert.equal(limIko.T_emerg, 250, '토크 기준 B: 비상 = 5×');
+    assert.equal(limIko.s0Req, 3, '토크 기준 B: 출력 베어링 외력 fs ≥ 3 기본');
+    assert.ok(limIko.s0Ext > 3 && limIko.extOk, '외력 fs≥3 + L10 충족');
     assert.match(limIko.formulaSource, /IKO/);
     assert.match(limThk.formulaSource, /THK 515-1E/);
 
@@ -132,16 +135,14 @@ async function main() {
     assert.ok(strictRes.coverage.failReasons.some(s => /정수비/.test(s)), 'GC-01 엄격 모드 정수비 불가 사유 명시');
     assert.ok(strictRes.coverage.relaxations.some(s => /±1%/.test(s)), 'GC-01 완화안 제시');
 
-    // Q3-A 사용자 완화 선택 시 (단별 정수비 해제 + ±1%)
+    // Q3-A 사용자 완화 선택 시 (단별 정수비 해제 + ±1%) — 토크 기준 B에서 최소 충족 베어링 우선
     const relaxRes = await V2.run(base1, { ratio: 22.5, OD: 76, H: 40, mods: [0.5, 0.6, 0.7, 0.8], betas: [0, 12], relaxInteger: true, ratioTolPct: 1, modes: { shared: true, sep: true } }, ENV);
     assert.ok(relaxRes.recommendations.length > 0, 'GC-01 완화 모드 후보 도출');
     assert.ok(relaxRes.recommendations.every(r => Math.abs(r.ratio - 22.5) / 22.5 <= 0.01 + 1e-6), 'GC-01 완화 ±1% 범위 준수');
     const byModel = new Map(relaxRes.bearingsUsed.map(entry => [entry.bearing.model, entry]));
-    assert.ok(relaxRes.recommendations.some(row =>
-      row.bearing.maker + ' ' + row.bearing.model !== relaxRes.bearingCandidates[0].name),
-    '탐색 1순위와 다른 베어링을 쓴 추천안 포함');
     assert.deepEqual([...byModel.keys()], [...new Set(relaxRes.recommendations.map(r => r.bearing.model))]);
     assert.equal(relaxRes.bearing.model, relaxRes.recommendations[0].bearing.model);
+    assert.ok(relaxRes.recommendations[0].bearingLimits.extOk, '최소 충족 베어링 외력 fs≥3 + L10 충족');
     for (const row of relaxRes.recommendations) {
       const entry = byModel.get(row.bearing.model);
       assert.deepEqual(row.bearingLimits, entry.bearingLimits);
@@ -251,23 +252,24 @@ async function main() {
     console.log(`8) AbortSignal cancel (${cancelDelay.toFixed(1)}ms < 50ms) & clean re-run: PASS`);
   }
 
-  // 9) R-T8 Q2-A 차단 결함 회귀 + noRegression(동수 교체·pass→input 금지) + THK Km 선도 판독 + 무부하/무한수명 실출력 구분
+  // 9) T22 토크 기준 B (정격=의뢰, 피크×2.5, 비상×5, 외력 fs≥3 차단) + noRegression + THK Km + 무부하 실출력 구분
   {
-    // Q2-A 차단: CRBT205A(M0=1290*25.5/2000=16.45) 또는 CRBT305A(M0=1970*35.5/2000=34.97, T_peak=23.31)로
-    // 요구 피크 31 / 비상 37 N·m 입력 시 베어링 대용한계 미달 → 절대 fullyFeasible=true 반환 금지!
+    // 외력 과다(M=30 N·m → CRBT305A P0=1690 N, fs=C0/P0=1.17 < 3) 시 출력 베어링 fs 미달 → fullyFeasible=false 필수
     const baseQ2 = makeBase({
-      Trated: 8, Tpeak: 31, Temerg: 37, rpm: 1500, lifeH: 5000, ratio: 4, Dmax: 45, Lmax: 30,
-      ext: { Fr: 0, Fa: 0, M: 0 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
+      Trated: 8, Tpeak: 20, Temerg: 40, rpm: 1500, lifeH: 5000, ratio: 4, Dmax: 45, Lmax: 30, s0: 3,
+      ext: { Fr: 100, Fa: 50, M: 30 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
     }, 1, false);
     const resQ2 = await V2.run(baseQ2, { ratio: 4, OD: 45, H: 30, bearing: 'IKO CRBT305A', lockBearing: true, betas: [0, 12], modes: { one: true, shared: false, sep: false } }, ENV);
-    assert.equal(resQ2.coverage.foundCount, 0, 'Q2-A 베어링 대용 피크/비상 미달 시 foundCount=0 필수');
+    assert.equal(resQ2.coverage.foundCount, 0, '외력 fs<3 미달 시 foundCount=0 필수');
     assert.ok(resQ2.recommendations.length >= 3, '미달 추천안은 비교용으로 3안 이상 제공');
     assert.equal(resQ2.modTierUsed, 3, '미달안 3개를 확보해도 충족 3안 전에는 모듈 탐색을 끝내지 않는다');
-    assert.ok(resQ2.recommendations.every(r => !r.fullyFeasible && r.failKeys.has('brg:T_peak') && r.failKeys.has('brg:T_emerg')), 'brg:T_peak/T_emerg 미달 기록 필수');
+    assert.ok(resQ2.recommendations.every(r => !r.fullyFeasible && r.failKeys.has('brg:fs')), '외력 fs<3 미달(brg:fs) 기록 필수');
     for (const r of resQ2.recommendations) {
-      assert.equal(r.D.req.Temerg, r.D.req.Tpeak, '일반 듀티의 최대 지정 하중은 피크');
-      assert.ok(!r.fails.some(f => /^verdict:비상/.test(f.key)), '한계에서 치면을 포함하는 엔진 집계는 필수 제외');
-      assert.equal(r.failKeys.has('gear:root-at-bearing-limit'), r.rootAtLimit.SF < 1, '한계에서 치근 SF만 필수');
+      assert.equal(r.D.req.Trated, 8, '정격 = 의뢰값 유지');
+      assert.equal(r.D.req.Tpeak, 20, '피크 = 2.5× 유지');
+      assert.equal(r.D.req.Temerg, 40, '비상 = 5× 유지');
+      assert.ok(!r.fails.some(f => /^verdict:비상/.test(f.key)), '비상에서 치면을 포함하는 엔진 집계는 필수 제외');
+      assert.equal(r.failKeys.has('gear:root-at-emerg'), r.rootAtLimit.SF < 1, '비상에서 치근 SF만 필수');
       if (!r.R.peakCheck.ok) assert.ok(r.fails.some(f => /^verdict:피크/.test(f.key)), '피크 기어 판정 유지');
     }
     const tooth = resQ2.recommendations[0];
@@ -275,9 +277,14 @@ async function main() {
     assert.ok(V2.gearRootAtLimit(tooth.R.ctx, tooth.rootCapacity * 0.999, E).ok, '치 파손 한계 미만');
     assert.ok(!V2.gearRootAtLimit(tooth.R.ctx, tooth.rootCapacity * 1.001, E).ok, '치 파손 한계 초과');
     const contactFails = { evaluate: () => ({ rows: [{ SF: 1, SH: 0.8 }] }) };
-    assert.ok(V2.gearRootAtLimit(null, 106.1, contactFails).ok, 'SF=1 충족 시 M0에서의 SH 미달은 참고');
+    assert.ok(V2.gearRootAtLimit(null, 106.1, contactFails).ok, 'SF=1 충족 시 비상에서의 SH 미달은 참고');
     // 무부하 외력(ext=0) 시 ob_s0는 'unloaded'로 직렬화 확인
-    const obEv = resQ2.recommendations[0]?.evidence?.find(e => e.id === 'ob_s0');
+    const baseZeroExt = makeBase({
+      Trated: 8, rpm: 1500, lifeH: 5000, ratio: 4, Dmax: 45, Lmax: 30,
+      ext: { Fr: 0, Fa: 0, M: 0 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
+    }, 1, false);
+    const resZero = await V2.run(baseZeroExt, { ratio: 4, OD: 45, H: 30, bearing: 'IKO CRBT305A', lockBearing: true, betas: [0, 12], modes: { one: true, shared: false, sep: false } }, ENV);
+    const obEv = resZero.recommendations[0]?.evidence?.find(e => e.id === 'ob_s0');
     assert.deepEqual(obEv?.calc, { status: 'unloaded', value: null }, '무부하 출력 베어링 s0는 unloaded 직렬화');
 
     // noRegression 단위 검증: 동수 다른 항목 교체 금지 + pass→input 악화 금지
@@ -309,25 +316,25 @@ async function main() {
       { tier: 3, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0] },
     ], '모듈 3단계 누적 파티션 일치');
 
-    // Q2-A 최소 베어링 우선 + T18 모듈 우선순위:
-    // 의뢰 20 / i=16 / Ø90 / H55 → 3안 모두 최소 충족 베어링(CRBT505A급, T_lim≤100 N·m, 과설계 CRBS508 미선택)
+    // T22 토크 기준 B (정격=의뢰, 피크×2.5, 비상×5, 외력 fs≥3 최소 베어링) + T18 모듈 우선순위:
+    // 의뢰 20 / i=16 / Ø90 / H55 → 3안 모두 최소 충족 베어링(CRBT505A, fs≥3, 과설계 CRBS508 미선택)
     const baseT1 = makeBase({
-      Trated: 20, Tpeak: 40, Temerg: 40, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
+      Trated: 20, Tpeak: 50, Temerg: 100, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
       ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
     }, 2, false);
     const rT1 = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
     assert.equal(rT1.status, 'ok', '최소 베어링 우선 탐색 충족');
-    assert.ok(rT1.recommendations.slice(0, 3).every(r => r.bearing.model === 'CRBT505A' && r.bearingLimits.T_lim <= 100),
-      `Q2-A 회귀: 의뢰20/i16/Ø90/55 상위 3안 모두 최소 충족 베어링 CRBT505A급 필수 (${rT1.recommendations.slice(0, 3).map(r => r.bearing.model).join(', ')})`);
-    assert.equal(rT1.recommendations[0].modTier, 1, '표준 균형안은 최소 베어링 내 모듈 1순위 우선');
-    assert.ok(rT1.recommendations[0].evidence.some(e => e.id === 'mod_tier' && /모듈 1순위/.test(e.calc)), '근거에 모듈 우선순위 표기');
+    assert.ok(rT1.recommendations.slice(0, 3).every(r => r.bearing.model === 'CRBT505A' && r.bearingLimits.s0Ext >= 3),
+      `T22 회귀: 의뢰20/i16/Ø90/55 상위 3안 모두 최소 충족 베어링 CRBT505A(fs≥3) 필수 (${rT1.recommendations.slice(0, 3).map(r => r.bearing.model).join(', ')})`);
+    assert.ok(rT1.recommendations[0].evidence.some(e => e.id === 'mod_tier' && /모듈 [123]순위/.test(e.calc)), '근거에 모듈 우선순위 표기');
+    assert.ok(rT1.recommendations[0].evidence.some(e => e.id === 'brg_M0_check'), '근거에 베어링 M0 점검 표시');
     const rT1b = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [1.0, 0.7, 0.8, 0.5, 0.6, 0.4], betas: [12, 0] }, ENV);
     assert.equal(JSON.stringify(V2.toDeterministicSnapshot(rT1b)), JSON.stringify(V2.toDeterministicSnapshot(rT1)), '모듈 입력 순서 무관 결정성 유지');
 
-    // 최소 베어링 1순위 {0.4, 0.6}만으로 ≥3안 충족 시 2·3순위 미확장 (CRBS508 기준 정격 45 N·m)
+    // 최소 베어링 1순위 {0.4, 0.6}만으로 ≥3안 충족 시 2·3순위 미확장 (외력 M=25 → CRBS508이 최소 충족 베어링)
     const baseT1Only = makeBase({
-      Trated: 45, Tpeak: 90, Temerg: 90, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
-      ext: { Fr: 80, Fa: 30, M: 10 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
+      Trated: 25, Tpeak: 62.5, Temerg: 125, rpm: 2000, lifeH: 5000, ratio: 16, Dmax: 90, Lmax: 55,
+      ext: { Fr: 100, Fa: 40, M: 25 }, duty: [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }],
     }, 2, false);
     const rT1Only = await V2.run(baseT1Only, { ratio: 16, OD: 90, H: 55, mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], betas: [0, 12] }, ENV);
     assert.equal(rT1Only.status, 'ok');
@@ -341,10 +348,10 @@ async function main() {
     assert.ok(rT2.recommendations.slice(0, 3).every(r => r.modTier === 2 && r.modTierLabel === '모듈 2순위'), '상위 3안 모두 모듈 2순위');
 
     // 1·2순위 제외([0.7, 1.0]) → 3순위 탐색 및 표기 확인
-    const rT3 = await V2.run(baseT1, { ratio: 16, OD: 90, H: 55, mods: [0.7, 1.0], betas: [0, 12] }, ENV);
+    const rT3 = await V2.run(baseT1Only, { ratio: 16, OD: 90, H: 55, mods: [0.7, 1.0], betas: [0, 12] }, ENV);
     assert.equal(rT3.modTierUsed, 3, '3순위 도달 확인');
     assert.ok(rT3.recommendations.length > 0 && rT3.recommendations.every(r => r.modTier === 3 && r.modTierLabel === '모듈 3순위'), '3순위 표기 일치');
-    console.log('10) Q2-A min-bearing-first + T18 module priority tiers (1:{0.4,0.6} -> 2:{0.5,0.8} -> 3:{0.7,1.0}, determinism): PASS');
+    console.log('10) T22 Torque Criterion B + min-bearing-first + T18 module priority tiers: PASS');
   }
 
   console.log('recommend_v2_test: ALL 10 SUITES PASSED');

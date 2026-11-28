@@ -175,48 +175,47 @@
     };
   }
 
-  // ---- Stage 1-B: 베어링 한계토크·외력 안전율 산출 (단계 3–6 · Q1-A, Q2-A)
+  // ---- Stage 1-B: 토크 기준 B (정격=의뢰, 피크=2.5×, 비상=5×) + 출력 베어링 외력 안전율(fs≥3, L10) + M0 점검
   function evaluateBearingLimits(b, req) {
     const dp = dpOf(b);
-    const s0Req = req.s0 > 0 ? req.s0 : RULE.s0Default;
-    // Q1-A: IKO 정등가식 역산 기울임 모멘트 M0를 감속기 한계토크 대용 지표(근사 정책)로 사용
-    const M0 = b.C0 * dp / (2000 * s0Req);
+    const s0Req = Math.max(3, req.s0 > 0 ? req.s0 : 3); // 토크 기준 B: 공칭 관절 외력 정적 안전율 fs = C0/P0 ≥ 3 기본
+    // M0: 카탈로그 정정격 역산 기울임 모멘트 (참고·점검 표시 전용, 토크 상한 강제 안 함)
+    const M0 = b.C0 * dp / 2000;
+    const reqTr = req.Trated > 0 ? req.Trated : 0;
+    const reqTp = req.Tpeak > 0 ? req.Tpeak : reqTr * 2.5;
+    const reqTe = req.Temerg > 0 ? req.Temerg : reqTr * 5;
+    const T_rated = reqTr;
+    const T_peak = reqTp;
+    const T_emerg = reqTe;
     const T_lim = M0;
-    const T_rated = T_lim / 3;
-    const T_peak = 2 * T_rated;
-    const T_emerg = T_lim;
 
-    // 외부 하중 하중경로 별도 검증 (ISO 76 정정격 / ISO 281 수명)
+    // 외부 하중 하중경로 검증 (ISO 76 정정격 P0 = Fr + 2M/dp + 0.44Fa, fs = C0/P0 ≥ 3 / ISO 281 수명 L10)
     const ext = req.ext || { Fr: 0, Fa: 0, M: 0 };
     const hasExt = (ext.Fr > 0) || (ext.Fa > 0) || (ext.M > 0);
-    const ke = req.Trated > 0 ? Math.abs((req.Temerg || req.Tpeak || req.Trated) / req.Trated) : 1;
-    let s0Ext = Infinity, L10hExt = Infinity;
+    let P0Ext = 0, s0Ext = Infinity, L10hExt = Infinity;
     if (hasExt) {
-      const P0 = (ext.Fr + 2000 * ext.M / dp + 0.44 * ext.Fa) * ke;
-      s0Ext = P0 > 0 ? b.C0 / P0 : Infinity;
+      P0Ext = ext.Fr + 2000 * ext.M / dp + 0.44 * ext.Fa;
+      s0Ext = P0Ext > 0 ? b.C0 / P0Ext : Infinity;
       const Fre = ext.Fr + 2000 * ext.M / dp;
       const P = (ext.Fa / Math.max(Fre, 1e-9) <= 1.5) ? (Fre + 0.45 * ext.Fa) : 0.67 * (Fre + ext.Fa);
       const nOut = (req.rpm > 0 && req.ratio > 0) ? (req.rpm / req.ratio) : 0;
       L10hExt = (P > 0 && nOut > 0) ? ((b.C / P) ** (10 / 3) * 1e6 / (nOut * 60)) : Infinity;
     }
     const extOk = (!hasExt) || (s0Ext >= s0Req && (!(req.lifeH > 0) || L10hExt >= req.lifeH));
-    // Q2-A: 의뢰서 정격/피크/비상 요구 토크 충족 여부
-    const reqTr = req.Trated > 0 ? req.Trated : 0;
-    const reqTp = req.Tpeak > 0 ? req.Tpeak : 0;
-    const reqTe = req.Temerg > 0 ? req.Temerg : 0;
-    const meetsReqTorque = (T_rated + 1e-9 >= reqTr) && (T_peak + 1e-9 >= reqTp) && (T_lim + 1e-9 >= reqTe);
+    // 토크 기준 B: 출력 베어링 충족 판정은 외력 fs≥s0Req + L10 기준 (M0는 점검 표시)
+    const meetsReqTorque = extOk;
     const formulaSource = b.maker === 'IKO'
-      ? 'IKO CAT-57166 식(5)-(6) 정등가식 (표 4 fs 가이드: 정지/저요구 1, 보통 1.5, 고정밀 3)'
-      : 'THK 515-1E B18-8 정등가식 (현행 무충격 fs≥2/충격 ≥5, 구 국문 513-2K 보통 1–2/충격 2–3 · s0_req는 프로젝트 입력)';
+      ? 'IKO CAT-57166 식(5)-(6) 정등가식 (토크 기준 B: 외력 P0=Fr+2M/dp+0.44Fa, fs=C0/P0≥3 + L10, M0 점검)'
+      : 'THK 515-1E B18-8 정등가식 (토크 기준 B: 외력 P0=Fr+2M/dp+0.44Fa, fs=C0/P0≥3 + L10, M0 점검)';
 
     return {
       dp, r_pw: dp / 2, s0Req, M0, T_lim, T_rated, T_peak, T_emerg,
-      hasExt, s0Ext, L10hExt, extOk, meetsReqTorque,
+      hasExt, P0Ext, s0Ext, L10hExt, extOk, meetsReqTorque,
       requestTarget: { Trated: reqTr, Tpeak: reqTp, Temerg: reqTe },
       requestDelta: {
-        TratedDiff: reqTr > 0 ? T_rated - reqTr : null,
-        TpeakDiff: reqTp > 0 ? T_peak - reqTp : null,
-        TemergDiff: reqTe > 0 ? T_lim - reqTe : null,
+        TratedDiff: reqTr > 0 ? M0 - reqTr : null,
+        TpeakDiff: reqTp > 0 ? M0 - reqTp : null,
+        TemergDiff: reqTe > 0 ? M0 - reqTe : null,
       },
       formulaSource,
     };
@@ -730,15 +729,15 @@
     for (const k of ['req', 'materials', 'lube', 'loads', 'design', 'reliability', 'perf', 'mc', 'anim']) {
       if (base[k]) D[k] = clone(base[k]);
     }
-    // 사양 4-6 & Q2-A: 베어링 기반 토크(T_lim, T_rated=T_lim/3, T_peak=2·T_rated) 적용하되,
-    // 의뢰서 토크가 더 크면 의뢰서 요구를 보수적으로 하한으로 취해 미달 여부를 정직하게 판정
+    // 토크 기준 B (T22): 정격=의뢰, 피크=2.5×, 비상=5× (전문가 지정값 우선), 출력 베어링 외력 fs≥3(공칭) + L10
     const lim = cand.lim;
     const reqTr = base.req?.Trated > 0 ? base.req.Trated : 0;
-    const reqTp = base.req?.Tpeak > 0 ? base.req.Tpeak : 0;
-    D.req.Trated = Math.max(lim.T_rated, reqTr);
-    D.req.Tpeak = Math.max(lim.T_peak, reqTp);
-    // D009: 일반 듀티는 피크까지, M0에서의 치근 파손은 독립 정적 검증.
-    D.req.Temerg = D.req.Tpeak;
+    const reqTp = base.req?.Tpeak > 0 ? base.req.Tpeak : +(reqTr * 2.5).toFixed(2);
+    const reqTe = base.req?.Temerg > 0 ? base.req.Temerg : +(reqTr * 5).toFixed(2);
+    D.req.Trated = reqTr;
+    D.req.Tpeak = reqTp;
+    D.req.Temerg = reqTe;
+    D.req.s0 = base.req?.s0 > 0 ? base.req.s0 : 1;
     D.req.ratio = spec.ratio;
     if (spec.OD > 0) D.req.Dmax = spec.OD;
     if (spec.H > 0) D.req.Lmax = spec.H;
@@ -1011,10 +1010,11 @@
     const failMap = new Map();
     const addFail = (key, label, need, have, unit, bound, basis) => failMap.set(key, { key, label, need, have, unit, bound, basis });
 
-    const rootAtLimit = gearRootAtLimit(R.ctx, cand.lim.T_lim, E);
+    // 토크 기준 B: 비상 토크(기본 5×)에서 치근 정적 굽힘 SF ≥ 1.0 필수 (치면 SH 참고)
+    const rootAtLimit = gearRootAtLimit(R.ctx, D.req.Temerg > 0 ? D.req.Temerg : cand.lim.T_emerg, E);
     if (!rootAtLimit.ok) {
-      addFail('gear:root-at-bearing-limit', '베어링 한계에서 치근 정적 굽힘',
-        1, rootAtLimit.SF, '', 'min', 'ISO 6336-3 정적 YNT · D009');
+      addFail('gear:root-at-emerg', '비상 토크 치근 정적 굽힘',
+        1, rootAtLimit.SF, '', 'min', 'ISO 6336-3 정적 YNT · 토크 기준 B');
     }
 
     for (const v of R.verdict) {
@@ -1022,17 +1022,13 @@
         addFail(`verdict:${v.k}`, v.k, v.target, v.value, v.unit || '', 'min', RULE.src.sfsh);
       }
     }
-    // Q2-A: 베어링 대용 한계토크(T_rated=M0/3, T_peak=2·M0/3, T_emerg=M0)가 의뢰서 요구 토크 미달 시 필수 미달 처리 (R-T8 결함 수정)
-    if (cand.lim && cand.lim.requestTarget) {
-      const rt = cand.lim.requestTarget;
-      if (rt.Trated > 0 && cand.lim.T_rated + 1e-9 < rt.Trated) {
-        addFail('brg:T_rated', '베어링 대용 정격토크(M0/3)', rt.Trated, cand.lim.T_rated, 'N·m', 'min', RULE.src.torqueProxy);
+    // 토크 기준 B: 출력 베어링 외력 정적 안전율 fs = C0/P0 ≥ s0Req(기본 3) + 수명 L10 필수 (M0는 점검 표시)
+    if (cand.lim && cand.lim.hasExt && !cand.lim.extOk) {
+      if (cand.lim.s0Ext < cand.lim.s0Req) {
+        addFail('brg:fs', '출력 베어링 외력 정적 안전율 fs', cand.lim.s0Req, cand.lim.s0Ext, '', 'min', cand.lim.formulaSource);
       }
-      if (rt.Tpeak > 0 && cand.lim.T_peak + 1e-9 < rt.Tpeak) {
-        addFail('brg:T_peak', '베어링 대용 피크토크(2·M0/3)', rt.Tpeak, cand.lim.T_peak, 'N·m', 'min', RULE.src.torqueProxy);
-      }
-      if (rt.Temerg > 0 && cand.lim.T_emerg + 1e-9 < rt.Temerg) {
-        addFail('brg:T_emerg', '베어링 대용 한계토크(M0)', rt.Temerg, cand.lim.T_emerg, 'N·m', 'min', RULE.src.torqueProxy);
+      if (D.req.lifeH > 0 && cand.lim.L10hExt < D.req.lifeH) {
+        addFail('brg:L10', '출력 베어링 외력 수명 L10', D.req.lifeH, cand.lim.L10hExt, 'h', 'min', cand.lim.formulaSource);
       }
     }
     if (spec.OD > 0 && OD > spec.OD + 0.05) {
@@ -1142,8 +1138,8 @@
     const bMaxOf = s => Math.max(RULE.bMin, r05(RULE.bPerD1 * d1Of(s)));
     const clampB = (s, v) => Math.min(bMaxOf(s), Math.max(RULE.bMin, r05(v)));
 
-    // 초기 치폭 추정 (목표 토크 맞춤)
-    const Ttarget = Math.max(cand.lim.T_rated, base.req?.Trated || 0);
+    // 초기 치폭 추정 (의뢰 정격 토크 기준)
+    const Ttarget = base.req?.Trated > 0 ? base.req.Trated : (cand.lim.T_rated || 20);
     let bs = cand.stages.map((s, k) => {
       const after = cand.stages.slice(k + 1).reduce((v, x) => v * x.ratio, 1);
       const p6 = stageProxy(s, 6, cand.beta) * after;
@@ -1301,28 +1297,13 @@
       items.push({ id, label, bound, req: serializeMetric(reqVal, 'unbounded'), calc: serializeMetric(calcVal, 'endurance'), unit, deltaPct: pct, status, basis });
     };
 
-    // 베어링 기반 정격 토크 vs 감속기 허용토크
-    const Tbrg = r.bearingLimits.T_rated;
-    const capStatus = r.cap < Tbrg ? 'under' : (r.cap > Tbrg * RULE.overRatio ? 'over' : 'ok');
-    push('cap_bearing', '감속기 허용토크 vs 베어링 기준 정격(T_lim/3)', 'min', Tbrg, r.cap, 'N·m', capStatus, RULE.src.torqueProxy);
-    push('root_at_limit', '베어링 한계에서 치근 정적 굽힘 SF', 'min', 1, r.rootAtLimit.SF, '',
-      r.rootAtLimit.ok ? 'ok' : 'under', 'ISO 6336-3 정적 YNT · D009');
-
-    // Q2-A: 베어링 대용 토크(T_rated/T_peak/T_lim) vs 의뢰서 요구 정격/피크/비상 차이 표기
-    if (baseReq?.Trated > 0) {
-      const reqSt = r.cap < baseReq.Trated ? 'under' : (r.cap > baseReq.Trated * RULE.overRatio ? 'over' : 'ok');
-      push('cap_request', '감속기 허용토크 vs 의뢰서 정격', 'min', baseReq.Trated, r.cap, 'N·m', reqSt, 'D009 Q2-A 의뢰서 대조');
-      const btR = r.bearingLimits.T_rated;
-      push('brg_Trated', '베어링 대용 정격(M0/3) vs 의뢰서 정격', 'min', baseReq.Trated, btR, 'N·m', btR + 1e-9 < baseReq.Trated ? 'under' : (btR > baseReq.Trated * RULE.overRatio ? 'over' : 'ok'), RULE.src.torqueProxy);
-    }
-    if (baseReq?.Tpeak > 0) {
-      const btP = r.bearingLimits.T_peak;
-      push('brg_Tpeak', '베어링 대용 피크(2·M0/3) vs 의뢰서 피크', 'min', baseReq.Tpeak, btP, 'N·m', btP + 1e-9 < baseReq.Tpeak ? 'under' : (btP > baseReq.Tpeak * RULE.overRatio ? 'over' : 'ok'), RULE.src.torqueProxy);
-    }
-    if (baseReq?.Temerg > 0) {
-      const btE = r.bearingLimits.T_emerg;
-      push('brg_Temerg', '베어링 대용 한계(M0) vs 의뢰서 비상', 'min', baseReq.Temerg, btE, 'N·m', btE + 1e-9 < baseReq.Temerg ? 'under' : (btE > baseReq.Temerg * RULE.overRatio ? 'over' : 'ok'), RULE.src.torqueProxy);
-    }
+    // 토크 기준 B: 요구 정격 vs 감속기 허용토크 · 비상 치근 SF · 베어링 M0 점검
+    const Treq = r.D.req.Trated > 0 ? r.D.req.Trated : (baseReq?.Trated || 0);
+    const capStatus = r.cap < Treq ? 'under' : (Treq > 0 && r.cap > Treq * RULE.overRatio ? 'over' : 'ok');
+    push('cap_request', '감속기 허용 정격 vs 요구 정격', 'min', Treq, r.cap, 'N·m', capStatus, '토크 기준 B (정격=의뢰)');
+    push('root_at_emerg', `비상 토크(${r.D.req.Temerg} N·m) 치근 정적 굽힘 SF`, 'min', 1, r.rootAtLimit.SF, '',
+      r.rootAtLimit.ok ? 'ok' : 'under', 'ISO 6336-3 정적 YNT · 토크 기준 B');
+    push('brg_M0_check', '출력 베어링 M0 (참고·점검)', 'min', 0, r.bearingLimits.M0, 'N·m', 'ok', 'M0 = C0·dp/2000 (점검 표시)');
 
     const rows = r.R.rated?.rows || [];
     if (rows.length) {

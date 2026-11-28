@@ -631,13 +631,11 @@ function renderVerdict() {
   const unavailable = R?.verdict?.filter(missing) || [];
   const status = [failed.length && failed.length + '개 미달', unavailable.length && unavailable.length + '개 계산 불가'].filter(Boolean).join(' · ') || '계산 항목 충족';
   const ok = !failed.length && !unavailable.length;
-  const bl = bearingLimitNm(D);
-  const effReq = Number.isFinite(bl) ? Math.max(D.req.Trated, bl / 3) : D.req.Trated;
-  const reqOrig = Number.isFinite(D.req.reqInput) ? D.req.reqInput : D.req.Trated;
-  const reqAux = effReq > reqOrig + 0.05 ? ` (의뢰 ${fmt(reqOrig, 1)})` : '';
+  const obFs = R?.outBearing?.s0 ?? R?.outBearing?.governing?.s0;
+  const fsTxt = Number.isFinite(obFs) ? (obFs > 99 ? '>99' : fmt(obFs, 1)) : '무부하';
   if (chip) {
     if (!R || R.errors?.length) chip.innerHTML = '<b class="bad">계산 불가</b>';
-    else chip.innerHTML = `<span>허용 정격 ${fmt(R.reducerCap, 1)} / 요구 정격 ${fmt(effReq, 1)} N·m${reqAux}${Number.isFinite(bl) ? ` · 한계(베어링) ${fmt(bl, 1)} N·m` : ''}</span><span class="vb ${ok ? 'good' : 'bad'}">${status}</span><i>▾</i>`;
+    else chip.innerHTML = `<span>허용 정격 ${fmt(R.reducerCap, 1)} / 요구 정격 ${fmt(D.req.Trated, 1)} N·m · 피크 ${fmt(D.req.Tpeak, 1)} · 비상 ${fmt(D.req.Temerg, 1)} · 베어링 fs ${fsTxt}</span><span class="vb ${ok ? 'good' : 'bad'}">${status}</span><i>▾</i>`;
   }
   if (!R || R.errors?.length) { el.innerHTML = `<div class="kpi"><div class="label">계산 불가</div></div><ul class="warns">${(R?.errors || []).map(e => `<li>${esc(e)}</li>`).join('')}</ul><button type="button" class="btn" data-vgo="page:1-1">요구 조건 확인</button>`; bindVerdictLinks(el); return; }
   const bearing = R.bearingCap?.indexOf(R.reducerCap) >= 0 && R.reducerCap !== R.capacityLife;
@@ -880,7 +878,7 @@ const VIEWS = {
     const input = (key, label, placeholder = '미확정') => num(`backdrive.${key}`, label, { min: 0, placeholder });
     return head('역구동 · 외부 충격', '출력축에서 모터 쪽으로 전달되는 하중과 역구동 조건') +
       `<div class="card"><h3>충격 입력</h3><div class="grid">
-        ${input('torque', '충격 토크 (N·m)', '자동: 베어링·치 파손 한계 중 작은 값')}
+        ${input('torque', '충격 토크 (N·m)', '자동: 비상·치 파손 한계 중 작은 값')}
         ${sel('backdrive.flank', '하중 치면', [['null', '코스트 (기본)'], ['drive', '드라이브']])}
         ${input('rpmOut', '효율 계산용 출력축 속도 (rpm)', '정격 출력축 속도')}
         ${input('ext.Fr', '충격 반경력 Fr (N)', '요구사양 Fr')}

@@ -1260,17 +1260,19 @@
     const pureD = { ...D, loads: bdLoads, req: { ...D.req, ext: { Fr: 0, Fa: 0, M: 0 } } };
     const pureCtx = { ...ctx, D: pureD, basis: bdLoads.basis, idealSample: null };
     const limitTooth = capacity(pureCtx, { rpm: 0, static: true }, { SH: 0, SF: 1 });
-    const maxShock = limitBearing == null ? null : Math.min(limitBearing, limitTooth);
+    // 토크 기준 B (T22): 역구동 최대 충격 = min(비상 토크, 치 파손 한계) (limitBearing은 M0 참고값)
+    const limitEmerg = pos(D.req?.Temerg) ? D.req.Temerg : (pos(D.req?.Trated) ? D.req.Trated * 5 : limitBearing);
+    const maxShock = limitEmerg == null ? limitTooth : Math.min(limitEmerg, limitTooth);
     const torque = p.torque ?? maxShock, rpmOut = p.rpmOut ?? Math.abs(D.req.rpm / ctx.ratio);
     const errors = [];
-    if (!(Number.isFinite(torque) && torque > 0)) errors.push('충격 토크를 양수로 입력하세요. 자동값은 베어링·치 파손 한계가 필요합니다.');
+    if (!(Number.isFinite(torque) && torque > 0)) errors.push('충격 토크를 양수로 입력하세요. 자동값은 비상·치 파손 한계가 필요합니다.');
     if (!(Number.isFinite(rpmOut) && rpmOut >= 0)) errors.push('출력축 회전수는 0 이상의 수를 입력하세요.');
     for (const k of ['bearingNm', 'sealNm', 'bearingF0', 'startBearingNm', 'startSealNm', 'inputHoldNm']) {
       if (p[k] != null && !(Number.isFinite(p[k]) && p[k] >= 0)) errors.push(`${k}: 0 이상의 수를 입력하세요.`);
     }
     const ext = Object.fromEntries(['Fr', 'Fa', 'M'].map(key => [key, p.ext?.[key] ?? D.req.ext?.[key]]));
     const validExt = validateExt(ext);
-    if (errors.length) return { errors, limitBearing, limitTooth, maxShock };
+    if (errors.length) return { errors, limitBearing, limitEmerg, limitTooth, maxShock };
 
     const shockD = { ...D, loads: bdLoads, req: { ...D.req, Trated: torque, ext } };
     const shockCtx = { ...ctx, D: shockD, basis: bdLoads.basis, idealSample: null };
@@ -1337,7 +1339,7 @@
       : etaMesh > 0 ? gearboxStart + motorHold * ctx.ratio / etaMesh : null;
     const meshLock = etaMesh == null ? null : etaMesh <= 0;
     const omegaOut = rpmOut * Math.PI / 30;
-    return { errors, torque, automatic: p.torque == null, rpmOut, flank: stat.flank, limitBearing, limitTooth,
+    return { errors, torque, automatic: p.torque == null, rpmOut, flank: stat.flank, limitBearing, limitEmerg, limitTooth,
       maxShock, withinLimit: maxShock == null ? null : torque <= maxShock, bearing, stages, staticTargets,
       etaMesh, etaBack, bearingNm, bearingNmSource, sealNm, sealNmSource, frictionAssumed, startFrictionAssumed,
       nu, lossPower: bearingNm == null ? null : omegaOut * (bearingNm + sealNm),

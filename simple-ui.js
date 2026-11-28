@@ -31,8 +31,9 @@
     D.materials = [...D.materials.slice(0, 3), ...D.materials.slice(0, 3)];
     const T = Math.max(0.5, +S.input.Trated || 20);
     D.req.Trated = T;
-    D.req.Tpeak = T * 2;
-    D.req.Temerg = T * 2;
+    D.req.Tpeak = +(T * 2.5).toFixed(2);
+    D.req.Temerg = +(T * 5).toFixed(2);
+    D.req.s0 = 1;
     D.req.ratio = Math.max(2, +S.input.ratio || 16);
     D.req.Dmax = Math.max(20, +S.input.OD || 90);
     D.req.Lmax = Math.max(15, +S.input.H || 55);
@@ -49,27 +50,32 @@
   const roleOf = (r, i) => r.role || ['표준 균형 (n=3 우선)', '저관성·고효율·경량', '고토크·고강성'][i] || `추천 ${i + 1}안`;
   const failOf = r => r.fullyFeasible ? 0 : (r.failCount ?? 1);
   const modeOf = r => ({ one: '1단', shared: '2단 공유', sep: '2단 분리' }[r.type] || '');
-  const brgLimitOf = r => {
-    if (fin(r.bearingLimits?.T_lim)) return r.bearingLimits.T_lim;
+  const brgFsOf = r => {
+    const s = r.bearingLimits?.s0Ext;
+    if (fin(s)) return s;
+    const b = r.D?.outBearing, ext = r.D?.req?.ext;
+    if (b?.C0 > 0 && b?.dp > 0 && ext) {
+      const P0 = (ext.Fr || 0) + 2000 * (ext.M || 0) / b.dp + 0.44 * (ext.Fa || 0);
+      return P0 > 0 ? b.C0 / P0 : Infinity;
+    }
+    return Infinity;
+  };
+  const brgM0Of = r => {
+    if (fin(r.bearingLimits?.M0)) return r.bearingLimits.M0;
     const b = r.D?.outBearing;
-    if (b?.C0 > 0 && b?.dp > 0) return b.C0 * b.dp / 2000;
-    return capOf(r) * 3;
+    return (b?.C0 > 0 && b?.dp > 0) ? b.C0 * b.dp / 2000 : NaN;
   };
-  // 사용자 규칙: 설계 요구 정격 = max(의뢰 정격, 베어링 한계/3). 여유율은 설계 요구 정격 대비로 통일.
-  const designReqOf = (r, inputReq) => {
-    const bl = brgLimitOf(r);
-    return Math.max(inputReq, fin(bl) && bl > 0 ? bl / 3 : 0);
-  };
-  const marginPctOf = (r, designReq) => designReq > 0 ? ((capOf(r) / designReq) - 1) * 100 : 0;
+  const fmtFs = fs => !fin(fs) ? '무부하' : fs > 99 ? '>99' : fs.toFixed(1);
+  // 토크 기준 B: 요구 정격 = 의뢰값, 피크 = 2.5×, 비상 = 5×, 여유율 = 요구 정격 대비
+  const marginPctOf = (r, reqTrated) => reqTrated > 0 ? ((capOf(r) / reqTrated) - 1) * 100 : 0;
 
   function applyReqToDesign(item) {
     const D = JSON.parse(JSON.stringify(item.D));
-    const inputT = Math.max(0.5, +S.input.Trated || 20);
-    const designT = +designReqOf(item, inputT).toFixed(2);
-    D.req.reqInput = inputT;
-    D.req.Trated = designT;
-    D.req.Tpeak = +(designT * 2).toFixed(2);
-    D.req.Temerg = +(designT * 2).toFixed(2);
+    const T = Math.max(0.5, +S.input.Trated || 20);
+    D.req.Trated = T;
+    D.req.Tpeak = +(T * 2.5).toFixed(2);
+    D.req.Temerg = +(T * 5).toFixed(2);
+    D.req.s0 = 1;
     D.name = `추천안 · ${roleOf(item, S.pick)} (i=${item.ratio.toFixed(1)})`;
     return D;
   }
@@ -77,10 +83,9 @@
   function html(gearSpecs) {
     const inp = S.input;
     const reqT = Math.max(0.5, +inp.Trated || 20);
+    const peakT = reqT * 2.5, emergT = reqT * 5;
     const cardsHTML = S.recs.length ? S.recs.map((r, i) => {
-      const cap = capOf(r), fails = failOf(r), bl = brgLimitOf(r);
-      const dReq = designReqOf(r, reqT), m = marginPctOf(r, dReq);
-      const raised = dReq > reqT + 0.05;
+      const cap = capOf(r), fails = failOf(r), m = marginPctOf(r, reqT), fs = brgFsOf(r);
       const cls = fails === 0 ? 'ok' : fails <= 1 ? 'warn' : 'bad';
       const lbl = fails === 0 ? '충족' : `미달 ${fails}건`;
       const modLbl = r.modTierLabel || (r.modTier ? `모듈 ${r.modTier}순위` : '');
@@ -89,9 +94,9 @@
         <div class="sp-opt-top"><span class="sp-role">${esc(roleOf(r, i))}</span><span class="sp-light ${cls}"><i></i>${esc(lbl)}</span></div>
         <div class="sp-big">${cap.toFixed(1)} <small>N·m (허용 정격)</small></div>
         <div class="sp-meta">
-          <div>여유율 (요구 ${dReq.toFixed(1)} 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
-          <div>한계(베어링)<b>${bl.toFixed(1)} N·m</b></div>
-          <div>요구 정격${raised ? ` (의뢰 ${reqT.toFixed(1)})` : ''}<b data-sp-card-req="${i}">${dReq.toFixed(1)} N·m</b></div>
+          <div>여유율 (요구 ${reqT.toFixed(1)} 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
+          <div>베어링 fs (기준 ≥3)<b data-sp-card-fs="${i}">fs ${fmtFs(fs)}</b></div>
+          <div>피크 · 비상 (×2.5 / ×5)<b data-sp-card-req="${i}">${peakT.toFixed(0)} · ${emergT.toFixed(0)} N·m</b></div>
           <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}</b></div>
         </div>
       </article>`;
@@ -100,9 +105,7 @@
     const sel = S.recs[S.pick];
     let sumHTML = '<p class="note">위에서 추천안을 선택하면 3D 형상과 판정 요약이 표시됩니다.</p>';
     if (sel) {
-      const cap = capOf(sel), fails = failOf(sel), ok = fails === 0, bl = brgLimitOf(sel);
-      const dReq = designReqOf(sel, reqT), m = marginPctOf(sel, dReq);
-      const raised = dReq > reqT + 0.05;
+      const cap = capOf(sel), fails = failOf(sel), ok = fails === 0, m = marginPctOf(sel, reqT), fs = brgFsOf(sel), m0 = brgM0Of(sel);
       sumHTML = `
         <div>
           <div class="sp-sum-head">
@@ -110,12 +113,12 @@
             <span class="sp-light ${ok ? 'ok' : 'bad'}"><i></i>${ok ? '전 항목 충족' : `미달 ${fails}건`}</span>
           </div>
           <div class="sp-kpis">
-            <div class="sp-kpi"><span>허용 정격 / 요구 정격${raised ? ` (의뢰 ${reqT.toFixed(1)})` : ''}</span><b data-sp-sum-req>${cap.toFixed(1)} / ${dReq.toFixed(1)} N·m</b></div>
+            <div class="sp-kpi"><span>허용 정격 / 요구 정격</span><b data-sp-sum-req>${cap.toFixed(1)} / ${reqT.toFixed(1)} N·m</b></div>
             <div class="sp-kpi"><span>여유율 (요구 정격 대비)</span><b class="${m >= 0 ? 'good' : 'bad'}" data-sp-sum-margin>${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
-            <div class="sp-kpi"><span>한계 토크 (베어링 상한)</span><b data-sp-sum-blim>${bl.toFixed(1)} N·m</b></div>
-            <div class="sp-kpi"><span>감속비 · 외형 · 질량</span><b>${sel.ratio.toFixed(2)}:1 · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · ${massGOf(sel)}g</b></div>
+            <div class="sp-kpi"><span>피크 · 비상 (×2.5 / ×5)</span><b data-sp-sum-pe>${peakT.toFixed(1)} · ${emergT.toFixed(1)} N·m</b></div>
+            <div class="sp-kpi"><span>베어링 fs (M0 점검)</span><b data-sp-sum-fs>fs ${fmtFs(fs)}${fin(m0) ? ` · M0 ${m0.toFixed(1)} N·m` : ''}</b></div>
           </div>
-          <p class="sp-gov note" data-sp-sum-tier>지배 부품: <b>${esc(sel.gov || '—')}</b> · 출력 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')}</b>${sel.modTierLabel ? ` · <b>${esc(sel.modTierLabel)}</b> (${esc((sel.stages || []).map(s => 'm' + s.m).join('+'))})` : ''}</p>
+          <p class="sp-gov note" data-sp-sum-tier>감속비 <b>${sel.ratio.toFixed(2)}:1</b> · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · <b>${massGOf(sel)}g</b> · 지배: <b>${esc(sel.gov || '—')}</b> · 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')}</b>${sel.modTierLabel ? ` · <b>${esc(sel.modTierLabel)}</b> (${esc((sel.stages || []).map(s => 'm' + s.m).join('+'))})` : ''}</p>
           ${S.msg ? `<p class="note good" id="spMsg">${esc(S.msg)}</p>` : ''}
         </div>
         <div class="sp-actions">

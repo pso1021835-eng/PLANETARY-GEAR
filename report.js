@@ -334,7 +334,7 @@
       <div class="scroll"><table class="rep-tbl"><thead><tr><th>유성</th><th>S–P Ft/Fr/Fa/Fn (N)</th><th>P–R Ft/Fr/Fa/Fn (N)</th><th>핀 반력 X/Y/Z (N)</th><th>핀 합력 (N)</th></tr></thead><tbody>
       ${s.planets.map(p => `<tr><td>${p.planet}</td><td>${mesh(p.sp)}</td><td>${mesh(p.pr)}</td><td>${vec(p.pin)}</td><td>${n(p.pinN, 1)}</td></tr>`).join('')}</tbody></table></div>`).join('');
     return `<p><b>출력축 충격 ${n(b.torque)} N·m</b> (${b.automatic ? '자동' : '입력'} · ${b.flank === 'coast' ? '코스트' : '드라이브'} 치면) · 최대 충격 ${n(b.maxShock)} N·m · ${positive(b.withinLimit)}<br>
-      베어링 대용 상한 ${n(b.limitBearing)} N·m · 치 파손 한계 토크 ${n(b.limitTooth)} N·m (베어링 한계 대비 ${n(b.limitBearing > 0 ? b.limitTooth / b.limitBearing : null)}배)</p>
+      비상 토크 ${n(b.limitEmerg)} N·m · 치 파손 한계 토크 ${n(b.limitTooth)} N·m (비상 대비 ${n(b.limitEmerg > 0 ? b.limitTooth / b.limitEmerg : null)}배)${b.limitBearing != null ? ` · 베어링 M₀ 참고 ${n(b.limitBearing)} N·m` : ''}</p>
       <p><b>출력 크로스롤러</b> ${esc(ob.name || '')} · Fr ${n(ob.Fr, 1)} N · Fa ${n(ob.Fa, 1)} N · M ${n(ob.M)} N·m<br>
       정등가 P₀ ${n(ob.P0, 1)} N · s₀ ${n(ob.s0)} / ${n(ob.s0Required)} ${positive(ob.ok)}${ob.rollerQmax != null ? ` · 최대 롤러 ${n(ob.rollerQmax, 1)} N · 롤러 모델 s₀ ${n(ob.rollerS0)}` : ''}
       ${ob.errors.length ? `<br><span class="bad">${ob.errors.map(esc).join(' · ')}</span>` : ''}</p>
