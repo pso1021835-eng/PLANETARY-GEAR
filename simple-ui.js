@@ -102,15 +102,17 @@
     return (b?.C0 > 0 && b?.dp > 0) ? b.C0 * b.dp / 2000 : NaN;
   };
   const fmtFs = fs => !fin(fs) ? '무부하' : fs > 99 ? '>99' : fs.toFixed(1);
-  // 토크 기준 B: 요구 정격 = 의뢰값, 피크 = 2.5×, 비상 = 5×, 여유율 = 요구 정격 대비
+  // 토크 기준: 요구 정격 = 의뢰값, 피크 = 2×, 비상 = 3× (카탈로그 기준), 여유율 = 요구 정격 대비
   const marginPctOf = (r, reqTrated) => reqTrated > 0 ? ((capOf(r) / reqTrated) - 1) * 100 : 0;
 
   function applyReqToDesign(item) {
     const D = JSON.parse(JSON.stringify(item.D));
-    const T = Math.max(0.5, S.ran?.T ?? +S.input.Trated);   // 계산에 실제 쓴 값 (입력칸을 나중에 지워도 유지)
-    D.req.Trated = T;
+    // 정격 = 계산에 쓴 요구 토크. 탐색 모드(토크 빈칸)면 그 안의 검증 허용 정격 (외부 리뷰 #2: 0.5 N·m가 넘어가던 문제)
+    const T = Math.max(0.5, S.ran?.T ?? (item.verifiedT ?? item.cap ?? +S.input.Trated));
+    D.req.Trated = +T.toFixed(3);
     D.req.Tpeak = +(T * 2).toFixed(2);
     D.req.Temerg = +(T * 3).toFixed(2);
+    D.req.ext = { Fr: +(4 * T).toFixed(2), Fa: +(1.5 * T).toFixed(2), M: +(0.5 * T).toFixed(2) };   // 외력도 T 비례로 재세팅
     D.req.s0 = 1;
     D.name = `추천안 · ${roleOf(item, S.pick)} (i=${item.ratio.toFixed(1)})`;
     return D;
@@ -154,7 +156,7 @@
     // 추가 후보 (사용자 2A): 역할 조건은 만족했지만 대표로 뽑히지 않은 조합 — 클릭하면 아래에 표시
     // 직경 안 한계 (사용자 2026-11-29): 가능 감속비 범위·최대 허용 정격 + 감속비별 막대
     const env = S.envelope, sm = S.envSummary;
-    const envHTML = env && exploring ? `<div class="sp-env" data-sp-env><p class="sp-env-sum"><b>Ø${sm ? sm.OD : S.ran?.OD} 안 한계</b> — ${sm ? `가능 감속비 <b>${sm.ratioMin}~${sm.ratioMax}</b> · 최대 허용 정격 <b data-sp-env-cap>${sm.capMax.toFixed(1)} N·m</b> (감속비 ${sm.capMaxRatio})` : '가능한 조합 없음'} <small class="note">· 감속비마다 표본 조합으로 찾은 값(실제 한계는 이 이상일 수 있음) — [전체 조합 탐색]은 더 넓게 찾음 · 기준 6급·20,000 h·2,000 rpm·피크 ×2·비상 ×3</small></p>
+    const envHTML = env && exploring ? `<div class="sp-env" data-sp-env><p class="sp-env-sum"><b>Ø${sm ? sm.OD : S.ran?.OD} 안 한계</b> — ${sm ? `표본 감속비 ${env.length}개 중 가능 <b>${env.filter(e => e.ok).map(e => e.ratio).join(', ')}</b> · 최대 허용 정격 <b data-sp-env-cap>${sm.capMax.toFixed(1)} N·m</b> (감속비 ${sm.capMaxRatio})` : '가능한 조합 없음'} <small class="note">· 감속비마다 표본 조합으로 찾은 값(실제 한계는 이 이상일 수 있음) — [전체 조합 탐색]은 더 넓게 찾음 · 기준 6급·20,000 h·2,000 rpm·피크 ×2·비상 ×3</small></p>
       <div class="scroll"><table class="sp-env-t"><thead><tr><th>감속비</th><th>최대 허용 정격 (이 외경 안 한계)</th><th>그때 질량 · 외경×길이</th><th>가장 가벼운 안</th></tr></thead><tbody>${env.map(e => e.ok
         ? `<tr><td>${e.ratio}</td><td><span class="sp-bar" style="width:${Math.max(3, e.capMax / sm.capMax * 55).toFixed(0)}%"></span> <b>${e.capMax.toFixed(1)} N·m</b></td><td>${e.massG.toFixed(0)} g · Ø${e.OD.toFixed(0)}×${e.H.toFixed(0)} · ${e.stages}단</td><td>${e.lightCap.toFixed(1)} N·m · ${e.lightMassG.toFixed(0)} g</td></tr>`
         : `<tr class="note"><td>${e.ratio}</td><td colspan="3">이 외경 안 불가</td></tr>`).join('')}</tbody></table></div></div>` : '';
@@ -197,7 +199,7 @@
         <div class="sp-in-row">
           <label class="f">요구 정격 토크 (N·m)<input id="spT" type="number" step="any" min="0.5" value="${esc(inp.Trated)}" placeholder="빈칸=탐색"${fe.spT ? ' aria-invalid="true"' : ''}></label>
           <label class="f">목표 감속비<input id="spR" type="number" step="any" min="3" value="${esc(inp.ratio)}" placeholder="빈칸=탐색"${fe.spR ? ' aria-invalid="true"' : ''}></label>
-          <label class="f">목표 외경 (mm)<input id="spD" title="링기어 림 외경 기준. 역할별 상한: 경량 100% · 표준 105% · 고토크 125%" type="number" step="any" min="20" value="${esc(inp.OD)}" placeholder="빈칸=자동"${fe.spD ? ' aria-invalid="true"' : ''}></label>
+          <label class="f">목표 외경 (mm)<input id="spD" title="전체 외경(링기어 림·출력 베어링 중 큰 값) 기준. 역할별 상한: 경량 100% · 표준 105% · 고토크 125%" type="number" step="any" min="20" value="${esc(inp.OD)}" placeholder="빈칸=자동"${fe.spD ? ' aria-invalid="true"' : ''}></label>
           <label class="f">목표 길이 (mm)<input id="spL" title="역할별 상한: 경량 100% · 표준 105% · 고토크 125%" type="number" step="any" min="10" value="${esc(inp.H)}" placeholder="빈칸=자동"${fe.spL ? ' aria-invalid="true"' : ''}></label>
           <label class="f">중공 지름 (mm)<input id="spH" type="number" step="any" min="0" value="${esc(inp.hollow)}" placeholder="빈칸=자동 · 0=중실"></label>
           <div class="sp-btn-col">

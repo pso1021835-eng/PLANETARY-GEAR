@@ -86,5 +86,25 @@ function base(T, i, OD, H) {
     const missLog = res.missingRoles.length ? ' | 공석: ' + res.missingRoles.map(m => `${m.roleId}(${m.reason})`).join(', ') : '';
     console.log(`${tag} ${ms} ms | ` + res.recommendations.map(r => `${r.roleId}[${r.stages.length}단] ${r.cap.toFixed(2)} N·m ${(r.mass * 1000).toFixed(0)} g 링Ø${r.ringOD.toFixed(1)} 전체Ø${r.OD.toFixed(1)}×${r.H.toFixed(1)} ${r.bearing.model}`).join(' | ') + missLog);
   }
+  // 외부 리뷰 #4: 공석 사유가 실제 원인 (중공 20 · i25 → '중공')
+  {
+    const res = await V3.run(base(20, 25, 90, 55), { ratio: 25, OD: 90, H: 55, hollow: 20 }, env);
+    assert.ok(res.missingRoles.length && res.missingRoles.every(m => /중공/.test(m.reason)), '중공 사유 ' + JSON.stringify(res.missingRoles));
+  }
+  // 외부 리뷰 #1: 탐색 모드 표시 허용 정격을 그 토크로 재판정해도 전 항목 충족 (Ø66×40)
+  {
+    const D0 = base(1, 16, 66, 40);
+    const ex = await V3.explore(D0, { OD: 66, H: 40, ratio: null, hollow: null }, env);
+    assert.ok(ex.recommendations.length >= 2 && ex.summary, '탐색 결과');
+    for (const x of [...ex.recommendations, ...ex.extras]) {
+      const D = structuredClone(x.D), T = x.cap;
+      Object.assign(D.req, { Trated: T, Tpeak: 2 * T, Temerg: 3 * T, ext: { Fr: 4 * T, Fa: 1.5 * T, M: 0.5 * T } });
+      const R = E.analyze(D);
+      const bad = (R.verdict || []).filter(v => !v.ok && !/효율|백래시|스커핑/.test(v.k));
+      assert.equal(bad.length, 0, `탐색 ${x.role} ${T.toFixed(2)} N·m 재판정 미달: ${bad.map(v => v.k).join(', ')}`);
+    }
+    const sig = new Set([...ex.recommendations, ...ex.extras].map(r => [r.ratio.toFixed(2), r.cap.toFixed(1), Math.round(r.mass * 1000)].join('|')));
+    assert.equal(sig.size, ex.recommendations.length + ex.extras.length, '탐색 목록 중복 없음');
+  }
   console.log('recommend_v3_test: PASS');
 })().catch(e => { console.error(e); process.exit(1); });
