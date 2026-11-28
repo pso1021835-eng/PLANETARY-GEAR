@@ -213,7 +213,7 @@
       </section>
 
       <section>
-        <p class="sp-step">2단계 · 추천 3안 비교 (클릭해 선택)</p>
+        <p class="sp-step">2단계 · 추천 후보 3안 (클릭해 선택) <small class="note">· 후보입니다 — 확정은 저장 후 '내 설계'에서 잠금(전 항목 충족 시에만 가능)</small></p>
         ${envHTML}
         <div class="sp-cards3" id="spCards">${cardsHTML || `<div class="sp-empty note">${esc(S.busy ? S.prog || '추천 제원을 계산하고 있습니다…' : '요구 조건을 입력하고 [추천 제원 찾기]를 누르세요.')}</div>`}</div>
         ${notesHTML}${extrasHTML}${improvementHTML}${comparisonHTML(S.separateComparison)}

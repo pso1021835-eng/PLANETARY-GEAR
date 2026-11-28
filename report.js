@@ -434,6 +434,10 @@
       ? `일치 (${snap.drawingCheck.checkedCount}/${snap.drawingCheck.checkedCount})`
       : `불일치 ${snap.drawingCheck.mismatches.length}건`;
 
+    // 판정 근거 (외부 리뷰 2026-11-29): 계산 기준과 실물 예측을 분리 + 상용 로봇 관절 토크 배율 비교 (출처: work/T33, work/T21)
+    const mods = (snap.gearSpec || []).map(g => g.mn).filter(fin);
+    const minMod = mods.length ? Math.min(...mods) : NaN;
+    const basisBox = `<div class="rep-basis note" data-rep-basis><b>판정 근거</b> — ① 계산: ISO 6336:2019 KISSsoft 방식(Kv 포함, Kγ AGMA 6123 표), KISSsoft 예제로 대조 검증한 계산식. ② 실물 예측: 소형 모듈${fin(minMod) ? ' (최소 m' + fTrim(minMod, 2) + ')' : ''} 보정 계수 1.00 — 공개 시험에서 침탄·연삭 외치 m0.45~0.6은 ISO보다 치근 +30~40%·피팅 +20% 여유가 보고되었으나 이온질화·내접 링 근거가 부족해 반영하지 않음(보수적). ③ 토크 배율: 본 설계 피크 ×2 · 비상 ×3(카탈로그 기준), 상용 로봇 관절 8종은 반복피크 2.3~3.6배 · 순간 4.2~7배 — 충격이 큰 관절은 피크·비상 토크를 직접 입력해 확인.</div>`;
     const holdBox = snap.holdReasons.length
       ? `<div class="rep-hold"><b>보류 사유 (${snap.holdReasons.length}건)</b><ul>${snap.holdReasons.map(h => `<li>${esc(h.text)}</li>`).join('')}</ul></div>`
       : `<div class="rep-pass"><b>확정 가능</b> — 계산·강도·베어링·도면 정합 항목을 모두 충족했습니다. 아래 가정값 목록만 최종 검토하세요.</div>`;
@@ -482,6 +486,7 @@
           <div class="rep-draw-badge"><span class="note">2D 도면 ↔ 제원표 정합</span><div class="${drawCls}" data-rep-drawchk><b>${esc(drawTxt)}</b></div></div>
         </div>
         ${holdBox}
+        ${basisBox}
 
         <div class="rep-kpis">
           <div class="rep-kpi"><span class="note">감속비 · 외형 · 질량</span><b data-rep-ratio>${f(k.ratio, 3)} : 1</b><small class="note">${fin(k.OD) ? `Ø${f(k.OD, 1)} × ${f(k.L, 1)} mm` : '—'}${fin(k.massG) ? ` · ${Math.round(k.massG)} g` : ''}</small></div>
@@ -538,7 +543,7 @@ h2{margin:0;font-size:15px;line-height:1.2}h3{margin:7px 0 3px;font-size:11px;bo
 .rep-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:5px 0 6px}.rep-kpi{border:1px solid #ddd;border-radius:4px;padding:5px 6px}
 .rep-kpi b{display:block;font-size:12px;margin:1px 0}.rep-kpi small{font-size:8.5px}
 .rep-status-row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}.rep-status{font-size:13px;font-weight:700}
-.rep-hold{background:#fff3f1;border:1px solid #e0a095;border-radius:4px;padding:4px 7px;margin:0 0 5px;font-size:9.5px}.rep-hold ul{margin:2px 0 0;padding-left:15px}
+.rep-hold{background:#fff3f1;border:1px solid #e0a095;border-radius:4px;padding:4px 7px;margin:0 0 5px;font-size:9.5px}.rep-hold ul{margin:2px 0 0;padding-left:15px}.rep-basis{border:1px solid #ccc;border-radius:4px;padding:4px 7px;margin:0 0 5px;font-size:9px;line-height:1.35}
 .rep-pass{background:#eef8f1;border:1px solid #9cc7b0;border-radius:4px;padding:4px 7px;margin:0 0 5px;font-size:9.5px}
 table{width:100%;border-collapse:collapse;font-size:9.5px;font-variant-numeric:tabular-nums}th,td{padding:2px 4px;border-bottom:1px solid #e2e2e2;text-align:right;vertical-align:top}
 th.l,td.l{text-align:left}tr.bad td{color:#b42318}

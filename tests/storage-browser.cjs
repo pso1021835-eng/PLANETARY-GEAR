@@ -55,7 +55,12 @@ function serve() {
     await page.waitForSelector('table.dbt');
     await page.waitForFunction(() => (document.querySelector('table.dbt')?.textContent || '').includes('로봇관절 A안'));
 
-    // 2) 확정 잠금 → 삭제 버튼 비활성화 확인
+    // 2-0) 확정 관문 (D007): 보류(미달) 설계는 잠금이 막히고 사유가 표시됨
+    await page.click('[data-dblock]');
+    await page.waitForFunction(() => document.body.textContent.includes('확정 불가'), null, { timeout: 15000 });
+    assert.equal(await page.evaluate(() => window.PGDStorage.list()[0].locked), false, '보류 설계 잠금 차단');
+    // 2) 확정 잠금 동작 자체 검증 (테스트 전용 스위치) → 삭제 버튼 비활성화 확인
+    await page.evaluate(() => { window.PGD_ALLOW_HOLD_LOCK = true; });
     await page.click('[data-dblock]');
     await page.waitForFunction(() => (document.querySelector('table.dbt')?.textContent || '').includes('잠금 해제'));
     const delDisabled = await page.$eval('[data-dbx]', el => el.disabled);
