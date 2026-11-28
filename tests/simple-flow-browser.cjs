@@ -264,6 +264,13 @@ async function checkGearSpecs(page, count, sharing) {
     await checkGearSpecs(page, 2, '1·2단 공유');
     await page.click('[data-sp-pick="5"]');
     await checkGearSpecs(page, 2, '단별 분리');
+    // 추가 후보 목록 (사용자 2A): 펼쳐서 한 줄 클릭 → 그 안이 선택되어 요약에 표시
+    const nExtra = await page.evaluate(() => (window.PGDSimpleUI.state().extras || []).length);
+    assert.ok(nExtra > 0, '다른 조합 목록이 있어야 함');
+    await page.click('.sp-extras summary');
+    await page.click('[data-sp-pick="100"]');
+    assert.equal(await page.evaluate(() => window.PGDSimpleUI.state().pick), 100, '추가 후보 선택');
+    assert.ok(await page.locator('[data-sp-pick="100"].sel').count() === 1);
     // 빈 칸 처리 (사용자 2026-11-28): 필수(토크·감속비) 비면 계산 안 하고 안내, 외경·길이 비면 자동
     await page.evaluate(() => window.PGDApp.go('design'));
     for (const id of ['#spT', '#spR', '#spD', '#spL']) { await page.fill(id, ''); await page.dispatchEvent(id, 'change'); }

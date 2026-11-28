@@ -25,6 +25,7 @@
     odLower: false,          // 외경 하한 미적용(상한만, 하한은 순위로): 하한 강제 시 큰 기어 ↔ 여유율 상한 충돌로 공석 — 사용자 확인 대상
     mods: [0.4, 0.6],        // 사용자 2026-11-28: 자동 탐색 모듈은 0.4·0.6만 (0.5·0.7·0.8·1.0 제외)
     stage1LeStage2: true,    // 1단 링 외경 ≤ 2단 (사용자)
+    extraMax: 15,            // 추가 후보 최대 개수 (사용자 2026-11-28)
     lightMassGap: 0.20,      // 경량안은 표준안보다 20% 이상 가벼움 (사용자 2026-11-28)
     highStage2Margin: 0.20,  // 고토크 2단 용량 ≥ 1단 × 1.2 (사용자 확정 2026-11-28)
     hLower: false,           // 길이 하한 미적용(상한만): 하한 강제 시 표준안 공석 다발 — 사용자 확인 대상 (2026-11-28)
@@ -320,10 +321,13 @@
     const noBrgMsg = '외경 상한 내 외력·수명 충족 출력 베어링 없음';
 
     // 3안 일관성(사용자 D010): 경량 < 표준 < 고토크 (정격·질량), 경량은 표준보다 RULE.lightMassGap(20%) 이상 가벼움
+    const pool = [];                                            // 추가 후보 (사용자 2A: 다양한 조합 최대한 노출)
     const lights = await searchRole('light', -Infinity, -Infinity, 6);
+    lights.forEach(r => pool.push(['light', r]));
     if (lights.length) {
       const minCap = Math.min(...lights.map(r => r.cap)), minMass = Math.min(...lights.map(r => r.mass));
       const stds = await searchRole('standard', minCap + 1e-3, minMass / (1 - RULE.lightMassGap) - 1e-9, 8);
+      stds.forEach(r => pool.push(['standard', r]));
       // 경량 순위대로, 조건(정격↑·20% 이상 무거움)을 만족하는 표준이 있는 첫 경량안 채택
       let pair = null;
       for (const L of lights) {
@@ -338,10 +342,12 @@
     } else {
       miss('light', lights.noBrg ? noBrgMsg : '역할 창(여유율 0~5%·외경·길이) 충족안 없음');
       const stds = await searchRole('standard', -Infinity, -Infinity, 4);
+      stds.forEach(r => pool.push(['standard', r]));
       if (stds[0]) results.standard = finalize('standard', stds[0]); else miss('standard', stds.noBrg ? noBrgMsg : '역할 창 충족안 없음');
     }
     const prev = results.standard || results.light;
     const highs = await searchRole('high', prev ? prev.cap + 1e-3 : -Infinity, prev ? prev.mass - 1e-12 : -Infinity, 4);
+    highs.forEach(r => pool.push(['high', r]));
     if (highs[0]) results.high = finalize('high', highs[0]);
     else miss('high', highs.noBrg ? noBrgMsg : prev ? '역할 창 안에서 ' + (results.standard ? '표준안' : '경량안') + '보다 정격 높은 안 없음' : '역할 창 충족안 없음');
 
@@ -354,7 +360,25 @@
       if (seen.has(k)) { missingRoles.push({ roleId, title: ROLES[roleId].title, reason: '다른 역할과 동일안' }); continue; }
       seen.add(k); recommendations.push(r);
     }
-    return { engine: 'v3-stage-db', recommendations, missingRoles, tried, diag, ms: Date.now() - t0,
+    // 추가 후보: 역할 조건을 만족했지만 대표로 뽑히지 않은 조합 (같은 잇수·치폭 중복 제외, 최대 RULE.extraMax)
+    const keyOf = r => r.gearKey + '|' + (r.bs || []).join('/');
+    const used = new Set(recommendations.map(keyOf));
+    const extras = [];
+    for (const [roleId, r] of pool.sort((x, y) => x[1].mass - y[1].mass)) {
+      if (extras.length >= RULE.extraMax) break;
+      const k = keyOf(r);
+      if (used.has(k)) continue;
+      used.add(k);
+      const fin = finalize(roleId, r);
+      extras.push({ ...fin, roleId: undefined, extraOf: roleId, role: '추가 · ' + ROLES[roleId].title.split('·')[0] + ' 조건' });
+    }
+    // 빈 카드가 있으면 탐색 폭을 넓혀 한 번 더 (사용자 3A)
+    if (recommendations.length < 3 && !opt.exhaustive && !opt._retried) {
+      const again = await run(baseDesign, rawSpec, env, { ...opt, exhaustive: true, _retried: true });
+      again.retried = true;
+      if (again.recommendations.length >= recommendations.length) return again;
+    }
+    return { engine: 'v3-stage-db', recommendations, extras, missingRoles, tried, diag, ms: Date.now() - t0,
       basis: { db: db.basis, roles: ROLES } };
   }
 

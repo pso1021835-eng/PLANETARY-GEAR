@@ -11,6 +11,7 @@
     input: { Trated: 20, ratio: 16, OD: 90, H: 55, hollow: '' },
     recs: [],
     missingRoles: [],
+    extras: [],
     separateComparison: null,
     improvements: [],
     pick: 0,
@@ -57,13 +58,15 @@
     D.req.Lmax = blank(S.input.H) ? AUTO_L : Math.max(15, +S.input.H);
     D.req.lifeH = 20000; // 사용자 Q5: 정격 수명 기본 20,000 h
     D.req.rpm = 2000;
-    D.req.ext = { Fr: 80, Fa: 30, M: 10 };
+    // 관절 외력 기본값 = 정격 토크 비례 (사용자 2026-11-28 1A, 가정값): T=20 N·m이면 80/30/10
+    D.req.ext = { Fr: +(4 * T).toFixed(2), Fa: +(1.5 * T).toFixed(2), M: +(0.5 * T).toFixed(2) };
     D.req.duty = [{ torque: 100, time: 100, rpm: 0, mode: 'rated' }];
     D.loads.kgMode = 'agma';
     D.loads.KA = 1.25; // 사용자 Q1: 사용계수 KA 기본 1.25 (로봇 관절 충격)
     return D;
   }
 
+  const selRec = () => S.pick >= 100 ? (S.extras || [])[S.pick - 100] : S.recs[S.pick];
   const capOf = r => r.cap ?? r.reducerCap ?? 0;
   const massGOf = r => Math.round((r.mass ?? 0) * 1000);
   const roleOf = (r, i) => r.role || ['표준 균형', '저관성·고효율·경량', '고토크·고강성'][i] || `추천 ${i + 1}안`;
@@ -145,11 +148,13 @@
     }).join('') + S.missingRoles.map(({ roleId, title, reason }) =>
       `<article class="sp-opt" data-sp-missing="${esc(roleId)}"><div class="sp-role">${esc(title)}</div><p class="note">대안 없음</p>${reason ? `<p class="note" data-sp-missing-reason="${esc(roleId)}">이유: ${esc(reason)}</p>` : ''}</article>`).join('');
     const notesHTML = S.msg && !S.busy ? `<p class="note" role="status">${esc(S.msg)}</p>` : '';
+    // 추가 후보 (사용자 2A): 역할 조건은 만족했지만 대표로 뽑히지 않은 조합 — 클릭하면 아래에 표시
+    const extrasHTML = (S.extras || []).length ? `<details class="sp-extras" ${S.pick >= 100 ? 'open' : ''}><summary>다른 조합 ${S.extras.length}개 더 보기</summary><div class="scroll"><table><thead><tr><th>조건</th><th>허용 정격</th><th>여유율</th><th>질량</th><th>외경×길이</th><th>모듈·잇수</th><th>베어링</th></tr></thead><tbody>${S.extras.map((r, j) => `<tr data-sp-pick="${100 + j}" tabindex="0" role="button" class="${S.pick === 100 + j ? 'sel' : ''}"><td>${esc(r.role)}</td><td>${capOf(r).toFixed(1)} N·m</td><td>${marginPctOf(r, reqT) >= 0 ? '+' : ''}${marginPctOf(r, reqT).toFixed(1)}%</td><td>${massGOf(r)} g</td><td>Ø${Math.max(r.ringOD ?? 0, r.OD ?? 0).toFixed(0)}×${r.H.toFixed(0)}</td><td>${esc((r.stages || []).map(s => 'm' + s.m + ' ' + s.s + '/' + s.p + '/' + s.R + '×' + s.n).join(' + '))}</td><td>${esc(r.bearing?.model || '—')}</td></tr>`).join('')}</tbody></table></div></details>` : '';
     const improvementHTML = S.improvements.length ? `<details><summary>미달안과 개선 조치</summary>${S.improvements.map(({ title, reasons, actions }) =>
       `<p class="note"><b>${esc(title)}</b> · ${esc(reasons.join(' · '))}</p><ul class="note">${actions.map(w =>
         `<li>${esc(w.action)} · ${w.applied ? `${w.feasible ? '충족' : '미달'} · ${w.cap.toFixed(2)} N·m · ${w.massG.toFixed(1)} g` : esc(w.note)}</li>`).join('')}</ul>`).join('')}</details>` : '';
 
-    const sel = S.recs[S.pick];
+    const sel = selRec();
     let sumHTML = '<p class="note">위에서 추천안을 선택하면 3D 형상과 판정 요약이 표시됩니다.</p>';
     if (sel) {
       const cap = capOf(sel), fails = failOf(sel), ok = fails === 0, m = marginPctOf(sel, reqT), fs = brgFsOf(sel), fsE = brgEmergFsOf(sel), m0 = brgM0Of(sel);
@@ -168,7 +173,7 @@
           </div>
           <p class="sp-gov note" data-sp-sum-tier>감속비 <b>${sel.ratio.toFixed(2)}:1</b> · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · <b>${massGOf(sel)}g</b> · 지배: <b>${esc(sel.gov || '—')}</b> · 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')} (${esc(selSupply)})</b>${sel.modTierLabel ? ` · <b>${esc(sel.modTierLabel)}</b> (${esc((sel.stages || []).map(s => 'm' + s.m).join('+'))})` : ''}${sel.shiftApplied ? ' · <b>전위 적용</b>' : ''}</p>
           ${sel.grade5 && Number.isFinite(sel.grade5.cap) ? `<p class="note" data-sp-grade5>ISO 5급 적용 시: 허용 정격 <b>${sel.grade5.cap.toFixed(1)} N·m</b> (${sel.grade5.capGainPct >= 0 ? '+' : ''}${(sel.grade5.capGainPct ?? 0).toFixed(1)}%) · 여유율 ${(sel.grade5.marginPct ?? 0) >= 0 ? '+' : ''}${(sel.grade5.marginPct ?? 0).toFixed(1)}%</p>` : ''}
-          <p class="note" data-sp-basis>적용 기준(가정값): ISO 6급 · 사용계수 KA 1.25 · 정격 수명 20,000 h · 관절 외력 Fr 80 N · Fa 30 N · M 10 N·m (기본 표) · 피크·비상 정적 SF ≥ 1.2</p>
+          <p class="note" data-sp-basis>적용 기준(가정값): ISO 6급 · 사용계수 KA 1.25 · 정격 수명 20,000 h · 관절 외력 Fr 4·T N · Fa 1.5·T N · M 0.5·T N·m (정격 토크 비례) · 피크·비상 정적 SF ≥ 1.2</p>
           ${S.msg ? `<p class="note good" id="spMsg">${esc(S.msg)}</p>` : ''}
         </div>
         <div class="sp-actions">
@@ -198,7 +203,7 @@
       <section>
         <p class="sp-step">2단계 · 추천 3안 비교 (클릭해 선택)</p>
         <div class="sp-cards3" id="spCards">${cardsHTML || `<div class="sp-empty note">${esc(S.busy ? S.prog || '추천 제원을 계산하고 있습니다…' : '요구 조건을 입력하고 [추천 제원 찾기]를 누르세요.')}</div>`}</div>
-        ${notesHTML}${improvementHTML}${comparisonHTML(S.separateComparison)}
+        ${notesHTML}${extrasHTML}${improvementHTML}${comparisonHTML(S.separateComparison)}
       </section>
 
       <section class="card">
@@ -216,7 +221,7 @@
 
   function mountSelected3D(m, hooks) {
     dispose3D();
-    const sel = S.recs[S.pick];
+    const sel = selRec();
     const host = m.querySelector('#spViewer');
     if (!sel || !host || !root.THREE || !root.PGD3D) return;
     const { E, C, PG } = hooks.env();
@@ -244,7 +249,7 @@
     S.fieldErr = inputErrors();
     if (Object.keys(S.fieldErr).length) { S.msg = ''; hooks.render(); return; }
     S.busy = true; S.msg = ''; S.prog = exhaustive ? '전체 조합 탐색 중… (수십 초 걸릴 수 있음)' : '후보 탐색 중…';
-    S.missingRoles = []; S.separateComparison = null; S.improvements = [];
+    S.missingRoles = []; S.extras = []; S.separateComparison = null; S.improvements = [];
     hooks.render();
     const { E, C, PG } = hooks.env();
     const D = buildBaseDesign(E);
@@ -259,6 +264,7 @@
       S.busy = false; S.prog = ''; S.worker = null;
       const recommendations = res?.recommendations || [];
       S.recs = recommendations.filter(r => r.roleId);
+      S.extras = res?.extras || [];
       S.missingRoles = res?.missingRoles || [];
       S.separateComparison = res?.separateComparison || null;
       S.improvements = recommendations.filter(r => !r.fullyFeasible).map(r => ({
@@ -328,7 +334,7 @@
     m.querySelectorAll('[data-sp-pick]').forEach(el => {
       const pickFn = () => {
         S.pick = +el.dataset.spPick; S.msg = '';
-        if (S.recs[S.pick]) hooks.applySilent(applyReqToDesign(S.recs[S.pick]));
+        if (selRec()) hooks.applySilent(applyReqToDesign(selRec()));
         hooks.render();
       };
       el.onclick = pickFn;
@@ -336,12 +342,12 @@
     });
     const repBtn = m.querySelector('#spReport');
     if (repBtn) repBtn.onclick = () => {
-      if (S.recs[S.pick]) hooks.applySilent(applyReqToDesign(S.recs[S.pick]));
+      if (selRec()) hooks.applySilent(applyReqToDesign(selRec()));
       hooks.go('report');
     };
     const saveBtn = m.querySelector('#spSave');
     if (saveBtn) saveBtn.onclick = async () => {
-      if (S.recs[S.pick]) hooks.applySilent(applyReqToDesign(S.recs[S.pick]));
+      if (selRec()) hooks.applySilent(applyReqToDesign(selRec()));
       const res = await hooks.saveCurrent();
       S.msg = res?.ok ? `내 설계에 저장 완료 (Rev ${res.record?.rev || 1})` : (res?.error || '저장 실패');
       hooks.render();

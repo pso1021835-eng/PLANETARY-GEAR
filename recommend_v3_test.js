@@ -77,6 +77,7 @@ function base(T, i, OD, H) {
         if (r.roleId === 'high') assert.ok(r.stages[1].m >= r.stages[0].m, `${tag} 고토크 2단 모듈 ≥ 1단`);
       }
     }
+    for (const x of res.extras || []) assert.ok(x.fullyFeasible && x.extraOf && x.cap >= T - 1e-6, `${tag} 추가 후보 충족`);
     if (by.light && by.standard) assert.ok(by.light.mass <= 0.8 * by.standard.mass + 1e-12 && by.light.cap < by.standard.cap, `${tag} 일관성: 경량은 표준보다 20% 이상 가볍고 정격 낮음`);
     if (by.standard && by.high) assert.ok(by.standard.cap < by.high.cap && by.standard.mass < by.high.mass, `${tag} 일관성: 표준 < 고토크`);
     if (by.standard && by.standard.stages.length >= 2) assert.equal(by.standard.type, 'shared', `${tag} 표준 링 공유 우선`);
