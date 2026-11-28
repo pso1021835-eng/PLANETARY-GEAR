@@ -53,6 +53,8 @@ jobs:
         run: node storage_test.js
       - name: 1페이지 리포트 · 기어 제원표 · 2D 도면 정합 (D007)
         run: node report_test.js
+      - name: 썬 동심 베어링 강성·내부틈새 → Kγ (Palmgren/Harris + ISO 5753-1)
+        run: node sun_bearing_test.js
       - name: 유성 베어링 · 핀 독립 검증
         run: node bearing_pin_verify_test.js
       - name: 역구동 하중 경로 및 효율
