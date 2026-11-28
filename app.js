@@ -2280,9 +2280,10 @@ $('#recGo').onclick = async () => {
     const phaseLabel = { shortlist: '후보 탐색', eval: '정밀 계산·장착 검증', whatif: '개선안(What-if) 시뮬레이션' };
     let R2;
     try {
+      const relaxRatio = relaxInteger && !Number.isInteger(+spec.ratio);
       R2 = await runRecV2(design, {
         ratio: spec.ratio, OD: spec.OD, H: spec.H, hollow: spec.hollow, mods: spec.mods, betas: spec.betas,
-        modes: spec.modes, relaxInteger: relaxInteger && !Number.isInteger(+spec.ratio), ratioTolPct: relaxInteger && !Number.isInteger(+spec.ratio) ? 1 : 0,
+        modes: spec.modes, relaxInteger: relaxRatio, ratioTolPct: relaxRatio ? Math.min(1, spec.ratioTolPct > 0 ? +spec.ratioTolPct : 1) : 0,
       }, {
         signal: ac.signal,
         onProgress: ev => setProg(`${phaseLabel[ev.phase] || ev.phase}… ${ev.done}/${ev.total} (${ev.pct}%)`, ev.pct),
@@ -2338,9 +2339,10 @@ $('#recGo').onclick = async () => {
 
     const missTxt = (R2.missingRoles || []).length ? `<p class="note" data-rec-missing><b>대안 없음:</b> ${esc(R2.missingRoles.map(m => m.title).join(' · '))} — 질량·정격 조건을 동시에 만족하는 서로 다른 조합이 없습니다.</p>` : '';
     const sepCmp = R2.separateComparison && window.PGDSimpleUI?.comparisonHTML ? window.PGDSimpleUI.comparisonHTML(R2.separateComparison) : '';
-    out.innerHTML = brgBanner + covBanner + missTxt + sepCmp +
+    out.innerHTML = brgBanner + covBanner + missTxt +
       `<div class="scroll"><table><tr><th>순위</th><th class="l">대표 역할</th><th>구성 · β</th><th>감속비</th><th class="l">제원 (모듈 · 잇수 · 유성 · 치폭 · 등급)</th><th>질량 · 1단 관성</th><th>허용 토크<br><small>N·m · 출력</small></th><th class="l">출력 베어링 · 장착</th><th class="l">근거 · What-if</th><th>외경 × 높이</th><th></th></tr>
-      ${recs.map((r, k) => `<tr class="${k === 0 && r.fullyFeasible ? 'gov' : ''}"><td>${r.rank}</td><td class="l">${esc(r.role)}</td><td>${typeName[r.type]}<br><small class="note">β ${r.beta}°</small></td><td><b>${fmt(r.ratio, 3)}</b></td><td class="l">${stgTxt(r)}</td><td>${fmt(r.mass * 1000, 0)} g<br><small class="note">J ${fmt(r.dynamics.J_eq * 1e3, 5)} g·m²</small></td><td>${capBar(r)}<br><small class="note">밸런스 ${fmt(r.balance * 100, 0)}%</small></td><td class="l">${bearingDetails(r)}<br>${mLab[r.mountStatus] || r.mountStatus}</td><td class="l">${evDetails(r)}</td><td>Ø${fmt(r.OD, 1)} × ${fmt(r.H, 1)}</td><td><button class="btn" type="button" data-rec="${k}">적용</button></td></tr>`).join('')}</table></div>`;
+      ${recs.map((r, k) => `<tr class="${k === 0 && r.fullyFeasible ? 'gov' : ''}"><td>${r.rank}</td><td class="l">${esc(r.role)}</td><td>${typeName[r.type]}<br><small class="note">β ${r.beta}°</small></td><td><b>${fmt(r.ratio, 3)}</b></td><td class="l">${stgTxt(r)}</td><td>${fmt(r.mass * 1000, 0)} g<br><small class="note">J ${fmt(r.dynamics.J_eq * 1e3, 5)} g·m²</small></td><td>${capBar(r)}<br><small class="note">밸런스 ${fmt(r.balance * 100, 0)}%</small></td><td class="l">${bearingDetails(r)}<br>${mLab[r.mountStatus] || r.mountStatus}</td><td class="l">${evDetails(r)}</td><td>Ø${fmt(r.OD, 1)} × ${fmt(r.H, 1)}</td><td><button class="btn" type="button" data-rec="${k}">적용</button></td></tr>`).join('')}</table></div>` +
+      sepCmp;
     out.querySelectorAll('[data-rec]').forEach(btn => btn.onclick = () => { const r = REC[+btn.dataset.rec]; D = JSON.parse(JSON.stringify(r.D)); $('#dname').value = D.name; $('#recDlg').close(); changed(); });
     return;
   }

@@ -131,7 +131,7 @@
   function autoBearingFits(b, spec) {
     return b.C0 > 0 && bearingSupplyTier(b) <= 5 &&
       (!(spec.hollow > 0) || b.d >= spec.hollow - 1e-9) &&
-      (!(spec.OD > 0) || b.D < spec.OD) &&
+      (!(spec.OD > 0) || b.D < spec.OD - 1e-9) &&
       (!(spec.H > 0) || b.B <= Math.max(6, 0.35 * spec.H) + 1e-9);
   }
 
@@ -1659,7 +1659,7 @@
     if (high) used.add(representativeKey(high));
 
     const midpoint = light && high ? (light.OD + high.OD) / 2 : null;
-    const standard = general.filter(r => available(r) && (!light || r.mass >= light.mass) && (!high || (r.cap <= high.cap && r.mass <= high.mass)))
+    const standard = general.filter(r => available(r) && (!light || r.mass >= light.mass) && (!high || r.cap <= high.cap))
       .sort((a, b) => bySupply(a, b) ||
         (midpoint == null ? 0 : compareQuantized(Math.abs(a.OD - midpoint), Math.abs(b.OD - midpoint), 10)) ||
         cmpStandard(a, b))[0];
@@ -1805,6 +1805,7 @@
     }
     req.ratio = ratio;
 
+    const relaxRatio = !!rawSpec.relaxInteger && !Number.isInteger(ratio);
     const spec = {
       ratio,
       OD: rawSpec.OD ?? req.Dmax ?? 0,
@@ -1813,8 +1814,8 @@
       mods: (rawSpec.mods?.length ? rawSpec.mods : RULE.mods).slice().sort((a, b) => a - b),
       betas: (rawSpec.betas?.length ? rawSpec.betas : RULE.betas).slice().sort((a, b) => a - b),
       modes: rawSpec.modes || { one: true, shared: true, sep: true },
-      strictInteger: !rawSpec.relaxInteger || Number.isInteger(ratio),
-      ratioTolPct: rawSpec.relaxInteger && !Number.isInteger(ratio) ? 1 : 0,
+      strictInteger: !relaxRatio,
+      ratioTolPct: relaxRatio ? Math.min(1, rawSpec.ratioTolPct > 0 ? +rawSpec.ratioTolPct : 1) : 0,
       allowCarburize: rawSpec.allowCarburize !== false,
       basis: rawSpec.basis || baseDesign.loads?.basis || 'iso',
       bearing: rawSpec.bearing || null,
@@ -1849,8 +1850,8 @@
         { name: 'n4to6-zero', ns: RULE.planetExtended, allowShift: false, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: 2 },
       ],
       [
-        { name: 'n3-shift', ns: RULE.planetPrimary, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: Math.max(2, (opt.groupKeep || RULE.groupKeep) - 1) },
-        { name: 'n4to6-shift', ns: RULE.planetExtended, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: 2 },
+        { name: 'n3-shift', ns: RULE.planetPrimary, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: Math.min(2, opt.groupKeep || RULE.groupKeep) },
+        { name: 'n4to6-shift', ns: RULE.planetExtended, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: 1 },
       ],
     ];
 
@@ -1873,11 +1874,15 @@
     }
 
     const lightPriority = bearingPool.map((entry, idx) => ({ entry, idx, tier: entry.lightSupplyTier ?? bearingLightSupplyTier(entry.b) }))
-      .sort((a, b) => a.tier - b.tier || a.entry.b.mass - b.entry.b.mass || bearingId(a.entry.b).localeCompare(bearingId(b.entry.b)));
+      .sort((a, b) => a.tier - b.tier || a.entry.b.D - b.entry.b.D || a.entry.b.B - b.entry.b.B ||
+        (a.entry.b.mass || 0) - (b.entry.b.mass || 0) || bearingId(a.entry.b).localeCompare(bearingId(b.entry.b)));
     const exploredPasses = new Set();
+    const physPassResult = new Map();
+    const bearingPhysKey = b => `${b.d}|${b.D}|${b.B}|${dpOf(b)}|${b.C}|${b.C0}|${b.mass ?? ''}|${b.r ?? ''}`;
 
     const runBearingPasses = async (bEntry, bi, passes, stopFn, maxTier = Infinity) => {
       const bId = bearingId(bEntry.b);
+      const pKey = bearingPhysKey(bEntry.b);
       for (const tierStage of tierStages) {
         if (tierStage.tier > maxTier || stopFn()) break;
         checkAbort(signal);
@@ -1888,6 +1893,8 @@
           const visitKey = bId + "/" + tierStage.tier + "/" + pass.name;
           if (exploredPasses.has(visitKey)) continue;
           exploredPasses.add(visitKey);
+          const physVisitKey = pKey + "/" + tierStage.tier + "/" + pass.name;
+          if (physPassResult.get(physVisitKey) === false) continue;
           const baseKeep = pass.keep || opt.groupKeep || RULE.groupKeep;
           const tierKeep = tierStage.tier > 1 ? Math.max(1, baseKeep - 1) : baseKeep;
           const sl = await searchShortlistAsync(tierSpec, bEntry, pass, E, {
@@ -1907,6 +1914,7 @@
             onProgress?.({ phase: 'eval', done: 0, total: toEval.length, pct: 0 });
             await checkpoint(true);
           }
+          let foundFeasInPass = false;
           for (let i = 0; i < toEval.length; i++) {
             checkAbort(signal);
             const cand = toEval[i];
@@ -1918,7 +1926,10 @@
               row.lightOnly = !!bEntry.lightOnly;
               row.shiftApplied = row.stages.some(s => Math.abs(s.xs) > 1e-4 || Math.abs(s.xp) > 1e-4 || Math.abs(s.xr) > 1e-4);
               const invErrs = verifyInvariants(row, tierSpec, spec.strictInteger, evalEnv);
-              if (!invErrs.length) allEvaluated.push(row);
+              if (!invErrs.length) {
+                allEvaluated.push(row);
+                if (row.fullyFeasible) foundFeasInPass = true;
+              }
               else noteReject('불변량 오류: ' + invErrs.join('; '));
             } else {
               noteReject(row.why);
@@ -1928,6 +1939,7 @@
               await checkpoint();
             }
           }
+          physPassResult.set(physVisitKey, (physPassResult.get(physVisitKey) || false) || foundFeasInPass);
           if (stopFn()) break;
         }
         if (integerBlocked || stopFn()) break;
@@ -1967,6 +1979,8 @@
         const maxLightModTier = totalFeasibleCount() >= RULE.topMin ? modTierUsed : Infinity;
         for (const { entry, idx, tier } of lightPriority) {
           if (allEvaluated.some(r => r.fullyFeasible && r.lightSupplyTier < tier)) break;
+          const tierFeasBearings = new Set(allEvaluated.filter(r => r.fullyFeasible && r.lightSupplyTier === tier).map(r => bearingId(r.bearing)));
+          if (tierFeasBearings.size >= 2) break;
           const hasForBearing = () => allEvaluated.some(r => r.fullyFeasible && bearingId(r.bearing) === bearingId(entry.b));
           await runBearingPasses(entry, idx, passes, hasForBearing, maxLightModTier);
           if (integerBlocked) break;

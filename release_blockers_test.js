@@ -1,4 +1,4 @@
-// T30 배포 차단 B1~B7 재현 테스트 (두 간소 입력: 15/20/Ø66/35, 20/16/Ø90/55)
+// T30 배포 차단 B1~B7 회귀 테스트 (단위 경계조건 + 두 간소 입력: 15/20/Ø66/35, 20/16/Ø90/55)
 const assert = require('node:assert/strict');
 const E = require('./engine.js');
 globalThis.PGD = E;
@@ -20,15 +20,67 @@ function base(T, ratio, OD, H) {
   return D;
 }
 const key = r => JSON.stringify([Math.round(r.OD * 10), r.stages.map(s => [s.s, s.p, s.R])]);
+const synthRow = (overrides) => ({
+  fullyFeasible: true, failCount: 0, mountPending: false, shiftApplied: false,
+  modTier: 1, supplyTier: 1, lightSupplyTier: 1, lightOnly: false,
+  OD: 61, H: 35, mass: 0.4, cap: 20, balance: 0.95,
+  type: 'shared', beta: 0,
+  stages: [{ s: 24, p: 24, R: 72, n: 3, m: 0.6 }, { s: 24, p: 24, R: 72, n: 3, m: 0.6 }],
+  dynamics: { J_eq: 1e-6, eta1: 0.98, stiffnessOut: 1000 },
+  gearKey: 'k0', canonicalKey: 'c0',
+  ...overrides,
+});
 
 (async () => {
-  // B3: 같은 치수(50×66×8) RA5008/RAU5008 — 경량 전용 1순위 RAU5008이 후보에서 제거되면 안 됨
+  // B1 단위: 같은 경량 수급 순위에서 Ø51/500g 보다 Ø61/320g 를 경량안으로 선택 + 불변식 불가 시 공석
+  {
+    const a = synthRow({ OD: 51, mass: 0.500, cap: 20, gearKey: 'a', canonicalKey: 'a', stages: [{ s: 18, p: 18, R: 54, n: 3, m: 0.6 }, { s: 18, p: 18, R: 54, n: 3, m: 0.6 }] });
+    const b = synthRow({ OD: 61, mass: 0.320, cap: 22, gearKey: 'b', canonicalKey: 'b', stages: [{ s: 24, p: 24, R: 72, n: 3, m: 0.6 }, { s: 24, p: 24, R: 72, n: 3, m: 0.6 }] });
+    const top = V2.pickRepresentativeTop([a, b], 3);
+    const light = top.find(r => r.roleId === 'light');
+    assert.equal(light.OD, 61, 'B1 경량안: 질량 320g(Ø61)이 500g(Ø51)보다 우선');
+    assert.equal(top.find(r => r.roleId === 'high'), undefined, 'B1 고토크안: 경량안(22 N·m) 이상 조합 없으면 공석');
+  }
+
+  // B2 단위: 동일 외경 Ø76 + 양단 24/24/72 (공유 vs 분리, gearKey 상이) 대표안 중복 금지
+  {
+    const sh = synthRow({ OD: 76, mass: 0.50, cap: 25, type: 'shared', gearKey: 'sh', canonicalKey: 'sh' });
+    const sp = synthRow({ OD: 76, mass: 0.52, cap: 28, type: 'sep', beta: 12, gearKey: 'sp', canonicalKey: 'sp' });
+    const top = V2.pickRepresentativeTop([sh, sp], 3);
+    const roles = top.filter(r => r.roleId);
+    assert.equal(new Set(roles.map(key)).size, roles.length, 'B2 동일 외경+잇수 중복 배제');
+    assert.equal(roles.length, 1, 'B2 동일 조합 2건은 대표안 1슬롯만 점유');
+  }
+
+  // B3: 같은 치수(50×66×8) RA5008/RAU5008 중 RAU5008 유지 + RAU 실패 시 CRBT 보강 탐색
   {
     const req = base(20, 16, 90, 55).req;
     const pool = V2.selectBearingCandidates(req, { OD: 90, H: 55, hollow: null }, ENV.bearings).map(x => x.b.model);
     assert.ok(pool.includes('RAU5008'), `B3 경량 1순위 RAU5008 유지: ${pool.join(',')}`);
-    console.log('B3 bearing pool:', pool.join(','));
+    // RAU2005(extOk 충족·기어/장착 실패) + CRBT405A(Ø51 충족) + RA7008(Ø86) → RAU 실패 후 CRBT 로 경량안 도출
+    const dSub = base(10, 16, 90, 55);
+    dSub.req.ext = { Fr: 10, Fa: 5, M: 1 };
+    const subCat = ENV.bearings.filter(b => ['RAU2005', 'CRBT405A', 'RA7008'].includes(b.model));
+    const subPool = V2.selectBearingCandidates(dSub.req, { OD: 90, H: 55, hollow: null }, subCat).map(x => x.b.model);
+    assert.ok(subPool.includes('RAU2005') && subPool.includes('CRBT405A'), `B3 후보에 RAU2005·CRBT405A 모두 포함: ${subPool.join(',')}`);
+    const resSub = await V2.run(dSub, { ratio: 16, OD: 90, H: 55, hollow: null, mods: [0.4, 0.5, 0.6], betas: [0, 12] }, { ...ENV, bearings: subCat });
+    const ltSub = resSub.recommendations.find(r => r.roleId === 'light');
+    assert.ok(ltSub && ltSub.bearing.model === 'CRBT405A', `B3 RAU 실패 시 CRBT 자동 폴백: ${ltSub?.bearing?.model}`);
+    console.log('B3 bearing pool:', pool.join(','), '| RAU->CRBT fallback:', ltSub.bearing.model);
   }
+
+  // B4: 소수 목표비 22.5 에서 ratioTolPct=5 전달해도 ±1% 상한 강제
+  {
+    const d225 = base(15, 22.5, 90, 55);
+    const res225 = await V2.run(d225, { ratio: 22.5, OD: 90, H: 55, hollow: null, mods: [0.4, 0.6], betas: [0], relaxInteger: true, ratioTolPct: 5 }, ENV);
+    assert.equal(res225.strictInteger, false, 'B4 소수 목표 완화 허용');
+    assert.ok(res225.recommendations.length > 0, 'B4 소수 목표 후보 존재');
+    for (const r of res225.recommendations) {
+      assert.ok(Math.abs(r.ratio - 22.5) / 22.5 <= 0.01 + 1e-9, `B4 소수 감속비 ±1% 상한: ${r.ratio}`);
+    }
+  }
+
+  // B1~B7 통합: 두 간소 입력 (15/20/Ø66/35, 20/16/Ø90/55)
   const lines = [];
   for (const [T, i, OD, H] of [[15, 20, 66, 35], [20, 16, 90, 55]]) {
     const spec = { ratio: i, OD, H, hollow: null, mods: [0.4, 0.6, 0.5, 0.8, 0.7, 1.0], betas: [0, 12], relaxInteger: true, ratioTolPct: 5 };
@@ -41,19 +93,47 @@ const key = r => JSON.stringify([Math.round(r.OD * 10), r.stages.map(s => [s.s, 
     // B2: 대표안 중복 금지 + 빠진 역할은 missingRoles로 명시
     assert.equal(new Set(roles.map(key)).size, roles.length, `B2 ${tag} 대표안 중복`);
     assert.equal(roles.length + res.missingRoles.length, 3, `B2 ${tag} 역할 3개 = 표시 + 공석`);
-    // B1: 경량안 질량 최소, 고토크안 정격 최대
+    assert.equal(roles.length, 3, `B1/B2 ${tag} 두 기준 입력 모두 3안 확보`);
+    // B1: 경량안 질량 최소, 고토크안 정격 최대 (같은 수급·모듈 순위 전체 충족안 대비)
     const light = roles.find(r => r.roleId === 'light'), high = roles.find(r => r.roleId === 'high');
-    if (light) for (const r of roles) assert.ok(r.mass >= light.mass - 1e-12, `B1 ${tag} 경량안 질량 최소`);
-    if (high) for (const r of roles) assert.ok(r.cap <= high.cap + 1e-12, `B1 ${tag} 고토크안 정격 최대`);
-    const std = roles.find(r => r.roleId === 'standard');
-    if (std && high) assert.ok(std.mass <= high.mass + 1e-12, `B1 ${tag} 표준안이 고토크안보다 무겁지 않음`);
-    // B5: 분리 비교가 있으면 실제로 더 가벼워야 함
+    assert.ok(light && high, `B1 ${tag} 경량/고토크 존재`);
+    for (const r of roles) assert.ok(r.mass >= light.mass - 1e-12, `B1 ${tag} 경량안 질량 최소`);
+    for (const r of roles) assert.ok(r.cap <= high.cap + 1e-12, `B1 ${tag} 고토크안 정격 최대`);
+    for (const r of res.recommendations.filter(x => x.fullyFeasible && x.supplyTier === high.supplyTier && x.modTier === high.modTier)) {
+      assert.ok(r.cap <= high.cap + 1e-12, `B1 ${tag} 동일 순위 추가 충족안 정격(${r.cap}) ≤ 고토크(${high.cap})`);
+    }
+    // B6: 두 입력 모두 무전위 1순위로 3안 확보 → 전위 적용 0건
+    for (const r of res.recommendations.filter(x => x.fullyFeasible)) {
+      assert.equal(r.shiftApplied, false, `B6 ${tag} 무전위 단계에서 전위 적용 금지`);
+    }
+    // B5: Ø90 입력은 더 가벼운 분리 링 비교 포함
+    if (OD === 90) assert.ok(res.separateComparison, 'B5 Ø90 경량 분리 링 비교 제공');
     if (res.separateComparison) assert.ok(res.separateComparison.separate.massG < res.separateComparison.shared.massG, `B5 ${tag}`);
-    // B7: 미달안 전부 개선(What-if) 데이터 보유 (4위 이후 포함)
+    // B7: 미달안 전부 개선(What-if) 데이터 보유 (4위 이후 포함) + 베어링 개선 제약 준수
     for (const r of res.recommendations) if (!r.fullyFeasible) assert.equal(r.whatIf.length, 6, `B7 ${tag} rank ${r.rank} What-if`);
     const sum = roles.map(r => `${r.roleId}: 정격 ${r.cap.toFixed(2)} N·m · ${(r.mass * 1000).toFixed(1)} g · ${r.bearing.model}`).join(' | ');
     lines.push(`${tag} [found ${res.coverage.foundCount}, 공석 ${res.missingRoles.map(m => m.roleId).join(',') || '없음'}, 분리비교 ${res.separateComparison ? 'Y' : 'N'}, ${res.ms} ms] ${sum}`);
   }
+
+  // B7 단위: 4위 이후 미달안 What-if 생성 + 베어링 개선이 수급 1~5순위 & D < Dmax 엄수 (GC-02 OD=70)
+  {
+    const dTight = base(28, 20, 70, 32);
+    dTight.req.Tpeak = 70; dTight.req.Temerg = 95; dTight.req.rpm = 3500; dTight.req.lifeH = 8000;
+    dTight.req.ext = { Fr: 88.4, Fa: 92.4, M: 21 };
+    const rTight = await V2.run(dTight, { ratio: 20, OD: 70, H: 32, hollow: null, mods: [0.4, 0.5, 0.6, 0.7], betas: [0, 12] }, ENV);
+    assert.ok(rTight.recommendations.length >= 4, 'B7 4위 이상 미달안 존재');
+    for (const r of rTight.recommendations) {
+      assert.equal(r.whatIf.length, 6, `B7 rank ${r.rank} What-if 6건`);
+      const brgAct = r.whatIf.find(w => w.action.includes('베어링'));
+      assert.ok(brgAct, 'B7 베어링 개선 항목 존재');
+      if (brgAct.applied) {
+        // RA5008(D=66) 다음 상위 베어링이 D<70 && 수급 1~5순위 안에 없으므로 여기선 미적용이 정상, 적용 시 D<70 엄수
+        assert.ok(brgAct.OD < 70, `B7 베어링 상향 시 D<70 엄수: ${brgAct.OD}`);
+      }
+    }
+    console.log(`B7 shortfall rank4+ whatIf & bearing constraint: PASS (rows=${rTight.recommendations.length}, ${rTight.ms} ms)`);
+  }
+
   lines.forEach(l => console.log(l));
   console.log('release_blockers_test: PASS');
 })().catch(e => { console.error(e); process.exit(1); });
