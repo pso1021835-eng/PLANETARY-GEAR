@@ -631,11 +631,25 @@ function renderVerdict() {
   const unavailable = R?.verdict?.filter(missing) || [];
   const status = [failed.length && failed.length + '개 미달', unavailable.length && unavailable.length + '개 계산 불가'].filter(Boolean).join(' · ') || '계산 항목 충족';
   const ok = !failed.length && !unavailable.length;
-  const obFs = R?.outBearing?.s0 ?? R?.outBearing?.governing?.s0;
+  const ob = D?.outBearing, rawExt = D?.req?.ext;
+  const extList = Array.isArray(rawExt) ? rawExt : rawExt ? [rawExt] : [];
+  let obFs = NaN, obFsE = R?.outBearing?.governing?.s0;
+  if (ob?.C0 > 0 && ob?.dp > 0 && extList.length) {
+    const p0s = extList.map(e => (e.Fr || 0) + 2000 * (e.M || 0) / ob.dp + 0.44 * (e.Fa || 0)).filter(p => p > 0);
+    if (p0s.length) {
+      const p0Max = Math.max(...p0s);
+      obFs = ob.C0 / p0Max;
+      if (!Number.isFinite(obFsE)) {
+        const ke = D.req.Trated > 0 && D.req.Temerg > 0 ? Math.abs(D.req.Temerg / D.req.Trated) : 5;
+        obFsE = obFs / Math.max(1, ke);
+      }
+    }
+  }
   const fsTxt = Number.isFinite(obFs) ? (obFs > 99 ? '>99' : fmt(obFs, 1)) : '무부하';
+  const fsETxt = Number.isFinite(obFsE) ? (obFsE > 99 ? '>99' : fmt(obFsE, 1)) : '무부하';
   if (chip) {
     if (!R || R.errors?.length) chip.innerHTML = '<b class="bad">계산 불가</b>';
-    else chip.innerHTML = `<span>허용 정격 ${fmt(R.reducerCap, 1)} / 요구 정격 ${fmt(D.req.Trated, 1)} N·m · 피크 ${fmt(D.req.Tpeak, 1)} · 비상 ${fmt(D.req.Temerg, 1)} · 베어링 fs ${fsTxt}</span><span class="vb ${ok ? 'good' : 'bad'}">${status}</span><i>▾</i>`;
+    else chip.innerHTML = `<span>허용 정격 ${fmt(R.reducerCap, 1)} / 요구 정격 ${fmt(D.req.Trated, 1)} N·m · 피크 ${fmt(D.req.Tpeak, 1)} · 비상 ${fmt(D.req.Temerg, 1)} · 정격 fs ${fsTxt} · 비상 fs ${fsETxt}</span><span class="vb ${ok ? 'good' : 'bad'}">${status}</span><i>▾</i>`;
   }
   if (!R || R.errors?.length) { el.innerHTML = `<div class="kpi"><div class="label">계산 불가</div></div><ul class="warns">${(R?.errors || []).map(e => `<li>${esc(e)}</li>`).join('')}</ul><button type="button" class="btn" data-vgo="page:1-1">요구 조건 확인</button>`; bindVerdictLinks(el); return; }
   const bearing = R.bearingCap?.indexOf(R.reducerCap) >= 0 && R.reducerCap !== R.capacityLife;

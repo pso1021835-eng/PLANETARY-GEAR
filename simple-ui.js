@@ -60,6 +60,12 @@
     }
     return Infinity;
   };
+  const brgEmergFsOf = r => {
+    const se = r.bearingLimits?.s0Emerg;
+    if (fin(se)) return se;
+    const fs = brgFsOf(r);
+    return fin(fs) ? fs / 5 : Infinity;
+  };
   const brgM0Of = r => {
     if (fin(r.bearingLimits?.M0)) return r.bearingLimits.M0;
     const b = r.D?.outBearing;
@@ -85,19 +91,21 @@
     const reqT = Math.max(0.5, +inp.Trated || 20);
     const peakT = reqT * 2.5, emergT = reqT * 5;
     const cardsHTML = S.recs.length ? S.recs.map((r, i) => {
-      const cap = capOf(r), fails = failOf(r), m = marginPctOf(r, reqT), fs = brgFsOf(r);
+      const cap = capOf(r), fails = failOf(r), m = marginPctOf(r, reqT), fs = brgFsOf(r), fsE = brgEmergFsOf(r);
       const cls = fails === 0 ? 'ok' : fails <= 1 ? 'warn' : 'bad';
       const lbl = fails === 0 ? '충족' : `미달 ${fails}건`;
       const modLbl = r.modTierLabel || (r.modTier ? `모듈 ${r.modTier}순위` : '');
       const modStr = (r.stages || []).map(s => `m${s.m}`).join('+');
+      const brgModel = r.bearing?.model || r.D?.outBearing?.name || '—';
+      const shiftTag = r.shiftApplied ? ' · 전위 적용' : '';
       return `<article class="sp-opt ${i === S.pick ? 'sel' : ''}" data-sp-pick="${i}" tabindex="0" role="button" aria-pressed="${i === S.pick}">
         <div class="sp-opt-top"><span class="sp-role">${esc(roleOf(r, i))}</span><span class="sp-light ${cls}"><i></i>${esc(lbl)}</span></div>
         <div class="sp-big">${cap.toFixed(1)} <small>N·m (허용 정격)</small></div>
         <div class="sp-meta">
           <div>여유율 (요구 ${reqT.toFixed(1)} 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
-          <div>베어링 fs (기준 ≥3)<b data-sp-card-fs="${i}">fs ${fmtFs(fs)}</b></div>
+          <div>베어링 · 정격/비상 fs<b data-sp-card-fs="${i}">${esc(brgModel)} · fs ${fmtFs(fs)} / ${fmtFs(fsE)}</b></div>
           <div>피크 · 비상 (×2.5 / ×5)<b data-sp-card-req="${i}">${peakT.toFixed(0)} · ${emergT.toFixed(0)} N·m</b></div>
-          <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}</b></div>
+          <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}${shiftTag}</b></div>
         </div>
       </article>`;
     }).join('') : `<div class="sp-empty note">${S.busy ? esc(S.prog || '추천 제원을 계산하고 있습니다…') : '요구 조건 5항목을 입력하고 [추천 제원 찾기]를 누르면 최적 3안이 표시됩니다.'}</div>`;
@@ -105,7 +113,7 @@
     const sel = S.recs[S.pick];
     let sumHTML = '<p class="note">위에서 추천안을 선택하면 3D 형상과 판정 요약이 표시됩니다.</p>';
     if (sel) {
-      const cap = capOf(sel), fails = failOf(sel), ok = fails === 0, m = marginPctOf(sel, reqT), fs = brgFsOf(sel), m0 = brgM0Of(sel);
+      const cap = capOf(sel), fails = failOf(sel), ok = fails === 0, m = marginPctOf(sel, reqT), fs = brgFsOf(sel), fsE = brgEmergFsOf(sel), m0 = brgM0Of(sel);
       sumHTML = `
         <div>
           <div class="sp-sum-head">
@@ -116,9 +124,9 @@
             <div class="sp-kpi"><span>허용 정격 / 요구 정격</span><b data-sp-sum-req>${cap.toFixed(1)} / ${reqT.toFixed(1)} N·m</b></div>
             <div class="sp-kpi"><span>여유율 (요구 정격 대비)</span><b class="${m >= 0 ? 'good' : 'bad'}" data-sp-sum-margin>${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
             <div class="sp-kpi"><span>피크 · 비상 (×2.5 / ×5)</span><b data-sp-sum-pe>${peakT.toFixed(1)} · ${emergT.toFixed(1)} N·m</b></div>
-            <div class="sp-kpi"><span>베어링 fs (M0 점검)</span><b data-sp-sum-fs>fs ${fmtFs(fs)}${fin(m0) ? ` · M0 ${m0.toFixed(1)} N·m` : ''}</b></div>
+            <div class="sp-kpi"><span>정격 fs · 비상 fs (M0 점검)</span><b data-sp-sum-fs>정격 ${fmtFs(fs)} · 비상 ${fmtFs(fsE)}${fin(m0) ? ` · M0 ${m0.toFixed(1)}` : ''}</b></div>
           </div>
-          <p class="sp-gov note" data-sp-sum-tier>감속비 <b>${sel.ratio.toFixed(2)}:1</b> · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · <b>${massGOf(sel)}g</b> · 지배: <b>${esc(sel.gov || '—')}</b> · 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')}</b>${sel.modTierLabel ? ` · <b>${esc(sel.modTierLabel)}</b> (${esc((sel.stages || []).map(s => 'm' + s.m).join('+'))})` : ''}</p>
+          <p class="sp-gov note" data-sp-sum-tier>감속비 <b>${sel.ratio.toFixed(2)}:1</b> · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · <b>${massGOf(sel)}g</b> · 지배: <b>${esc(sel.gov || '—')}</b> · 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')}</b>${sel.modTierLabel ? ` · <b>${esc(sel.modTierLabel)}</b> (${esc((sel.stages || []).map(s => 'm' + s.m).join('+'))})` : ''}${sel.shiftApplied ? ' · <b>전위 적용</b>' : ''}</p>
           ${S.msg ? `<p class="note good" id="spMsg">${esc(S.msg)}</p>` : ''}
         </div>
         <div class="sp-actions">

@@ -106,13 +106,13 @@ async function checkGearSpecs(page, count, sharing) {
       chip: (document.querySelector('#vchip')?.textContent || '').trim(),
     }));
     assert.equal(check.cardMargin, check.sumMargin, '카드와 요약 여유율 통일');
-    assert.match(check.cardFs, /fs /, '카드 베어링 fs 표기');
+    assert.match(check.cardFs, /CRB.*fs .*\/ /, `카드 베어링 형번 + 정격/비상 fs 표기: ${check.cardFs}`);
     assert.match(check.cardTier, /모듈 [123]순위/, '카드 모듈 우선순위 표기');
     assert.match(check.sumTier, /모듈 [123]순위/, '요약 모듈 우선순위 표기');
     assert.ok(check.sumReq.includes('/ 20.0 N·m'), `요약 요구 정격 = 의뢰값 20.0 N·m: ${check.sumReq}`);
     assert.equal(check.sumPe, '50.0 · 100.0 N·m', `피크 2.5×(50) · 비상 5×(100) 표기: ${check.sumPe}`);
-    assert.match(check.sumFs, /fs .*M0/, `요약 베어링 fs + M0 점검 표기: ${check.sumFs}`);
-    assert.match(check.chip, /허용 정격.*요구 정격 20\.0 N·m.*피크 50\.0.*비상 100\.0.*베어링 fs/, `상단 칩 토크 기준 B 용어 통일: ${check.chip}`);
+    assert.match(check.sumFs, /정격 .*비상 .*M0/, `요약 정격/비상 fs + M0 점검 표기: ${check.sumFs}`);
+    assert.match(check.chip, /허용 정격.*요구 정격 20\.0 N·m.*피크 50\.0.*비상 100\.0.*정격 fs .*비상 fs/, `상단 칩 T22b 용어 통일: ${check.chip}`);
     assert.ok(!check.chip.includes('한계(베어링)'), '상단 칩 한계(베어링) 표기 제거');
     const chosen = await checkGearSpecs(page, 2);
     assert.notDeepEqual(chosen, first, '추천안 전환 시 치수표도 갱신');
