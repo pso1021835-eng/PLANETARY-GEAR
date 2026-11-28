@@ -97,13 +97,14 @@
       const modLbl = r.modTierLabel || (r.modTier ? `모듈 ${r.modTier}순위` : '');
       const modStr = (r.stages || []).map(s => `m${s.m}`).join('+');
       const brgModel = r.bearing?.model || r.D?.outBearing?.name || '—';
+      const supplyTag = r.supplyLabel || (r.supplyTier >= 1 && r.supplyTier <= 5 ? `베어링 ${r.supplyTier}순위` : '수급 확인 필요');
       const shiftTag = r.shiftApplied ? ' · 전위 적용' : '';
       return `<article class="sp-opt ${i === S.pick ? 'sel' : ''}" data-sp-pick="${i}" tabindex="0" role="button" aria-pressed="${i === S.pick}">
         <div class="sp-opt-top"><span class="sp-role">${esc(roleOf(r, i))}</span><span class="sp-light ${cls}"><i></i>${esc(lbl)}</span></div>
         <div class="sp-big">${cap.toFixed(1)} <small>N·m (허용 정격)</small></div>
         <div class="sp-meta">
           <div>여유율 (요구 ${reqT.toFixed(1)} 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %</b></div>
-          <div>베어링 · 정격/비상 fs<b data-sp-card-fs="${i}">${esc(brgModel)} · fs ${fmtFs(fs)} / ${fmtFs(fsE)}</b></div>
+          <div>베어링 · 정격/비상 fs<b data-sp-card-fs="${i}">${esc(brgModel)} (${esc(supplyTag)}) · fs ${fmtFs(fs)} / ${fmtFs(fsE)}</b></div>
           <div>피크 · 비상 (×2 / ×3)<b data-sp-card-req="${i}">${peakT.toFixed(0)} · ${emergT.toFixed(0)} N·m</b></div>
           <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}${shiftTag}</b></div>
         </div>
@@ -114,6 +115,7 @@
     let sumHTML = '<p class="note">위에서 추천안을 선택하면 3D 형상과 판정 요약이 표시됩니다.</p>';
     if (sel) {
       const cap = capOf(sel), fails = failOf(sel), ok = fails === 0, m = marginPctOf(sel, reqT), fs = brgFsOf(sel), fsE = brgEmergFsOf(sel), m0 = brgM0Of(sel);
+      const selSupply = sel.supplyLabel || (sel.supplyTier >= 1 && sel.supplyTier <= 5 ? `베어링 ${sel.supplyTier}순위` : '수급 확인 필요');
       sumHTML = `
         <div>
           <div class="sp-sum-head">
@@ -126,7 +128,7 @@
             <div class="sp-kpi"><span>피크 · 비상 (×2 / ×3)</span><b data-sp-sum-pe>${peakT.toFixed(1)} · ${emergT.toFixed(1)} N·m</b></div>
             <div class="sp-kpi"><span>정격 fs · 비상 fs (M0 점검)</span><b data-sp-sum-fs>정격 ${fmtFs(fs)} · 비상 ${fmtFs(fsE)}${fin(m0) ? ` · M0 ${m0.toFixed(1)}` : ''}</b></div>
           </div>
-          <p class="sp-gov note" data-sp-sum-tier>감속비 <b>${sel.ratio.toFixed(2)}:1</b> · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · <b>${massGOf(sel)}g</b> · 지배: <b>${esc(sel.gov || '—')}</b> · 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')}</b>${sel.modTierLabel ? ` · <b>${esc(sel.modTierLabel)}</b> (${esc((sel.stages || []).map(s => 'm' + s.m).join('+'))})` : ''}${sel.shiftApplied ? ' · <b>전위 적용</b>' : ''}</p>
+          <p class="sp-gov note" data-sp-sum-tier>감속비 <b>${sel.ratio.toFixed(2)}:1</b> · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · <b>${massGOf(sel)}g</b> · 지배: <b>${esc(sel.gov || '—')}</b> · 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')} (${esc(selSupply)})</b>${sel.modTierLabel ? ` · <b>${esc(sel.modTierLabel)}</b> (${esc((sel.stages || []).map(s => 'm' + s.m).join('+'))})` : ''}${sel.shiftApplied ? ' · <b>전위 적용</b>' : ''}</p>
           ${S.msg ? `<p class="note good" id="spMsg">${esc(S.msg)}</p>` : ''}
         </div>
         <div class="sp-actions">
@@ -216,12 +218,12 @@
     };
     if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
       try {
-        const w = new Worker('recommend-worker.js?v=t22b-2');
+        const w = new Worker('recommend-worker.js?v=t26-1');
         S.worker = w;
         w.onmessage = ({ data }) => {
           if (data.progress) {
             const p = data.progress;
-            S.prog = `${p.phase === 'eval' ? '정밀 평가' : '후보 탐색'} ${Math.round((p.pct || 0) * 100)}%`;
+            S.prog = `${p.phase === 'eval' ? '정밀 평가' : '후보 탐색'} ${Math.round(Math.min(100, p.pct || 0))}%`;
             const el = document.querySelector('#spProg');
             if (el) el.textContent = S.prog;
           } else if (data.result) { w.terminate(); finish(data.result); }
