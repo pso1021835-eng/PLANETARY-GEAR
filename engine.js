@@ -596,7 +596,7 @@
     const value = Math.min(n, Math.max(...loads) / Fmean);
     const sunShift = Math.hypot(sx, sy);
     const supLabel = sup.model
-      ? `썬 동심 베어링 ${sup.model} ${sup.clearance} (강성 ${ks.toFixed(1)} N/µm · 반경 유격 ${cs.toFixed(1)} µm · 이동 ${sunShift.toFixed(1)} µm)`
+      ? `썬 동심 베어링 ${sup.model} (강성 ${ks.toFixed(1)} N/µm · 틈새 0 가정(보수) · 이동 ${sunShift.toFixed(1)} µm)`
       : `썬 고정 지지 (강성 ${ks.toFixed(1)} N/µm${sup.src !== '직접 입력' ? ' = ' + sup.src : ''}, 유격 ${cs} µm)`;
     return { value, loads, src: '모델', note: `${supLabel} · 유성 위치오차 ${delta} µm · 경로 강성 ${kpath.toFixed(0)} N/µm`, sunShift };
   }
@@ -1075,7 +1075,7 @@
     const sb = D?.stages?.[stageIdx]?.sunBearing;
     const cat = sb?.model ? SUN_BEARINGS.find(b => b.model === sb.model) : null;
     if (!cat) return { ...SUN_SUPPORT };
-    const clr = sunBearingClearance(cat.d, sb.clearance || 'CN');
+    // 사용자 결정 B: 썬 동심 베어링 내부틈새 = 0 (예압 가정, 보수) — 반경 강성만 Kγ 힘평형에 반영
     // Palmgren (1959) / Harris Vol.1 Eq.(7.31): δr(mm) = 4.36e-4 · Qmax^(2/3) / Dw^(1/3), Qmax = 5·Fr/Z
     // 가정: 반경 하중 대용 Fr = max(0.05·C0, Fmean) (치합 평균접선력 Fmean 대용 및 C0×0.05 하한)
     const Fr = Math.max(0.05 * cat.C0, fin(Fmean) && Fmean > 0 ? Fmean : 0);
@@ -1083,9 +1083,9 @@
     const deltaUm = 4.36e-4 * Math.pow(Qmax, 2 / 3) / Math.pow(cat.Dw, 1 / 3) * 1000;
     const k = Fr / Math.max(deltaUm, 1e-6); // N/µm (할선 반경 강성)
     return {
-      k, play: clr.play, crRange: [clr.min, clr.max], model: cat.model, clearance: clr.cls,
+      k, play: 0, crRange: [0, 0], model: cat.model, clearance: '0',
       c0Src: cat.c0Src, FrRef: Fr,
-      src: `Palmgren/Harris + ISO 5753-1:2009 (${cat.c0Src} · Dw·Z 및 Fr=max(0.05·C0, Fmean) 가정)`,
+      src: `Palmgren/Harris 반경 강성 (${cat.c0Src} · 틈새 0 가정(보수) · Dw·Z 및 Fr=max(0.05·C0, Fmean) 가정)`,
     };
   }
 
@@ -1613,13 +1613,13 @@
     const hasSunBrg = ctx.stages.some(s => !!sunSupportK(D, s.i).model);
     const kgUsesModel = D.loads?.kgMode === 'model' && ctx.basis !== 'ideal';
     add('하중', '썬 동심 지지 베어링',
-      ctx.stages.map(s => { const k = sunSupportK(D, s.i); return k.model ? `${k.model} ${k.clearance}: ${k.k.toFixed(1)} N/µm · 반경유격 ${k.play.toFixed(1)} µm (Cr ${k.crRange[0]}~${k.crRange[1]} µm)${kgUsesModel ? '' : ` [미적용: Kγ=${D.loads?.kgMode}]`}` : `${k.k.toFixed(1)} N/µm · 유격 ${k.play} µm (미선택 가정)`; }).join(' / '),
-      hasSunBrg && kgUsesModel ? '가정' : '가정',
+      ctx.stages.map(s => { const k = sunSupportK(D, s.i); return k.model ? `${k.model}: ${k.k.toFixed(1)} N/µm · 틈새 0 가정(보수)${kgUsesModel ? '' : ` [미적용: Kγ=${D.loads?.kgMode}]`}` : `${k.k.toFixed(1)} N/µm · 틈새 0 가정(보수) (미선택 가정)`; }).join(' / '),
+      '가정',
       hasSunBrg
         ? (kgUsesModel
-          ? 'Palmgren(1959)/Harris Vol.1 Eq.(7.31) + ISO 5753-1:2009 표 1 · 가정: Dw·Z 동급 추정, 반경하중 Fr=max(0.05·C0, Fmean) 대용(6802 외 C0 추정)'
+          ? 'Palmgren(1959)/Harris Vol.1 Eq.(7.31) 반경 강성 · 내부틈새 0 가정(보수, 예압) · 가정: Dw·Z 동급 추정, 반경하중 Fr=max(0.05·C0, Fmean) 대용(6802 외 C0 추정)'
           : `현재 Kγ 계산 방식(${D.loads?.kgMode})으로 인해 Kγ 힘평형에 미적용 — 2-7 또는 5-6에서 힘평형 모델(model) 선택 시 반영`)
-        : '썬 지지 베어링 미선택 → 고정 가정 20 N/µm · 유격 0');
+        : '썬 지지 베어링 미선택 → 고정 가정 20 N/µm · 틈새 0 가정(보수)');
     if (ctx.basis === 'iso') add('하중', 'KHβ 치폭 오차', 'Fβx = |1.33·B1·fsh − B2·fHβ5| (ISO 6336-1:2019 방법 C)', '규격', 'fHβ5 = 5급 잇줄 기울기 공차, B1·B2 = 리드 수정별 · KISSsoft와 같은 방식 · Kv·KHα는 정밀도 등급 공차');
     else if (ctx.basis === 'ideal') add('하중', '오차·공차', '0 (이론 계산)', '이론', '피치·치형·잇줄 오차, 유성 위치 오차, 캐리어 평행도 = 0 · 공차는 시편 시뮬레이션(11-1)에서만 무작위로 반영');
     else add('하중', 'fma (잇줄 오차)', D.loads.fmaMode === 'worst' ? '최악합 (식 64)' : '제곱합 (식 66)', '규격', 'ISO 1328 공차 + 캐리어 핀 구멍 평행도 ' + D.loads.carrierParallel + ' µm');
