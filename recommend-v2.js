@@ -129,6 +129,13 @@
     return ({ 2: 1, 5: 2, 1: 3, 3: 4, 4: 5 }[t]) || 6;
   }
 
+  function autoBearingFits(b, spec) {
+    return b.C0 > 0 && bearingSupplyTier(b) <= 5 &&
+      (!(spec.hollow > 0) || b.d >= spec.hollow - 1e-9) &&
+      (!(spec.OD > 0) || b.D < spec.OD - 1e-9) &&
+      (!(spec.H > 0) || b.B <= Math.max(6, 0.35 * spec.H) + 1e-9);
+  }
+
   // ---- Stage 1-A: 베어링 치수·강성 산출 (단계 2 · Q4-C)
   function estimateRollerGeom(b) {
     const dp = dpOf(b);
@@ -253,10 +260,8 @@
   function selectBearingCandidates(req, opt, bearings) {
     const list = bearings || (root.PGDBearings && root.PGDBearings.crossRoller) || [];
     if (!list.length) return [];
-    const hollow = opt.hollow > 0 ? opt.hollow : 0;
     const Dmax = opt.OD > 0 ? opt.OD : (req.Dmax > 0 ? req.Dmax : Infinity);
     const Hmax = opt.H > 0 ? opt.H : (req.Lmax > 0 ? req.Lmax : Infinity);
-    const Bmax = Number.isFinite(Hmax) ? Math.max(6, 0.35 * Hmax) : Infinity;
 
     if (opt.bearing) {
       const target = String(opt.bearing).trim().toUpperCase().replace(/\s+/g, ' ');
@@ -268,11 +273,7 @@
     }
 
     // T26 사용자 확정: ① 베어링 외경 D < 최대 외경 (엄격 미만) ② 목록 외 시리즈(6순위) 자동 탐색 후보 완전 제외 (DB 보존·전문가 수동 지정만 허용)
-    const all = list.filter(b => {
-      if (!(b.C0 > 0) || b.d < hollow - 1e-9 || b.B > Bmax + 1e-9) return false;
-      if (Number.isFinite(Dmax) && !(b.D < Dmax - 1e-9)) return false;
-      return bearingSupplyTier(b) <= 5;
-    }).map(b => {
+    const all = list.filter(b => autoBearingFits(b, { ...opt, OD: Dmax, H: Hmax })).map(b => {
       const supplyTier = bearingSupplyTier(b);
       const lightSupplyTier = bearingLightSupplyTier(b);
       return { b, lim: evaluateBearingLimits(b, req), ver: isVerifiedBearing(b), supplyTier, lightSupplyTier, supplyLabel: bearingSupplyLabel(supplyTier) };
@@ -280,7 +281,7 @@
     if (!all.length) return [];
 
     // 외력·수명 충족 후보만 유지한 뒤, 동일 물리 치수(d×D×B)는 상위 수급 순위(작은 supplyTier) 1종으로 대표 압축
-    const byDim = new Map();
+    const byDim = new Map(), lightByDim = new Map();
     for (const item of all) {
       if (!item.lim.extOk) continue;
       const dk = `${item.b.d}x${item.b.D}x${item.b.B}`;
@@ -289,6 +290,11 @@
         || (item.supplyTier !== prev.supplyTier ? item.supplyTier < prev.supplyTier
           : ((Number(item.ver) - Number(prev.ver)) || (item.b.C0 - prev.b.C0) || prev.b.model.localeCompare(item.b.model)) > 0);
       if (better) byDim.set(dk, item);
+      const prevLight = lightByDim.get(dk);
+      if (!prevLight || (item.lightSupplyTier - prevLight.lightSupplyTier || Number(prevLight.ver) - Number(item.ver) ||
+        prevLight.b.C0 - item.b.C0 || bearingId(item.b).localeCompare(bearingId(prevLight.b))) < 0) {
+        lightByDim.set(dk, item);
+      }
     }
     const qualifying = [...byDim.values()];
     if (!qualifying.length) return [];
@@ -338,6 +344,8 @@
         pushUniq({ ...q, sizeRole: 'extra' });
       }
     }
+    // 경량용 동치수 대안은 일반 수급 탐색에는 추가하지 않는다.
+    for (const [key, item] of lightByDim) if (item !== byDim.get(key)) pushUniq({ ...item, sizeRole: 'light', lightOnly: true });
     return picked;
   }
 
@@ -1294,24 +1302,26 @@
     }
 
     // 2) 2단 강도 밸런스 (강한 단 치폭 → 약한 단 이동, 총 치폭 유지)
-    if (bs.length === 2 && !best.failKeys.has('env:H') && best.cap >= Ttarget * 0.4) {
-      for (let it = 0; it < 1; it++) {
-        const [c0, c1] = best.stageCap.map(s => s.out);
-        if (Math.min(c0, c1) / Math.max(c0, c1, 1e-9) >= RULE.balanceMinRatio) break;
-        const weak = c0 <= c1 ? 0 : 1, strong = 1 - weak;
-        const step = Math.min(2, Math.max(0.5, r05(bs[strong] * 0.2)));
-        if (bs[strong] - step < bMinOf(cand.stages[strong])) break;
+    const balanceTwoStage = async () => {
+      if (bs.length !== 2 || best.failKeys.has('env:H') || !(best.cap >= Ttarget * 0.4)) return;
+      const [c0, c1] = best.stageCap.map(s => s.out);
+      if (best.fullyFeasible && Math.min(c0, c1) / Math.max(c0, c1, 1e-9) >= RULE.balanceMinRatio) return;
+      const weak = c0 <= c1 ? 0 : 1, strong = 1 - weak;
+      const step0 = Math.min(2, Math.max(0.5, r05(bs[strong] * 0.2)));
+      for (const step of [...new Set([step0, 1.0, 0.5])].filter(x => x > 0 && bs[strong] - x >= bMinOf(cand.stages[strong]) - 1e-9)) {
         const nb = bs.slice();
         nb[strong] = +(nb[strong] - step).toFixed(1);
         nb[weak] = clampB(cand.stages[weak], nb[weak] + step);
-        if (nb.every((v, k) => v === bs[k])) break;
+        if (nb.every((v, k) => v === bs[k])) continue;
         const alt = await buildEval(nb, curOpts);
         if (alt.ok && sameTeethAndRatio(best, alt) && noRegression(best, alt) &&
             (alt.failCount < best.failCount || alt.cap > best.cap * (1 + RULE.improveThreshold))) {
           best = alt; bs = nb;
-        } else break;
+          break;
+        }
       }
-    }
+    };
+    await balanceTwoStage();
 
     // 단별 정격 강도만으로 잡은 치폭이 수명에 모자라면 유성 3개 후보의 약한 단에 남은 축방향 공간을 쓴다.
     if (cand.stages.every(s => s.n === 3)) {
@@ -1322,8 +1332,10 @@
         if (!gov || !best.failKeys.has(lifeKey) || best.fails.some(f => f.key !== lifeKey && f.key !== ratingKey)) break;
         const weak = gov.stage - 1;
         const headroom = spec.H > 0 ? f05(spec.H + 0.05 - best.H) : RULE.whatIfWidthDelta;
+        const needDelta = best.cap > 0 && Ttarget > best.cap ? r05(bs[weak] * (Ttarget / best.cap - 1) + 0.5) : RULE.whatIfWidthDelta;
+        const step = Math.min(Math.max(RULE.whatIfWidthDelta, needDelta), headroom);
         const nb = bs.slice();
-        nb[weak] = clampB(cand.stages[weak], bs[weak] + Math.min(RULE.whatIfWidthDelta, headroom));
+        nb[weak] = clampB(cand.stages[weak], bs[weak] + step);
         if (nb[weak] <= bs[weak]) break;
         const alt = await buildEval(nb, curOpts);
         if (!alt.ok || !sameTeethAndRatio(best, alt) || !noRegression(best, alt) || !(alt.R.spectrum.minLife > minLife)) break;
@@ -1335,7 +1347,7 @@
     // 3) 단계 22 재검토 (최대 maxReworkIters회): 미충족 후보(실현가능권 cap ≥ 0.55·Ttarget)에 대해 전위 최적화 → 5급 → 침탄(외치, m>0.4)
     let reworkCount = 0;
     const canImprove = () => !best.fullyFeasible && best.cap >= Ttarget * 0.55;
-    if (canImprove() && cand.type !== 'shared' && E.shiftCandidates && reworkCount < RULE.maxReworkIters) {
+    if (passOpts.allowShift && canImprove() && cand.type !== 'shared' && E.shiftCandidates && reworkCount < RULE.maxReworkIters) {
       reworkCount++;
       const Dt = clone(best.D);
       let mod = false;
@@ -1368,6 +1380,7 @@
       const alt = await buildEval(bs, o5);
       if (alt.ok && noRegression(best, alt) && (alt.failCount < best.failCount || alt.cap > best.cap * (1 + RULE.improveThreshold))) {
         best = alt; curOpts = o5;
+        if (!best.fullyFeasible) await balanceTwoStage();
       }
     }
 
@@ -1378,6 +1391,7 @@
       const alt = await buildEval(bs, oC);
       if (alt.ok && noRegression(best, alt) && (alt.failCount < best.failCount || alt.cap > best.cap * (1 + RULE.improveThreshold))) {
         best = alt; curOpts = oC;
+        if (!best.fullyFeasible) await balanceTwoStage();
       }
     }
 
@@ -1534,11 +1548,14 @@
 
     // 6) 상위 출력 베어링 1단계 (C0 더 큰 공식 확인 베어링)
     await tryAction('출력 베어링 1단계 상향', () => {
-      const nextB = allBearings
-        .filter(b => isVerifiedBearing(b) && b.C0 > row.bearing.C0 * 1.05)
-        .sort((a, b) => a.D - b.D || a.C0 - b.C0 || bearingId(a).localeCompare(bearingId(b)))[0];
-      if (!nextB) return { ok: false, why: '상위 공식 확인 베어링 없음' };
-      const lim2 = evaluateBearingLimits(nextB, base.req || {});
+      const next = allBearings
+        .filter(b => isVerifiedBearing(b) && autoBearingFits(b, spec) && b.C0 > row.bearing.C0 * 1.05)
+        .map(b => ({ b, lim: evaluateBearingLimits(b, { ...base.req, ratio: spec.ratio }) }))
+        .filter(({ lim }) => lim.extOk)
+        .sort((a, b) => bearingSupplyTier(a.b) - bearingSupplyTier(b.b) || a.b.D - b.b.D ||
+          a.b.C0 - b.b.C0 || bearingId(a.b).localeCompare(bearingId(b.b)))[0];
+      if (!next) return { ok: false, why: '외형·외력·수명을 충족하는 상위 공식 베어링 없음' };
+      const { b: nextB, lim: lim2 } = next;
       const cand2 = { ...row.cand, bearing: nextB, lim: lim2 };
       const Dt = buildDesign(base, spec, cand2, row.bs, row.opts, env.E);
       return evaluateDesign(Dt, spec, cand2, row.bs, { ...row.opts, fastStageCap: true }, env);
@@ -1577,10 +1594,10 @@
     if (a.fullyFeasible && b.fullyFeasible && Boolean(a.shiftApplied) !== Boolean(b.shiftApplied)) {
       return Number(Boolean(a.shiftApplied)) - Number(Boolean(b.shiftApplied));
     }
+    const mDiff = Number(a.mass > b.mass) - Number(a.mass < b.mass);
+    if (mDiff !== 0) return mDiff;
     const dDiff = compareQuantized(a.OD, b.OD, 10);
     if (dDiff !== 0) return dDiff;
-    const mDiff = compareQuantized(a.mass, b.mass, 1e5);
-    if (mDiff !== 0) return mDiff;
     const mtDiff = (a.modTier || 9) - (b.modTier || 9);
     if (mtDiff !== 0) return mtDiff;
     const jDiff = compareQuantized(a.dynamics.J_eq, b.dynamics.J_eq, 1e9);
@@ -1597,12 +1614,12 @@
     if (a.fullyFeasible && b.fullyFeasible && Boolean(a.shiftApplied) !== Boolean(b.shiftApplied)) {
       return Number(Boolean(a.shiftApplied)) - Number(Boolean(b.shiftApplied));
     }
-    const dDiff = compareQuantized(b.OD, a.OD, 10);
-    if (dDiff !== 0) return dDiff;
-    const cDiff = compareQuantized(b.cap, a.cap, 1e4);
-    if (cDiff !== 0) return cDiff;
     const mtDiff = (a.modTier || 9) - (b.modTier || 9);
     if (mtDiff !== 0) return mtDiff;
+    const cDiff = Number(b.cap > a.cap) - Number(b.cap < a.cap);
+    if (cDiff !== 0) return cDiff;
+    const dDiff = compareQuantized(b.OD, a.OD, 10);
+    if (dDiff !== 0) return dDiff;
     const kDiff = compareQuantized(b.dynamics.stiffnessOut || 0, a.dynamics.stiffnessOut || 0, 1e4);
     if (kDiff !== 0) return kDiff;
     return a.canonicalKey.localeCompare(b.canonicalKey);
@@ -1623,102 +1640,87 @@
     return [...bestByGear.values()];
   }
 
-  function pickRepresentativeTop(distinctRows, topN) {
+  const recommendationRoles = [
+    ['standard', '표준 균형'],
+    ['light', '저관성·고효율·경량'],
+    ['high', '고토크·고강성'],
+  ];
+
+  function representativeKey(r) {
+    if (!r.stages.every(s => Number.isInteger(s.s) && Number.isInteger(s.p) && Number.isInteger(s.R))) return r.gearKey;
+    return JSON.stringify([Math.round(r.OD * 10), r.stages.map(s => [s.s, s.p, s.R])]);
+  }
+
+  function standardRole(row, rows) {
+    const counts = row.stages.map(s => s.n);
+    const label = counts.every(n => n === counts[0]) ? 'n=' + counts[0] : '단별 n=' + counts.join('/');
+    const sameODThree = rows.filter(r => Math.abs(r.OD - row.OD) <= 0.05 && r.stages.every(s => s.n === 3));
+    const fallback = counts.some(n => n !== 3) && sameODThree.length && sameODThree.every(r => !r.fullyFeasible)
+      ? ': 동일 외경 n=3 미달' : '';
+    return '표준 균형 (' + label + fallback + ')';
+  }
+
+  function pickRepresentativeTop(rows, topN) {
+    const feasible = rows.filter(r => r.fullyFeasible);
     const used = new Set();
-    const feas = distinctRows.filter(r => r.fullyFeasible);
+    const available = r => !used.has(representativeKey(r));
+    const bySupply = (a, b) => (a.supplyTier ?? 6) - (b.supplyTier ?? 6);
+    const lightTier = r => r.lightSupplyTier ?? (r.bearing ? bearingLightSupplyTier(r.bearing) : r.supplyTier ?? 6);
 
-    // T26c + R-T26:
-    // ① 경량안: 경량 전용 수급 순위(THK RAU→IKO CRBT→THK RA→CRBS…8→CRBS…V) 최우선 + 최소 외경·질량
-    // ② 표준·고토크안: 일반 수급 순위(THK RA→THK RAU→CRBS…8→CRBS…V→CRBT) 상위 충족안 보존(하위 순위가 상위 대체 금지)
-    const lightBase = feas.length ? feas : distinctRows;
-    const pickLight = lightBase.slice().sort((a, b) => {
-      if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
-      const ltA = a.lightSupplyTier ?? (a.bearing ? bearingLightSupplyTier(a.bearing) : (a.supplyTier || 6));
-      const ltB = b.lightSupplyTier ?? (b.bearing ? bearingLightSupplyTier(b.bearing) : (b.supplyTier || 6));
-      if (ltA !== ltB) return ltA - ltB;
-      return cmpLightweight(a, b);
-    })[0] || null;
-    if (pickLight) used.add(pickLight.gearKey);
+    const light = feasible.slice().sort((a, b) => lightTier(a) - lightTier(b) || cmpLightweight(a, b))[0];
+    if (light) used.add(representativeKey(light));
+    const beatsLight = r => !light || (r.mass >= light.mass && r.cap >= light.cap);
+    const general = feasible.filter(r => !r.lightOnly);
+    const high = general.filter(r => available(r) && beatsLight(r)).sort((a, b) => bySupply(a, b) || cmpHighTorque(a, b))[0];
+    if (high) used.add(representativeKey(high));
 
-    // 표준·고토크 2슬롯: 일반 수급 상위 충족안을 먼저 보존하고, 빈 슬롯만 하위 순위에서 보충
-    const remFeas = feas.filter(r => !used.has(r.gearKey));
-    let stdHighPool = distinctRows.filter(r => !used.has(r.gearKey));
-    if (remFeas.length) {
-      const tierLocked = [];
-      const lockedKeys = new Set();
-      for (let tier = 1; tier <= 6; tier++) {
-        const tierFeas = remFeas.filter(r => (r.supplyTier || 6) === tier);
-        if (!tierFeas.length) continue;
-        if (tierLocked.length === 0 && tierFeas.length >= 2) {
-          stdHighPool = tierFeas;
-          break;
-        }
-        const need = 2 - tierLocked.length;
-        if (need <= 0) break;
-        if (tierFeas.length <= need) {
-          for (const r of tierFeas) {
-            if (!lockedKeys.has(r.gearKey)) { lockedKeys.add(r.gearKey); tierLocked.push(r); }
-          }
-        } else {
-          const cands = tierFeas.filter(r => !lockedKeys.has(r.gearKey));
-          const bestH = cands.slice().sort(cmpHighTorque)[0];
-          if (bestH) { lockedKeys.add(bestH.gearKey); tierLocked.push(bestH); }
-        }
-        if (tierLocked.length >= 2) {
-          stdHighPool = tierLocked;
-          break;
-        }
-      }
-      if (stdHighPool.length === distinctRows.filter(r => !used.has(r.gearKey)).length && tierLocked.length) {
-        stdHighPool = tierLocked;
-      }
+    const midpoint = light && high ? (light.OD + high.OD) / 2 : null;
+    const standard = general.filter(r => available(r) && (!light || r.mass >= light.mass) && (!high || r.cap <= high.cap))
+      .sort((a, b) => bySupply(a, b) ||
+        (midpoint == null ? 0 : compareQuantized(Math.abs(a.OD - midpoint), Math.abs(b.OD - midpoint), 10)) ||
+        cmpStandard(a, b))[0];
+
+    const choices = { standard, light, high };
+    // 역할 부여 전 불변식: 경량안 질량 최소 · 고토크안 정격 최대 · 대표키 중복 없음. 위반 역할은 공석(missingRoles) 처리.
+    const keys = new Set();
+    const selected = recommendationRoles.flatMap(([roleId, title]) => {
+      const row = choices[roleId];
+      if (!row) return [];
+      const key = representativeKey(row);
+      const violates = keys.has(key) ||
+        (roleId !== 'light' && light && row.mass < light.mass) ||
+        (roleId !== 'high' && high && row.cap > high.cap);
+      if (violates) return [];
+      keys.add(key);
+      used.add(key);
+      return [{ ...row, roleId, role: roleId === 'standard' ? standardRole(row, rows) : title }];
+    });
+
+    const rest = dedupeByGearCombo(rows)
+      .sort((a, b) => Number(b.fullyFeasible) - Number(a.fullyFeasible) || bySupply(a, b) || cmpStandard(a, b));
+    for (const row of rest) {
+      if (selected.length >= topN) break;
+      if (row.lightOnly || !available(row)) continue;
+      used.add(representativeKey(row));
+      selected.push({ ...row, role: row.fullyFeasible ? '추가 충족안' : (row.mountPending ? '장착 확인 필요' : '근접 미달안') });
     }
+    return selected;
+  }
 
-    const pickHigh = stdHighPool.slice().sort(cmpHighTorque)[0] || null;
-    if (pickHigh) used.add(pickHigh.gearKey);
-
-    const availStd = stdHighPool.filter(r => !used.has(r.gearKey));
-    let pickStd = null;
-    if (availStd.length) {
-      if (pickLight && pickHigh && pickHigh.OD - pickLight.OD > 1.0) {
-        const midOD = (pickLight.OD + pickHigh.OD) / 2;
-        const between = availStd.filter(r => r.OD > pickLight.OD + 0.5 && r.OD < pickHigh.OD - 0.5);
-        if (between.length) {
-          between.sort((a, b) => {
-            if (a.fullyFeasible !== b.fullyFeasible) return Number(b.fullyFeasible) - Number(a.fullyFeasible);
-            if ((a.supplyTier || 6) !== (b.supplyTier || 6)) return (a.supplyTier || 6) - (b.supplyTier || 6);
-            if (Boolean(a.shiftApplied) !== Boolean(b.shiftApplied)) return Number(Boolean(a.shiftApplied)) - Number(Boolean(b.shiftApplied));
-            const md = compareQuantized(Math.abs(a.OD - midOD), Math.abs(b.OD - midOD), 10);
-            if (md !== 0) return md;
-            return cmpStandard(a, b);
-          });
-          pickStd = between[0];
-        }
-      }
-      if (!pickStd) pickStd = availStd.sort(cmpStandard)[0];
-      if (pickStd) used.add(pickStd.gearKey);
+  function lighterSeparateComparison(rows) {
+    const shared = rows.filter(r => r.fullyFeasible && r.type === 'shared').sort(cmpLightweight);
+    if (!shared.length) return null;
+    const separate = rows.filter(r => r.fullyFeasible && r.type === 'sep').sort(cmpLightweight);
+    for (const row of separate) {
+      const baseline = shared.find(s => bearingId(s.bearing) === bearingId(row.bearing)) || shared[0];
+      if (row.mass >= baseline.mass) continue;
+      const summarize = r => ({
+        bearing: bearingName(r.bearing), OD: r.OD, H: r.H, massG: r.mass * 1000, cap: r.cap,
+        teeth: r.stages.map(s => [s.s, s.p, s.R].join('/')).join(' · '),
+      });
+      return { shared: summarize(baseline), separate: summarize(row) };
     }
-
-    const chosen = [];
-    if (pickStd) {
-      const counts = pickStd.stages.map(s => s.n);
-      const countText = counts.every(n => n === counts[0]) ? `n=${counts[0]}` : `단별 n=${counts.join('/')}`;
-      const sameODThree = distinctRows.filter(r => Math.abs(r.OD - pickStd.OD) <= 0.05 && r.stages.every(s => s.n === 3));
-      const fallback = pickStd.fullyFeasible && counts.some(n => n !== 3) &&
-        sameODThree.length > 0 && sameODThree.every(r => !r.fullyFeasible) ? ': 동일 외경 n=3 미달' : '';
-      chosen.push({ ...pickStd, role: `표준 균형 (${countText}${fallback})` });
-    }
-    if (pickLight) chosen.push({ ...pickLight, role: '저관성·고효율·경량' });
-    if (pickHigh) chosen.push({ ...pickHigh, role: '고토크·고강성' });
-
-    // 나머지는 완전 충족안(상위 수급 순위) 우선, 부족 시 근접안(명시적 미달 상태)으로 topN까지 채움
-    const rest = distinctRows.filter(r => !used.has(r.gearKey)).sort((a, b) => ((a.supplyTier || 6) - (b.supplyTier || 6)) || cmpStandard(a, b));
-    for (const r of rest) {
-      if (chosen.length >= topN) break;
-      used.add(r.gearKey);
-      chosen.push({ ...r, role: r.fullyFeasible ? '추가 충족안' : (r.mountPending ? '장착 확인 필요' : '근접 미달안') });
-    }
-    return chosen;
+    return null;
   }
 
   // ---- Stage 6: 불변량 검증
@@ -1819,6 +1821,7 @@
     }
     req.ratio = ratio;
 
+    const relaxRatio = !!rawSpec.relaxInteger && !Number.isInteger(ratio);
     const spec = {
       ratio,
       OD: rawSpec.OD ?? req.Dmax ?? 0,
@@ -1827,8 +1830,8 @@
       mods: (rawSpec.mods?.length ? rawSpec.mods : RULE.mods).slice().sort((a, b) => a - b),
       betas: (rawSpec.betas?.length ? rawSpec.betas : RULE.betas).slice().sort((a, b) => a - b),
       modes: rawSpec.modes || { one: true, shared: true, sep: true },
-      strictInteger: rawSpec.relaxInteger ? false : true,  // Q3-A: 단별 정수비 엄격 기본, 소수 완화 선택 시 해제
-      ratioTolPct: rawSpec.relaxInteger ? (rawSpec.ratioTolPct ?? 1) : 0,
+      strictInteger: !relaxRatio,
+      ratioTolPct: relaxRatio ? Math.min(1, rawSpec.ratioTolPct > 0 ? +rawSpec.ratioTolPct : 1) : 0,
       allowCarburize: rawSpec.allowCarburize !== false,
       basis: rawSpec.basis || baseDesign.loads?.basis || 'iso',
       bearing: rawSpec.bearing || null,
@@ -1863,8 +1866,8 @@
         { name: 'n4to6-zero', ns: RULE.planetExtended, allowShift: false, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: 2 },
       ],
       [
-        { name: 'n3-shift', ns: RULE.planetPrimary, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: Math.max(2, (opt.groupKeep || RULE.groupKeep) - 1) },
-        { name: 'n4to6-shift', ns: RULE.planetExtended, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: 2 },
+        { name: 'n3-shift', ns: RULE.planetPrimary, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: Math.min(2, opt.groupKeep || RULE.groupKeep) },
+        { name: 'n4to6-shift', ns: RULE.planetExtended, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: 1 },
       ],
     ];
 
@@ -1876,44 +1879,38 @@
     let integerBlocked = false;
 
     const totalFeasibleCount = () => dedupeByGearCombo(allEvaluated).filter(r => r.fullyFeasible).length;
-    const bearingNeed = bearingPool.length >= 3 ? 1 : RULE.topMin;
-    const bearingSatisfied = bId => {
-      const distinct = dedupeByGearCombo(allEvaluated.filter(r => bearingId(r.bearing) === bId));
-      return distinct.filter(r => r.fullyFeasible).length >= bearingNeed;
-    };
-    const allRolesSatisfied = () => {
-      const distinct = dedupeByGearCombo(allEvaluated).filter(r => r.fullyFeasible);
-      if (distinct.length < RULE.topMin) return false;
-      const roles = ['light', 'standard', 'high'].filter(sr => bearingPool.some(b => b.sizeRole === sr));
-      return roles.every(sr => distinct.some(r => r.sizeRole === sr));
-    };
-
     const tierStages = buildModTierStages(spec.mods);
     let modTierUsed = tierStages[0]?.tier ?? 1;
 
     // T26: 베어링 풀을 수급 우선순위(1→2→3→4→5→6)별로 그룹화
     const supplyTierGroups = [];
     for (let st = 1; st <= 6; st++) {
-      const grp = bearingPool.map((entry, idx) => ({ entry, idx })).filter(x => (x.entry.supplyTier ?? bearingSupplyTier(x.entry.b)) === st);
+      const grp = bearingPool.map((entry, idx) => ({ entry, idx })).filter(x => !x.entry.lightOnly && x.entry.supplyTier === st);
       if (grp.length) supplyTierGroups.push({ tier: st, items: grp });
     }
 
-    // T26c 경량안 전용 최상위 수급 베어링(THK RAU→IKO CRBT) 그룹 별도 준비 (표준/고토크 1순위 RA와 병행 탐색)
-    const lightPriorityItems = bearingPool
-      .map((entry, idx) => ({ entry, idx, lt: entry.lightSupplyTier ?? bearingLightSupplyTier(entry.b) }))
-      .filter(x => x.lt <= 2)
-      .sort((a, b) => (a.lt - b.lt) || (a.entry.b.D - b.entry.b.D) || (a.idx - b.idx));
-    const bestLightTier = lightPriorityItems[0]?.lt ?? 99;
-    const topLightItems = lightPriorityItems.filter(x => x.lt === bestLightTier).slice(0, 2);
-    const hasLightFeasible = () => dedupeByGearCombo(allEvaluated).some(r => r.fullyFeasible && (r.lightSupplyTier ?? 6) === bestLightTier);
+    const lightPriority = bearingPool.map((entry, idx) => ({ entry, idx, tier: entry.lightSupplyTier ?? bearingLightSupplyTier(entry.b) }))
+      .sort((a, b) => a.tier - b.tier || a.entry.b.D - b.entry.b.D || a.entry.b.B - b.entry.b.B ||
+        (a.entry.b.mass || 0) - (b.entry.b.mass || 0) || bearingId(a.entry.b).localeCompare(bearingId(b.entry.b)));
+    const exploredPasses = new Set();
+    const physPassResult = new Map();
+    const bearingPhysKey = b => `${b.d}|${b.D}|${b.B}|${dpOf(b)}|${b.C}|${b.C0}|${b.mass ?? ''}|${b.r ?? ''}`;
 
-    const runBearingPasses = async (bEntry, bi, passes, stopFn) => {
+    const runBearingPasses = async (bEntry, bi, passes, stopFn, maxTier = Infinity) => {
+      const bId = bearingId(bEntry.b);
+      const pKey = bearingPhysKey(bEntry.b);
       for (const tierStage of tierStages) {
+        if (tierStage.tier > maxTier || stopFn()) break;
         checkAbort(signal);
         modTierUsed = Math.max(modTierUsed, tierStage.tier);
         const tierSpec = { ...spec, mods: tierStage.mods };
         for (const pass of passes) {
           checkAbort(signal);
+          const visitKey = bId + "/" + tierStage.tier + "/" + pass.name;
+          if (exploredPasses.has(visitKey)) continue;
+          exploredPasses.add(visitKey);
+          const physVisitKey = pKey + "/" + tierStage.tier + "/" + pass.name;
+          if (physPassResult.get(physVisitKey) === false) continue;
           const baseKeep = pass.keep || opt.groupKeep || RULE.groupKeep;
           const tierKeep = tierStage.tier > 1 ? Math.max(1, baseKeep - 1) : baseKeep;
           const sl = await searchShortlistAsync(tierSpec, bEntry, pass, E, {
@@ -1933,17 +1930,22 @@
             onProgress?.({ phase: 'eval', done: 0, total: toEval.length, pct: 0 });
             await checkpoint(true);
           }
+          let foundFeasInPass = false;
           for (let i = 0; i < toEval.length; i++) {
             checkAbort(signal);
             const cand = toEval[i];
-            const row = await tuneAndRework(baseDesign, tierSpec, cand, { strictInteger: spec.strictInteger }, evalEnv, checkpoint);
-            if (row.deferred) deferred.push({ ...row, cand, bearingRank: bi, sizeRole: bEntry.sizeRole });
+            const row = await tuneAndRework(baseDesign, tierSpec, cand, { strictInteger: spec.strictInteger, allowShift: pass.allowShift }, evalEnv, checkpoint);
+            if (row.deferred) deferred.push({ ...row, cand, bearingRank: bi, sizeRole: bEntry.sizeRole, lightOnly: bEntry.lightOnly });
             if (row.ok) {
               row.bearingRank = bi;
               row.sizeRole = bEntry.sizeRole;
+              row.lightOnly = !!bEntry.lightOnly;
               row.shiftApplied = row.stages.some(s => Math.abs(s.xs) > 1e-4 || Math.abs(s.xp) > 1e-4 || Math.abs(s.xr) > 1e-4);
               const invErrs = verifyInvariants(row, tierSpec, spec.strictInteger, evalEnv);
-              if (!invErrs.length) allEvaluated.push(row);
+              if (!invErrs.length) {
+                allEvaluated.push(row);
+                if (row.fullyFeasible) foundFeasInPass = true;
+              }
               else noteReject('불변량 오류: ' + invErrs.join('; '));
             } else {
               noteReject(row.why);
@@ -1953,6 +1955,7 @@
               await checkpoint();
             }
           }
+          physPassResult.set(physVisitKey, (physPassResult.get(physVisitKey) || false) || foundFeasInPass);
           if (stopFn()) break;
         }
         if (integerBlocked || stopFn()) break;
@@ -1983,64 +1986,19 @@
           const bId = bearingId(bEntry.b);
           if (gi >= 3 && grpRolesSatisfied()) break;
           if (shiftIdx > 0 && grpBearingSatisfied(bId)) continue;
-          for (const tierStage of tierStages) {
-            checkAbort(signal);
-            modTierUsed = Math.max(modTierUsed, tierStage.tier);
-            const tierSpec = { ...spec, mods: tierStage.mods };
-            for (const pass of passes) {
-              checkAbort(signal);
-              const baseKeep = pass.keep || opt.groupKeep || RULE.groupKeep;
-              const tierKeep = tierStage.tier > 1 ? Math.max(1, baseKeep - 1) : baseKeep;
-              const sl = await searchShortlistAsync(tierSpec, bEntry, pass, E, {
-                signal, onProgress, chunkSize: opt.chunkSize || RULE.chunkSize,
-                groupKeep: tierKeep,
-                exactModTier: tierStage.tier,
-              });
-              totalSearched += sl.total;
-              if (sl.integerBlocked) { integerBlocked = true; break; }
-
-              const toEval = sl.bins.filter(c => {
-                const k = candShortKey(c);
-                if (seenCandKeys.has(k)) return false;
-                seenCandKeys.add(k);
-                return true;
-              });
-              if (toEval.length) {
-                onProgress?.({ phase: 'eval', done: 0, total: toEval.length, pct: 0 });
-                await checkpoint(true);
-              }
-              for (let i = 0; i < toEval.length; i++) {
-                checkAbort(signal);
-                const cand = toEval[i];
-                const row = await tuneAndRework(baseDesign, tierSpec, cand, { strictInteger: spec.strictInteger }, evalEnv, checkpoint);
-                if (row.deferred) deferred.push({ ...row, cand, bearingRank: bi, sizeRole: bEntry.sizeRole });
-                if (row.ok) {
-                  row.bearingRank = bi;
-                  row.sizeRole = bEntry.sizeRole;
-                  row.shiftApplied = row.stages.some(s => Math.abs(s.xs) > 1e-4 || Math.abs(s.xp) > 1e-4 || Math.abs(s.xr) > 1e-4);
-                  const invErrs = verifyInvariants(row, tierSpec, spec.strictInteger, evalEnv);
-                  if (!invErrs.length) allEvaluated.push(row);
-                  else noteReject('불변량 오류: ' + invErrs.join('; '));
-                } else {
-                  noteReject(row.why);
-                }
-                if (onProgress) {
-                  onProgress({ phase: 'eval', done: i + 1, total: toEval.length, pct: Math.round(100 * (i + 1) / Math.max(1, toEval.length)) });
-                  await checkpoint();
-                }
-              }
-              if (grpBearingSatisfied(bId)) break;
-            }
-            if (integerBlocked || grpBearingSatisfied(bId)) break;
-          }
+          await runBearingPasses(bEntry, bi, passes, () => grpBearingSatisfied(bId));
           if (integerBlocked) break;
         }
         if (integerBlocked) break;
       }
-      if (!integerBlocked && topLightItems.length && !hasLightFeasible()) {
-        for (const ltItem of topLightItems) {
-          if (hasLightFeasible()) break;
-          await runBearingPasses(ltItem.entry, ltItem.idx, passes, hasLightFeasible);
+      if (!integerBlocked) {
+        const maxLightModTier = totalFeasibleCount() >= RULE.topMin ? modTierUsed : Infinity;
+        for (const { entry, idx, tier } of lightPriority) {
+          if (allEvaluated.some(r => r.fullyFeasible && r.lightSupplyTier < tier)) break;
+          const tierFeasBearings = new Set(allEvaluated.filter(r => r.fullyFeasible && r.lightSupplyTier === tier).map(r => bearingId(r.bearing)));
+          if (tierFeasBearings.size >= 2) break;
+          const hasForBearing = () => allEvaluated.some(r => r.fullyFeasible && bearingId(r.bearing) === bearingId(entry.b));
+          await runBearingPasses(entry, idx, passes, hasForBearing, maxLightModTier);
           if (integerBlocked) break;
         }
       }
@@ -2055,6 +2013,7 @@
       if (row.ok && !verifyInvariants(row, spec, spec.strictInteger, evalEnv).length) {
         row.bearingRank = entry.bearingRank;
         row.sizeRole = entry.sizeRole;
+        row.lightOnly = !!entry.lightOnly;
         row.shiftApplied = row.stages.some(s => Math.abs(s.xs) > 1e-4 || Math.abs(s.xp) > 1e-4 || Math.abs(s.xr) > 1e-4);
         allEvaluated.push(row);
       }
@@ -2062,7 +2021,9 @@
 
     const distinct = dedupeByGearCombo(allEvaluated);
     const feasibleDistinct = distinct.filter(r => r.fullyFeasible);
-    const top = pickRepresentativeTop(distinct, spec.topN);
+    const top = pickRepresentativeTop(allEvaluated, spec.topN);
+    const missingRoles = recommendationRoles.filter(([roleId]) => !top.some(r => r.roleId === roleId))
+      .map(([roleId, title]) => ({ roleId, title }));
 
     const used = new Map();
     // 최종 상위안의 단별 한계·근거·What-if 산출
@@ -2087,7 +2048,7 @@
       row.bearingStiffness = used.get(key).bearingStiffness;
       row.rank = k + 1;
       top[k].evidence = buildEvidence(top[k], baseDesign.req);
-      top[k].whatIf = (top[k].fullyFeasible || k >= RULE.topMin)
+      top[k].whatIf = top[k].fullyFeasible
         ? []
         : await runWhatIf(top[k], baseDesign, spec, evalEnv, bearings, signal);
       if (onProgress) onProgress({ phase: 'whatif', done: k + 1, total: top.length, pct: Math.round(100 * (k + 1) / Math.max(1, top.length)) });
@@ -2146,6 +2107,8 @@
       bearingsUsed: [...used.values()],
       bearingCandidates: bearingPool.map(x => ({ name: bearingName(x.b), D: x.b.D, B: x.b.B, C0: x.b.C0, verified: x.ver, T_lim: q4(x.lim.T_lim), T_rated: q4(x.lim.T_rated), meetsReq: x.lim.meetsReqTorque && x.lim.extOk })),
       recommendations: top,
+      missingRoles,
+      separateComparison: lighterSeparateComparison(allEvaluated),
       coverage,
       searched: totalSearched,
       evaluated: allEvaluated.length,

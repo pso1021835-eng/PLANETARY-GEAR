@@ -82,11 +82,14 @@ async function checkGearSpecs(page, count, sharing) {
       const assessment = window.PGD.analyze(structuredClone(D));
       return {
         ODs: recs.map(rec => rec.OD), H, fullyFeasible,
+        caps: recs.map(rec => rec.cap), masses: recs.map(rec => rec.mass),
         gears: D.stages.map(s => [s.s, s.p, s.r, s.m, s.n]),
         cap: assessment.reducerCap, rated: D.req.Trated, lifeOK: assessment.spectrum.minLife >= D.req.lifeH,
       };
     });
-    assert.deepEqual(standard.ODs, [66, 51, 86], 'T26c 표준(RA5008 Ø66)/경량(RAU4005 Ø51)/고토크(RA7008 Ø86) 외경 분산 유지 (모두 D < 90)');
+    assert.deepEqual(standard.ODs, [66, 51, 76], 'T30 B1: 표준(RA5008 Ø66)/경량(RAU4005 Ø51)/고토크(RA6008 Ø76 최대 정격 28.3 N·m) 외경 분산 유지 (모두 D < 90)');
+    assert.ok(standard.masses[1] <= standard.masses[0] && standard.masses[1] <= standard.masses[2], 'T30 B1: 경량안 최소 질량');
+    assert.ok(standard.caps[2] >= standard.caps[0] && standard.caps[2] >= standard.caps[1], 'T30 B1: 고토크안 최대 정격');
     assert.ok(standard.gears.every(g => g[4] === 3 && g[2] <= 130), `표준안 두 단 모두 유성 3개 우선 & Zr≤130: ${JSON.stringify(standard.gears)}`);
     assert.equal(standard.rated, 20);
     assert.ok(standard.fullyFeasible && standard.H <= 55.05 && standard.cap >= 20 && standard.lifeOK, '유성 3개가 길이·정격·수명 요구 충족');

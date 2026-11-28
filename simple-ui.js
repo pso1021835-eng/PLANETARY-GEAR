@@ -10,6 +10,9 @@
   const S = {
     input: { Trated: 20, ratio: 16, OD: 90, H: 55, hollow: '' },
     recs: [],
+    missingRoles: [],
+    separateComparison: null,
+    improvements: [],
     pick: 0,
     busy: false,
     prog: '',
@@ -48,6 +51,12 @@
   const capOf = r => r.cap ?? r.reducerCap ?? 0;
   const massGOf = r => Math.round((r.mass ?? 0) * 1000);
   const roleOf = (r, i) => r.role || ['표준 균형', '저관성·고효율·경량', '고토크·고강성'][i] || `추천 ${i + 1}안`;
+  function comparisonHTML(comparison) {
+    if (!comparison) return '';
+    const rows = [['공유 링', comparison.shared], ['분리 링', comparison.separate]].map(([label, row]) =>
+      `<tr><th scope="row">${label}</th><td>${esc(row.bearing)}</td><td>${esc(row.teeth)}</td><td>${row.OD.toFixed(1)}×${row.H.toFixed(1)}</td><td>${row.cap.toFixed(2)}</td><td>${row.massG.toFixed(1)}</td></tr>`).join('');
+    return `<details data-ring-comparison><summary>더 가벼운 분리 링 비교</summary><div class="scroll"><table><thead><tr><th>구성</th><th>베어링</th><th>단별 잇수</th><th>외경×길이 (mm)</th><th>허용 정격 (N·m)</th><th>질량 (g)</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+  }
   const failOf = r => r.fullyFeasible ? 0 : (r.failCount ?? 1);
   const modeOf = r => ({ one: '1단', shared: '2단 공유', sep: '2단 분리' }[r.type] || '');
   const brgFsOf = r => {
@@ -90,7 +99,7 @@
     const inp = S.input;
     const reqT = Math.max(0.5, +inp.Trated || 20);
     const peakT = reqT * 2, emergT = reqT * 3;
-    const cardsHTML = S.recs.length ? S.recs.map((r, i) => {
+    const cardsHTML = S.recs.map((r, i) => {
       const cap = capOf(r), fails = failOf(r), m = marginPctOf(r, reqT), fs = brgFsOf(r), fsE = brgEmergFsOf(r);
       const cls = fails === 0 ? 'ok' : fails <= 1 ? 'warn' : 'bad';
       const lbl = fails === 0 ? '충족' : `미달 ${fails}건`;
@@ -109,7 +118,12 @@
           <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${r.OD.toFixed(0)}×${r.H.toFixed(0)} · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}${shiftTag}</b></div>
         </div>
       </article>`;
-    }).join('') : `<div class="sp-empty note">${S.busy ? esc(S.prog || '추천 제원을 계산하고 있습니다…') : esc(S.msg || '요구 조건 5항목을 입력하고 [추천 제원 찾기]를 누르면 최적 3안이 표시됩니다.')}</div>`;
+    }).join('') + S.missingRoles.map(({ roleId, title }) =>
+      `<article class="sp-opt" data-sp-missing="${esc(roleId)}"><div class="sp-role">${esc(title)}</div><p class="note">대안 없음</p></article>`).join('');
+    const notesHTML = S.msg && !S.busy ? `<p class="note" role="status">${esc(S.msg)}</p>` : '';
+    const improvementHTML = S.improvements.length ? `<details><summary>미달안과 개선 조치</summary>${S.improvements.map(({ title, reasons, actions }) =>
+      `<p class="note"><b>${esc(title)}</b> · ${esc(reasons.join(' · '))}</p><ul class="note">${actions.map(w =>
+        `<li>${esc(w.action)} · ${w.applied ? `${w.feasible ? '충족' : '미달'} · ${w.cap.toFixed(2)} N·m · ${w.massG.toFixed(1)} g` : esc(w.note)}</li>`).join('')}</ul>`).join('')}</details>` : '';
 
     const sel = S.recs[S.pick];
     let sumHTML = '<p class="note">위에서 추천안을 선택하면 3D 형상과 판정 요약이 표시됩니다.</p>';
@@ -156,7 +170,8 @@
 
       <section>
         <p class="sp-step">2단계 · 추천 3안 비교 (클릭해 선택)</p>
-        <div class="sp-cards3" id="spCards">${cardsHTML}</div>
+        <div class="sp-cards3" id="spCards">${cardsHTML || `<div class="sp-empty note">${esc(S.busy ? S.prog || '추천 제원을 계산하고 있습니다…' : '요구 조건을 입력하고 [추천 제원 찾기]를 누르세요.')}</div>`}</div>
+        ${notesHTML}${improvementHTML}${comparisonHTML(S.separateComparison)}
       </section>
 
       <section class="card">
@@ -200,6 +215,7 @@
   async function runRecommend(hooks) {
     if (S.busy) return;
     S.busy = true; S.msg = ''; S.prog = '후보 탐색 중…';
+    S.missingRoles = []; S.separateComparison = null; S.improvements = [];
     hooks.render();
     const { E, C, PG } = hooks.env();
     const D = buildBaseDesign(E);
@@ -211,21 +227,25 @@
     };
     const finish = res => {
       S.busy = false; S.prog = ''; S.worker = null;
-      S.recs = (res?.recommendations || []).slice(0, 3);
+      const recommendations = res?.recommendations || [];
+      S.recs = recommendations.filter(r => r.roleId);
+      S.missingRoles = res?.missingRoles || [];
+      S.separateComparison = res?.separateComparison || null;
+      S.improvements = recommendations.filter(r => !r.fullyFeasible).map(r => ({
+        title: r.bearing?.model || r.role, reasons: (r.fails || []).map(f => f.label), actions: r.whatIf || [],
+      }));
       S.pick = 0;
-      if (S.recs[0]) {
-        S.msg = '';
-        hooks.applySilent(applyReqToDesign(S.recs[0]));
-      } else {
-        const why = res?.coverage?.failReasons?.[0] || '충족 베어링 없음';
-        const fix = res?.coverage?.relaxations?.length ? `개선안: ${res.coverage.relaxations.join(' · ')}` : '';
-        S.msg = [why, fix].filter(Boolean).join(' — ');
-      }
+      const coverage = res?.coverage;
+      const why = coverage?.failReasons?.join(' · ');
+      const fix = coverage?.relaxations?.length ? `개선안 ${coverage.relaxations.join(' · ')}` : '';
+      S.msg = coverage && (!coverage.satisfied || S.missingRoles.length)
+        ? [`완전 충족 ${coverage.foundCount}안`, why, fix].filter(Boolean).join(' — ') : '';
+      if (S.recs[0]) hooks.applySilent(applyReqToDesign(S.recs[0]));
       hooks.render();
     };
     if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
       try {
-        const w = new Worker('recommend-worker.js?v=t29-1');
+        const w = new Worker('recommend-worker.js?v=t30-1');
         S.worker = w;
         w.onmessage = ({ data }) => {
           if (data.progress) {
@@ -298,5 +318,5 @@
     }
   }
 
-  root.PGDSimpleUI = { html, bind, dispose: dispose3D, state: () => S };
+  root.PGDSimpleUI = { html, bind, comparisonHTML, dispose: dispose3D, state: () => S };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
