@@ -31,6 +31,7 @@
     D.config.stages = 2;
     D.config.sharedRing = false;
     D.stages = [JSON.parse(JSON.stringify(D.stages[0])), JSON.parse(JSON.stringify(D.stages[0]))];
+    D.stages.forEach(s => { s.grade = 5; });
     D.materials = [...D.materials.slice(0, 3), ...D.materials.slice(0, 3)];
     const T = Math.max(0.5, +S.input.Trated || 20);
     D.req.Trated = T;
@@ -245,7 +246,7 @@
     };
     if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
       try {
-        const w = new Worker('recommend-worker.js?v=t30-1');
+        const w = new Worker('recommend-worker.js?v=grade5-1');
         S.worker = w;
         w.onmessage = ({ data }) => {
           if (data.progress) {

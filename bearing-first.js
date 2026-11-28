@@ -9,7 +9,7 @@
   const RAD = Math.PI / 180, r05 = v => Math.round(v * 2) / 2;
   const fx = (x, d = 2) => Number.isFinite(+x) ? String(+(+x).toFixed(d)) : '—';
   const RULE = {
-    mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], beta: 12, n: 3, ratioTolPct: 1, grade: 6,
+    mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], beta: 12, n: 3, ratioTolPct: 1, grade: 5,
     s0: 1.0,             // 베어링 허용 모멘트를 정할 정적 안전율
     ringTeethBand: 2,    // 2단 링 잇수: 롤러 피치원 근처(−2잇)부터 링 외경이 베어링 외경 D에 닿을 때까지
     stageRatio: [3, 10], // 단 감속비 범위
@@ -193,9 +193,10 @@
       ratio: R.ratio, dev: cand.dev, type: cand.type, stages: cand.stages, fails: R.verdict.filter(v => !v.ok && v.id !== '비상 토크 정적 안전율').map(v => v.k) };
   }
 
-  // 6급으로 목표에 못 미치면 5급(연삭 가능 등급)으로 다시 맞춰 보고, 한계 토크가 오르면 채택 (사용자 결정: 5급은 마지막 수단)
+  // 사용자 확정(2026-11-28): 자동제원계산 전체 ISO 5급 기준 탐색 (별도 상위 등급 지정 시에만 5급 재시도)
   function tuneBest(env, spec, cand, log) {
-    const a = tune(env, spec, cand, log); if (!a.ok || a.cap >= spec.T) return a;
+    const a = tune(env, spec, cand, log);
+    if (!a.ok || a.cap >= spec.T || (spec.grade || RULE.grade) <= 5) return a;
     const b = tune(env, { ...spec, grade: 5 }, cand, log); if (b.ok && b.cap > a.cap * 1.02) { b.grade5 = true; return b; }
     return a;
   }

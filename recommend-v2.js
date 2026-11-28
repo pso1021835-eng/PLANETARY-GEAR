@@ -25,6 +25,7 @@
     mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0],   // 호브 가공 가능 모듈 (사용자 Q15)
     modTiers: [[0.4, 0.6], [0.5, 0.8], [0.7, 1.0]], // D009 모듈 우선순위: 1순위→2순위→3순위
     betas: [0, 12],                          // 스퍼 0° + 헬리컬 12° 교차 탐색 (사양 9)
+    grade: 5,                                // 사용자 확정(2026-11-28): 자동제원계산 전체 ISO 5급 기준 탐색
     planetPrimary: [3],                      // 유성 3개 최우선 (사양 13)
     planetExtended: [4, 5, 6],               // 토크·3안 부족 시 확장 (사양 14)
     stageRatio: [3, 10],                     // 단 감속비 범위 (AD-2)
@@ -55,7 +56,7 @@
       torqueProxy: 'D009 100-결정 Q1-A: 베어링 기울임 모멘트 M0를 감속기 한계토크 대용 지표(근사 정책)로 사용, 외력은 ISO 76/281 별도 검증',
       sfsh: 'ISO 6336:2019 (KISSsoft 방식) · 정격 SH≥1.0/SF≥1.4 · 피크·비상 SH≥1.0/SF≥1.2 (SF-1 사용자 합의 기준)',
       rim: 'ISO 6336-3 림 계수 YB=1 경계 sR/ht ≥ 1.2 (여유 1.25·ht 가정값)',
-      q15: '사용자 Q15: 호브+이온질화 5~6급, m≥0.4, 침탄 연삭은 m>0.4 외치만 (링 연삭 불가)',
+      q15: '사용자 확정(2026-11-28): 자동제원계산 전체 ISO 5급 기준 탐색 (호브+이온질화 5~6급, m≥0.4, 침탄 연삭은 m>0.4 외치만, 링 연삭 불가)',
       modPriority: 'D009 사용자 모듈 우선순위: 1순위 {0.4, 0.6} → 2순위 {0.5, 0.8} → 3순위 {0.7, 1.0}',
     },
   };
@@ -839,7 +840,7 @@
       obFit: { inner: null },
     };
 
-    const grade = opts.grade ?? base.stages?.[0]?.grade ?? 6;
+    const grade = opts.grade ?? RULE.grade;
     D.needle = [];
     D.stages = cand.stages.map((c, i) => {
       const out = i === ns - 1;
@@ -1511,7 +1512,7 @@
 
     // 4) 정밀도 5급
     await tryAction('정밀도 ISO 5급', () => {
-      if (row.D.stages.every(s => s.grade <= 5)) return { ok: false, why: '이미 5급 이하' };
+      if (row.D.stages.every(s => s.grade <= 5)) return { ok: false, why: '이미 ISO 5급 기준 적용' };
       const Dt = clone(row.D);
       Dt.stages.forEach(s => { s.grade = 5; });
       return evaluateDesign(Dt, spec, row.cand, Dt.stages.map(x => x.b), { ...row.opts, grade: 5, fastStageCap: true }, env);
@@ -2044,6 +2045,7 @@
       spec.OD > 0 ? `외경 ≤ Ø${spec.OD} mm` : '외경 자유',
       spec.H > 0 ? `길이 ≤ ${spec.H} mm` : '길이 자유',
       `중공 상태: ${hollowStateOf(spec.hollow)}${spec.hollow > 0 ? ` (Ø${spec.hollow} mm)` : ''}`,
+      `기어 정밀도: ISO ${RULE.grade}급 기준`,
       `모듈 우선순위: ${modTierLabel(modTierUsed)}까지 탐색 (1순위 0.4·0.6 → 2순위 0.5·0.8 → 3순위 0.7·1.0)`,
     ];
     const failReasons = [];
