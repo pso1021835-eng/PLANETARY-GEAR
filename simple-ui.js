@@ -8,7 +8,7 @@
   const fin = x => Number.isFinite(x);
 
   const S = {
-    input: { Trated: 20, ratio: 16, OD: 90, H: 55, hollow: '' },
+    input: { Trated: 20, ratio: 16, OD: 90, H: 55, hollow: '', shift: 'any', helix: 'any', ring: 'any' },
     recs: [],
     missingRoles: [],
     extras: [],
@@ -196,7 +196,7 @@
 
     return `<div class="sp-wrap" id="simpleDesign">
       <section class="card">
-        <p class="sp-step">1단계 · 요구 조건 입력 (핵심 5항목)</p>
+        <p class="sp-step">1단계 · 요구 조건 입력 (핵심 5항목 + 선택 3종)</p>
         <div class="sp-in-row">
           <label class="f">요구 정격 토크 (N·m)<input id="spT" type="number" step="any" min="0.5" value="${esc(inp.Trated)}" placeholder="빈칸=탐색"${fe.spT ? ' aria-invalid="true"' : ''}></label>
           <label class="f">목표 감속비<input id="spR" type="number" step="any" min="3" value="${esc(inp.ratio)}" placeholder="빈칸=탐색"${fe.spR ? ' aria-invalid="true"' : ''}></label>
@@ -205,8 +205,13 @@
           <label class="f">중공 지름 (mm)<input id="spH" type="number" step="any" min="0" value="${esc(inp.hollow)}" placeholder="빈칸=자동 · 0=중실"></label>
           <div class="sp-btn-col">
             <button class="btn primary" id="spGo" type="button" ${S.busy ? 'disabled' : ''}>${S.busy ? '계산 중…' : '추천 제원 찾기'}</button>
-            ${S.busy ? '<button class="btn" id="spCancel" type="button">취소</button>' : '<button class="btn" id="spGoAll" type="button" title="후보를 줄이지 않고 모든 조합을 평가해 더 가벼운·더 강한 안을 찾습니다 (느림)">전체 조합 탐색</button>'}
+            ${S.busy ? '<button class="btn" id="spCancel" type="button">취소</button>' : '<button class="btn" id="spGoAll" type="button" title="후보를 줄이지 않고 모든 조합을 평가해 더 가벼운·더 강한 안을 찾습니다 (느림). 헬리컬·전위·링기어 선택은 무시하고 전부 탐색합니다">전체 조합 탐색</button>'}
           </div>
+        </div>
+        <div class="sp-opts" data-sp-opts>
+          <div class="sp-optgrp"><span class="note">헬리컬</span><div class="sp-seg" role="group" aria-label="헬리컬"><button type="button" class="btn${(inp.helix || 'any') === 'any' ? ' on' : ''}" data-sp-opt="helix" data-val="any" aria-pressed="${(inp.helix || 'any') === 'any'}" title="스퍼·헬리컬(12°)을 단별로 자동 선택 (1·2단 혼합 포함)">자동</button><button type="button" class="btn${(inp.helix || 'any') === 'spur' ? ' on' : ''}" data-sp-opt="helix" data-val="spur" aria-pressed="${(inp.helix || 'any') === 'spur'}" title="1·2단 모두 스퍼(0°)">스퍼만</button><button type="button" class="btn${(inp.helix || 'any') === 'helical' ? ' on' : ''}" data-sp-opt="helix" data-val="helical" aria-pressed="${(inp.helix || 'any') === 'helical'}" title="1·2단 모두 헬리컬(12°)">헬리컬만</button></div></div>
+          <div class="sp-optgrp"><span class="note">전위</span><div class="sp-seg" role="group" aria-label="전위"><button type="button" class="btn${(inp.shift || 'any') === 'any' ? ' on' : ''}" data-sp-opt="shift" data-val="any" aria-pressed="${(inp.shift || 'any') === 'any'}" title="전위 기어 포함">허용</button><button type="button" class="btn${(inp.shift || 'any') === 'none' ? ' on' : ''}" data-sp-opt="shift" data-val="none" aria-pressed="${(inp.shift || 'any') === 'none'}" title="표준 치형(전위계수 0) 기어만 — 조합이 줄어 카드가 빌 수 있음">무전위만</button></div></div>
+          <div class="sp-optgrp"><span class="note">링기어</span><div class="sp-seg" role="group" aria-label="링기어"><button type="button" class="btn${(inp.ring || 'any') === 'any' ? ' on' : ''}" data-sp-opt="ring" data-val="any" aria-pressed="${(inp.ring || 'any') === 'any'}" title="공유·분리 자동 선택 (표준안은 공유 우선, 경량안은 분리 우선)">자동</button><button type="button" class="btn${(inp.ring || 'any') === 'shared' ? ' on' : ''}" data-sp-opt="ring" data-val="shared" aria-pressed="${(inp.ring || 'any') === 'shared'}" title="1·2단이 링기어 하나를 함께 씀 (같은 모듈·잇수·비틀림각)">공유만</button><button type="button" class="btn${(inp.ring || 'any') === 'sep' ? ' on' : ''}" data-sp-opt="ring" data-val="sep" aria-pressed="${(inp.ring || 'any') === 'sep'}" title="1·2단 링기어 따로">분리만</button></div></div>
         </div>
         ${errHTML}
         ${S.busy && S.prog ? `<p class="note" id="spProg" style="margin:8px 0 0">${esc(S.prog)}</p>` : ''}
@@ -272,6 +277,10 @@
     const spec = {
       ratio: exploreMode ? S.ran.ratio : D.req.ratio, OD: D.req.Dmax, H: D.req.Lmax, Tmin: S.ran.T || null,
       hollow: hRaw === '' ? null : +hRaw,
+      // [전체 조합 탐색]은 선택 버튼(헬리컬·전위·링기어)을 무시하고 전부 탐색 (사용자 2026-11-29)
+      shift: !exhaustive && S.input.shift === 'none' ? 'none' : 'any',
+      helix: !exhaustive && ['spur', 'helical'].includes(S.input.helix) ? S.input.helix : 'any',
+      ring: !exhaustive && ['shared', 'sep'].includes(S.input.ring) ? S.input.ring : 'any',
       mods: [0.4, 0.6, 0.8, 1.0], betas: [0, 12], // 사용자 2026-11-29: 모듈 0.4·0.6·0.8·1.0
     };
     const finish = res => {
@@ -293,6 +302,8 @@
         ? [`완전 충족 ${coverage.foundCount}안`, why, fix].filter(Boolean).join(' — ') : '';
       const autos = [S.ran?.autoOD && `외경 자동(최대 ${AUTO_OD} mm)`, S.ran?.autoH && `길이 자동(최대 ${AUTO_L} mm)`].filter(Boolean);
       if (res?.explore) S.msg = [`탐색 모드 — 목표 외경 Ø${S.ran.OD} 안에서 찾은 조합 ${S.recs.length + S.extras.length}개 (${S.ran.ratio ? '감속비 ' + S.ran.ratio : '감속비 9~49'}${S.ran.T ? ' · 정격 ' + S.ran.T + ' N·m 이상' : ''}). 카드 3장 = 가장 가벼움·중간·가장 셈, 나머지는 아래 목록`, S.msg].filter(Boolean).join(' — ');
+      const limited = ['shift', 'helix', 'ring'].some(k => (S.input[k] || 'any') !== 'any');
+      if (exhaustive && limited) S.msg = ['전체 조합 탐색 — 헬리컬·전위·링기어 선택을 무시하고 모든 조합에서 찾았습니다', S.msg].filter(Boolean).join(' — ');
       if (autos.length) S.msg = [`적용 조건: ${autos.join(' · ')}`, S.msg].filter(Boolean).join(' — ');
       if (S.recs[0]) hooks.applySilent(applyReqToDesign(S.recs[0]));
       hooks.render();
@@ -333,6 +344,10 @@
       S.input.H = m.querySelector('#spL')?.value ?? S.input.H;
       S.input.hollow = m.querySelector('#spH')?.value ?? S.input.hollow;
     };
+    // 선택 버튼 3종 (헬리컬·전위·링기어): 누르면 선택만 바꾸고, 계산은 [추천 제원 찾기]로
+    m.querySelectorAll('[data-sp-opt]').forEach(btn => {
+      btn.onclick = () => { readInputs(); S.input[btn.dataset.spOpt] = btn.dataset.val; hooks.render(); };
+    });
     ['#spT', '#spR', '#spD', '#spL', '#spH'].forEach(sel => {
       const el = m.querySelector(sel);
       if (el) el.onchange = readInputs;

@@ -33,7 +33,7 @@ function base(T, i, OD, H) {
   assert.ok(rows.length > 2000, 'DB 행 수');
   for (const r of rows) {
     assert.ok(r.zr <= 130 && (r.zs + r.zr) % r.n === 0, 'Zr≤130 · 등간격 조립');
-    assert.ok(Math.abs(1 + r.zr / r.zs - r.i) < 1e-9 && Math.abs(r.i * 2 - Math.round(r.i * 2)) < 1e-9, '단 감속비 0.5 단위');
+    assert.ok(Math.abs(1 + r.zr / r.zs - r.i) < 1e-9 && r.i >= 3 - 1e-9 && r.i <= 10 + 1e-9, '단 감속비 3~10 (0.5단위 제한 없음, 사용자 2026-11-29)');
     assert.ok(Math.abs(r.b0 - 10 * r.m) < 1e-9, 'DB 치폭 = 10·m');
   }
 
@@ -119,7 +119,7 @@ function base(T, i, OD, H) {
     assert.ok(std.mass < 0.9 && lt.mass < 0.7, `질량 회귀 없음: 표준 ${(std.mass * 1000).toFixed(0)} g, 경량 ${(lt.mass * 1000).toFixed(0)} g`);
     // 1순위로 안 풀리는 큰 토크는 2순위(0.8·1.0)까지 넓혀 3안
     const big = await V3.run(base(70, 25, 130, 80), { ratio: 25, OD: 130, H: 80, hollow: null }, env);
-    assert.equal(big.modTierUsed, 2);
+    assert.ok(big.modTierUsed === 1 || big.modTierUsed === 2);   // 잇수 조합 확대 후에는 1순위 모듈만으로도 풀림
     assert.equal(big.recommendations.length, 3, '70 N·m · Ø130 3안');
   }
   // 한계 DB (미리 계산한 직경·길이·감속비별 최대 허용 정격): 기준 일치 + 즉시 조회 + 표시값 재대입

@@ -847,7 +847,8 @@
     D.stages = cand.stages.map((c, i) => {
       const out = i === ns - 1;
       const tpl = T.stages[out ? 1 : 0];
-      const m = c.m, b = bs[i], mt = m / cosB;
+      const sBeta = c.beta ?? beta;                       // 단별 비틀림각 (v3: 링 분리 구성에서 1·2단 각이 다를 수 있음)
+      const m = c.m, b = bs[i], mt = m / Math.cos(sBeta * RAD);
       const prof = c.profile || { xs: 0, xp: 0, xr: 0 };
       const dfS = mt * c.s + (2 * prof.xs - 2.5) * m;
       const dfP = mt * c.p + (2 * prof.xp - 2.5) * m;
@@ -889,7 +890,7 @@
       }
 
       return Object.assign(clone(tpl), {
-        s: c.s, p: c.p, r: c.R, n: c.n, m, beta, b, grade,
+        s: c.s, p: c.p, r: c.R, n: c.n, m, beta: sBeta, b, grade,
         xs: +prof.xs.toFixed(4), xp: +prof.xp.toFixed(4), xr: +prof.xr.toFixed(4),
         autoRingShift: false,
         sunBore, planetBore: boreP, ringOD: null,
@@ -1189,7 +1190,7 @@
   }
 
   function gearComboKey(r) {
-    return `${r.type}|${r.beta}|` + r.stages.map(s => `${s.m}:${s.s}:${s.p}:${s.R}:${s.n}`).join('+');
+    return `${r.type}|${r.beta}|` + r.stages.map(s => `${s.m}:${s.s}:${s.p}:${s.R}:${s.n}:${s.beta ?? r.beta}`).join('+');
   }
 
   function canonicalKeyOf(r) {
