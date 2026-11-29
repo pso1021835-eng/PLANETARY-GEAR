@@ -122,5 +122,33 @@ function base(T, i, OD, H) {
     assert.equal(big.modTierUsed, 2);
     assert.equal(big.recommendations.length, 3, '70 N·m · Ø130 3안');
   }
+  // 한계 DB (미리 계산한 직경·길이·감속비별 최대 허용 정격): 기준 일치 + 즉시 조회 + 표시값 재대입
+  {
+    const LDB = require('./limit-db.js');
+    assert.equal(LDB.schema, 'pgd-limit-db/1');
+    assert.equal(LDB.stageDbAt, DB.generatedAt, '한계 DB는 현재 1단 DB로 만든 것 (다르면 node tools/build-limit-db.cjs)');
+    assert.equal(LDB.basis.grade, V2.RULE.grade);
+    const envL = { ...env, limitDB: LDB };
+    const D0 = base(1, 16, 90, 55);
+    const t0 = Date.now();
+    const ex = await V3.explore(D0, { OD: 90, H: 55, ratio: null, hollow: null }, envL);
+    assert.equal(ex.engine, 'v3-explore-db', '한계 DB 경로 사용');
+    assert.ok(Date.now() - t0 < 15000, '한계 DB 조회는 빠름');
+    assert.ok(ex.summary.exact && ex.summary.capMax > 60, 'Ø90×55 한계 ' + ex.summary.capMax);
+    assert.ok(ex.envelope.filter(e => e.ok).length >= 12, '감속비 대부분 가능');
+    for (const x of [...ex.recommendations, ...ex.extras]) {
+      assert.ok(Math.max(x.ringOD, x.OD) <= 90.05 && x.H <= 55.05, '외경·길이 안');
+      const D = structuredClone(x.D), T = x.cap;
+      Object.assign(D.req, { Trated: T, Tpeak: 2 * T, Temerg: 3 * T, ext: { Fr: 4 * T, Fa: 1.5 * T, M: 0.5 * T } });
+      const bad = (E.analyze(D).verdict || []).filter(v => !v.ok && !/효율|백래시|스커핑/.test(v.k));
+      assert.equal(bad.length, 0, '한계 DB 카드 재판정 미달: ' + bad.map(v => v.k).join(', '));
+      assert.ok(V2.evaluateBearingLimits(x.bearing, D.req).extOk, '출력 베어링');
+    }
+    // 외경이 커지면 한계는 줄지 않는다 (단조성)
+    const caps = [];
+    for (const od of [50, 70, 90, 110]) caps.push((await V3.explore(D0, { OD: od, H: null, ratio: null, hollow: null }, envL)).summary.capMax);
+    for (let k = 1; k < caps.length; k++) assert.ok(caps[k] >= caps[k - 1], '외경↑ → 한계↑ ' + caps.join(', '));
+    console.log('한계 DB: Ø50/70/90/110 최대 허용 정격', caps.map(v => v.toFixed(1)).join(' / '), 'N·m');
+  }
   console.log('recommend_v3_test: PASS');
 })().catch(e => { console.error(e); process.exit(1); });

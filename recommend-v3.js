@@ -426,6 +426,170 @@
   }
 
 
+  // ===== 한계 DB (사용자 승인 2026-11-29): 직경·길이·감속비별 최대 허용 정격을 미리 계산해 저장 → 탐색 모드에서 즉시 조회 =====
+  // 한 점 = (1·2단 조합, 치폭, 출력 베어링)을 그 토크의 피크 2T·비상 3T·외력 T 비례로 전 항목 판정해 통과한 최대 토크.
+  const LIMIT_RATIOS = [9, 10, 12, 14, 16, 18, 20, 22.5, 25, 30, 36, 40, 42, 49];
+  const LIMIT_T0 = 0.5, LIMIT_BIG = 400;
+
+  function limitBase(baseDesign, T) {
+    const b = clone(baseDesign);
+    Object.assign(b.req, { Trated: T, Tpeak: 2 * T, Temerg: 3 * T, ext: { Fr: 4 * T, Fa: 1.5 * T, M: 0.5 * T } });
+    return b;
+  }
+  function limitCand(st, type, bearing, lim) {
+    return { beta: st[0].beta, type, bearing, lim,
+      stages: st.map(r => ({ m: r.m, s: r.zs, p: r.zp, R: r.zr, n: r.n, ratio: r.i, profile: { xs: r.xs, xp: r.xp, xr: r.xr } })) };
+  }
+  // 토크 T에서 설계 구성 + 전 항목 판정 (출력 베어링 한계도 그 외력으로 계산)
+  function limitEvalAt(baseDesign, st, type, bs, bearing, T, hollow, env, V2) {
+    const b2 = limitBase(baseDesign, T);
+    const ratio = st.reduce((x, r) => x * r.i, 1);
+    const lim = V2.evaluateBearingLimits(bearing, Object.assign(clone(b2.req), { Dmax: LIMIT_BIG, Lmax: LIMIT_BIG }));
+    const cand = limitCand(st, type, bearing, lim);
+    const espec = { ratio, OD: LIMIT_BIG, H: LIMIT_BIG, hollow: hollow ?? null };
+    const D = V2.buildDesign(b2, espec, cand, bs, { grade: V2.RULE.grade }, env.E);
+    const row = V2.evaluateDesign(D, espec, cand, bs, { grade: V2.RULE.grade }, env);
+    if (row && row.ok && !lim.extOk) row.fullyFeasible = false;
+    return row;
+  }
+  // 검증 허용 정격: T0에서 고유 용량을 구한 뒤 그 토크로 재판정, 미달이면 줄여 가며 통과하는 최대값
+  function limitPoint(baseDesign, st, type, bs, bearing, env, V2) {
+    const r0 = limitEvalAt(baseDesign, st, type, bs, bearing, LIMIT_T0, null, env, V2);
+    if (!r0 || !r0.ok || !r0.fullyFeasible || !(r0.cap > LIMIT_T0)) return null;
+    if (r0.R.ctx.stages.some(x => (x.carrier?.warnings || []).some(w => w.includes('링 이끝 내경')))) return null;
+    let T = r0.cap;
+    for (let it = 0; it < 6 && T > LIMIT_T0; it++) {
+      const v = limitEvalAt(baseDesign, st, type, bs, bearing, T, null, env, V2);
+      if (v.ok && v.fullyFeasible && v.cap >= T - 1e-6) return { T, mass: v.mass, OD: Math.max(ringODof(v), v.OD), ringOD: ringODof(v), H: v.H, row: v };
+      const q = (v.fails || []).filter(x => x.bound === 'min' && x.need > 0 && Number.isFinite(x.have)).map(x => {
+        const r = Math.max(0.05, x.have / x.need);
+        return /수명|L10/.test(x.label || '') ? Math.pow(r, 0.3) : r;
+      });
+      T = T * (q.length ? Math.min(0.97, Math.min(...q) * 0.98) : 0.8);
+    }
+    return null;
+  }
+  // 한 감속비의 후보 짝: 링 외경 2 mm 구간마다 예상 용량 상위(최대 치폭 기준 4 + 최소 치폭 DB 정격 기준 4)
+  function limitPairs(rows, i) {
+    const bMaxOf = r => RULE.bPerD1 * r.m * r.zs / Math.cos(r.beta * RAD);
+    const pairs = [];
+    for (const a of rows) {
+      if (Math.abs(a.i - i) / i <= RULE.ratioTol) pairs.push({ a, b: null, type: 'one' });
+      for (const b of rows) {
+        if (b.beta !== a.beta || Math.abs(a.i * b.i - i) / i > RULE.ratioTol) continue;
+        if (RULE.stage1LeStage2 && a.OD > b.OD + 0.05) continue;
+        pairs.push({ a, b, type: a.m === b.m && a.zr === b.zr && Math.abs(a.xr - b.xr) < 1e-6 ? 'shared' : 'sep' });
+      }
+    }
+    const estMax = p => p.b ? Math.min(p.a.T0 / p.a.b0 * bMaxOf(p.a) * p.b.i, p.b.T0 / p.b.b0 * bMaxOf(p.b)) : p.a.T0 / p.a.b0 * bMaxOf(p.a);
+    const estMin = p => p.b ? Math.min(p.a.T0 * p.b.i, p.b.T0) : p.a.T0;
+    const bins = new Map();
+    for (const p of pairs) {
+      const k = Math.floor(Math.max(p.a.OD, p.b ? p.b.OD : 0) / 2);
+      if (!bins.has(k)) bins.set(k, []);
+      bins.get(k).push(p);
+    }
+    const out = [];
+    for (const list of bins.values()) {
+      const top = [...new Set([...list.slice().sort((x, y) => estMax(y) - estMax(x)).slice(0, 4), ...list.slice().sort((x, y) => estMin(y) - estMin(x)).slice(0, 4)])];
+      out.push(...top);
+    }
+    return out;
+  }
+  // 한 짝의 치폭 8단계(최소 10m ~ 최대 b=d썬)와 베어링 2종(수급 우선·가장 얇음)
+  function limitVariants(p, brgList, V2) {
+    const st = p.b ? [p.a, p.b] : [p.a];
+    const bMax = st.map(r => Math.floor(RULE.bPerD1 * r.m * r.zs / Math.cos(r.beta * RAD) * 2) / 2);
+    const bMin = st.map(r => RULE.bPerMod * r.m);
+    const widths = [], seenW = new Set();
+    for (const q of [0, 0.1, 0.2, 0.3, 0.45, 0.6, 0.8, 1]) {   // 짧은 길이에서 한계를 놓치지 않게 작은 쪽을 촘촘히
+      const bs = bMin.map((v, j) => Math.max(v, Math.round((v + (bMax[j] - v) * q) * 2) / 2));
+      const k = bs.join('/');
+      if (!seenW.has(k)) { seenW.add(k); widths.push(bs); }
+    }
+    const ringDa = ringDaOf(st[st.length - 1]), ringOD = Math.max(...st.map(r => r.OD));
+    const fitB = brgList.filter(b => b.d + 1.2 <= ringDa - 0.6);
+    const bySupply = fitB.slice().sort((x, y) => V2.bearingSupplyTier(x) - V2.bearingSupplyTier(y) || Math.abs(x.D - ringOD) - Math.abs(y.D - ringOD) || x.B - y.B)[0];
+    const thin = fitB.slice().sort((x, y) => x.B - y.B || Math.abs(x.D - ringOD) - Math.abs(y.D - ringOD))[0];
+    return { st, widths, bearings: [...new Set([bySupply, thin].filter(Boolean))] };
+  }
+
+  // 탐색 모드(토크 미지정)를 한계 DB에서 즉시 조회. 쓸 수 없으면 null (→ 실시간 계산으로 대체)
+  function exploreFromLimitDB(baseDesign, rawSpec, env, V2, db) {
+    const L = env.limitDB || root.PGDLimitDB;
+    if (!L || L.schema !== 'pgd-limit-db/1' || L.stageDbAt !== db.generatedAt) return null;
+    if (L.basis.grade !== V2.RULE.grade || baseDesign.loads?.KA !== L.basis.KA || baseDesign.req?.lifeH !== L.basis.lifeH || baseDesign.req?.rpm !== L.basis.rpm) return null;
+    const t0 = Date.now();
+    const OD = +rawSpec.OD, H = +rawSpec.H > 0 ? +rawSpec.H : 150, hollow = rawSpec.hollow;
+    const wantRatio = +rawSpec.ratio > 0 ? +rawSpec.ratio : null;
+    if (wantRatio && !L.ratios.some(x => Math.abs(x - wantRatio) < 1e-9)) return null;
+    const rowsAll = loadRows(db);
+    const brgByModel = new Map((env.bearings || root.PGDBearings?.crossRoller || []).map(b => [b.model, b]));
+    const c = Object.fromEntries(L.cols.map((k, i) => [k, i]));
+    const pts = [];
+    for (const r of L.rows) {
+      const ratio = L.ratios[r[c.ri]];
+      if (wantRatio && Math.abs(ratio - wantRatio) > 1e-9) continue;
+      if (r[c.OD] > OD + 0.05 || r[c.H] > H + 0.05) continue;
+      const a = rowsAll[r[c.a]], b = r[c.b] >= 0 ? rowsAll[r[c.b]] : null;
+      if (!RULE.mods.some(m => Math.abs(a.m - m) < 1e-9) || (b && !RULE.mods.some(m => Math.abs(b.m - m) < 1e-9))) continue;
+      const brg = brgByModel.get(L.bearings[r[c.brg]]);
+      if (!brg) continue;
+      if (hollow > 0 && (!hollowOK(a, hollow) || (b && !hollowOK(b, hollow)) || brg.d < hollow)) continue;
+      pts.push({ ratio, cap: r[c.T], mass: r[c.massG] / 1000, OD: r[c.OD], H: r[c.H], a, b, bs: b ? [r[c.b1], r[c.b2]] : [r[c.b1]], brg });
+    }
+    pts.sort((x, y) => y.cap - x.cap);
+    // 표시 중복 제거: 감속비·정격(0.1)·질량(g) 같은 점은 1개
+    const sig = new Set(), all = [];
+    for (const p of pts) { const k = [p.ratio, p.cap.toFixed(1), Math.round(p.mass * 1000)].join('|'); if (!sig.has(k)) { sig.add(k); all.push(p); } }
+    const ratios = wantRatio ? [wantRatio] : L.ratios;
+    const envelope = ratios.map(i => {
+      const at = all.filter(p => Math.abs(p.ratio - i) < 1e-9);
+      if (!at.length) return { ratio: i, ok: false };
+      const best = at[0], lightest = at.slice().sort((x, y) => x.mass - y.mass)[0];
+      return { ratio: i, ok: true, capMax: best.cap, massG: best.mass * 1000, OD: best.OD, H: best.H, stages: best.b ? 2 : 1, lightCap: lightest.cap, lightMassG: lightest.mass * 1000 };
+    });
+    const okEnv = envelope.filter(e => e.ok);
+    const summary = okEnv.length ? { ratioMin: Math.min(...okEnv.map(e => e.ratio)), ratioMax: Math.max(...okEnv.map(e => e.ratio)), capMax: Math.max(...okEnv.map(e => e.capMax)),
+      capMaxRatio: okEnv.slice().sort((x, y) => y.capMax - x.capMax)[0].ratio, OD, exact: true } : null;
+    // 카드·목록에 쓸 점만 실제 설계로 다시 구성 (저장된 토크로 전 항목 재판정 — 표시값 재대입 관문)
+    const build = p => {
+      const st = p.b ? [p.a, p.b] : [p.a];
+      const type = !p.b ? 'one' : (p.a.m === p.b.m && p.a.zr === p.b.zr && Math.abs(p.a.xr - p.b.xr) < 1e-6 ? 'shared' : 'sep');
+      const v = limitEvalAt(baseDesign, st, type, p.bs, p.brg, p.cap, hollow, env, V2);
+      if (!v || !v.ok || !v.fullyFeasible || v.cap < p.cap - 1e-6) return null;
+      return { ...v, cap: p.cap, ratedCap: v.cap, ringOD: ringODof(v), explore: true, verifiedT: p.cap };
+    };
+    const recs = [], used = new Set();
+    const tag = (r, roleId, title) => ({ ...r, roleId, role: title + ' (i=' + r.ratio.toFixed(1) + ')', marginPct: null, grade5: grade5Of(r, r.cap, env.E) });
+    const take = (cands, roleId, title) => {
+      for (const p of cands) { if (used.has(p)) continue; const v = build(p); if (v) { used.add(p); recs.push(tag(v, roleId, title)); return p; } }
+      return null;
+    };
+    if (all.length) {
+      const dens = p => p.cap / p.mass;
+      const high = take(all, 'high', '탐색 · 가장 셈');
+      const top = high ? high.cap : all[0].cap;
+      take(all.filter(p => p.cap >= 0.3 * top).sort((x, y) => dens(y) - dens(x)), 'standard', '탐색 · 토크 밀도 최고');
+      take(all.filter(p => p.cap >= 0.5 * top).sort((x, y) => x.mass - y.mass), 'light', '탐색 · 작고 가벼움');
+      recs.sort((x, y) => ROLE_ORDER.indexOf(x.roleId) - ROLE_ORDER.indexOf(y.roleId));
+    }
+    // 목록: 감속비마다 최강 + 토크 밀도 좋은 순으로 최대 30개
+    const extras = [];
+    const pool = [...okEnv.map(e => all.find(p => Math.abs(p.ratio - e.ratio) < 1e-9)), ...all.slice().sort((x, y) => y.cap / y.mass - x.cap / x.mass)];
+    for (const p of pool) {
+      if (extras.length >= 30) break;
+      if (!p || used.has(p)) continue;
+      const v = build(p);
+      used.add(p);
+      if (v) extras.push({ ...v, extraOf: 'explore', role: '탐색 · i=' + v.ratio.toFixed(1) });
+    }
+    extras.sort((x, y) => y.cap - x.cap);
+    return { engine: 'v3-explore-db', explore: true, envelope, summary, recommendations: recs, extras,
+      missingRoles: recs.length ? [] : [{ roleId: 'standard', title: '탐색', reason: '목표 외경·길이 안에 들어가는 조합 없음 (출력 베어링 또는 기어 형상)' }],
+      ms: Date.now() - t0, basis: { db: db.basis, ratios, limitDb: L.generatedAt } };
+  }
+
   // 탐색 모드 (사용자 2026-11-29): 정격 토크·감속비를 비우고 목표 외경(필수)·길이만 넣으면
   // 그 외형 안에 들어가는 소형 감속기 조합을 감속비별로 넓게 찾아 '허용 정격'을 보여 준다.
   // 각 감속비마다 링 외경이 작은(가벼운) 짝 2개 + 큰(센) 짝 2개를 고르고, 치폭은 최소(10m)·최대(b=d썬, 길이 안) 두 가지로 정밀 계산.
@@ -434,6 +598,8 @@
     const t0 = Date.now();
     const V2 = env.V2 || root.PGDRecommendV2;
     const db = env.stageDB || root.PGDStageDB;
+    // 토크 미지정 탐색은 한계 DB에서 즉시 조회 (없거나 기준이 다르면 아래 실시간 계산)
+    if (!(+rawSpec.Tmin > 0) && !opt.noLimitDB) { const viaDB = exploreFromLimitDB(baseDesign, rawSpec, env, V2, db); if (viaDB) return viaDB; }
     const rows = loadRows(db).filter(r => RULE.mods.some(m => Math.abs(r.m - m) < 1e-9));
     const OD = +rawSpec.OD, H = +rawSpec.H > 0 ? +rawSpec.H : 150;
     const ratios = +rawSpec.ratio > 0 ? [+rawSpec.ratio] : EXPLORE_RATIOS;
@@ -635,6 +801,6 @@
       ms: Date.now() - t0, basis: { db: db.basis, ratios } };
   }
 
-  const api = { ROLES, RULE, loadRows, screen, sizeWidths, hollowOK, run, explore };
+  const api = { ROLES, RULE, loadRows, screen, sizeWidths, hollowOK, run, explore, LIMIT_RATIOS, limitPairs, limitVariants, limitPoint, limitEvalAt };
   if (typeof module !== 'undefined') module.exports = api; else root.PGDRecommendV3 = api;
 })(typeof self !== 'undefined' ? self : this);

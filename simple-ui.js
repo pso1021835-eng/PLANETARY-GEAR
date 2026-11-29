@@ -157,7 +157,7 @@
     // 추가 후보 (사용자 2A): 역할 조건은 만족했지만 대표로 뽑히지 않은 조합 — 클릭하면 아래에 표시
     // 직경 안 한계 (사용자 2026-11-29): 가능 감속비 범위·최대 허용 정격 + 감속비별 막대
     const env = S.envelope, sm = S.envSummary;
-    const envHTML = env && exploring ? `<div class="sp-env" data-sp-env><p class="sp-env-sum"><b>Ø${sm ? sm.OD : S.ran?.OD} 안 한계</b> — ${sm ? `표본 감속비 ${env.length}개 중 가능 <b>${env.filter(e => e.ok).map(e => e.ratio).join(', ')}</b> · 최대 허용 정격 <b data-sp-env-cap>${sm.capMax.toFixed(1)} N·m</b> (감속비 ${sm.capMaxRatio})` : '가능한 조합 없음'} <small class="note">· 감속비마다 표본 조합으로 찾은 값(실제 한계는 이 이상일 수 있음) — [전체 조합 탐색]은 더 넓게 찾음 · 기준 6급·20,000 h·2,000 rpm·피크 ×2·비상 ×3</small></p>
+    const envHTML = env && exploring ? `<div class="sp-env" data-sp-env><p class="sp-env-sum"><b>Ø${sm ? sm.OD : S.ran?.OD} 안 한계</b> — ${sm ? `감속비 ${env.length}개 중 가능 <b>${env.filter(e => e.ok).map(e => e.ratio).join(', ')}</b> · 최대 허용 정격 <b data-sp-env-cap>${sm.capMax.toFixed(1)} N·m</b> (감속비 ${sm.capMaxRatio})` : '가능한 조합 없음'} <small class="note">· ${sm && sm.exact ? '미리 계산한 한계표 기준(조합·치폭·베어링별로 전 항목 검증한 값)' : '감속비마다 표본 조합으로 찾은 값(실제 한계는 이 이상일 수 있음) — [전체 조합 탐색]은 더 넓게 찾음'} · 기준 6급·20,000 h·2,000 rpm·피크 ×2·비상 ×3</small></p>
       <div class="scroll"><table class="sp-env-t"><thead><tr><th>감속비</th><th>최대 허용 정격 (이 외경 안 한계)</th><th>그때 질량 · 외경×길이</th><th>가장 가벼운 안</th></tr></thead><tbody>${env.map(e => e.ok
         ? `<tr><td>${e.ratio}</td><td><span class="sp-bar" style="width:${Math.max(3, e.capMax / sm.capMax * 55).toFixed(0)}%"></span> <b>${e.capMax.toFixed(1)} N·m</b></td><td>${e.massG.toFixed(0)} g · Ø${e.OD.toFixed(0)}×${e.H.toFixed(0)} · ${e.stages}단</td><td>${e.lightCap.toFixed(1)} N·m · ${e.lightMassG.toFixed(0)} g</td></tr>`
         : `<tr class="note"><td>${e.ratio}</td><td colspan="3">이 외경 안 불가</td></tr>`).join('')}</tbody></table></div></div>` : '';
@@ -317,7 +317,7 @@
     }
     async function fallbackRun() {
       try {
-        const env = { E, C, PG, bearings: root.PGDBearings.crossRoller, V2: root.PGDRecommendV2, stageDB: root.PGDStageDB };
+        const env = { E, C, PG, bearings: root.PGDBearings.crossRoller, V2: root.PGDRecommendV2, stageDB: root.PGDStageDB, limitDB: root.PGDLimitDB };
         const res = exploreMode ? await root.PGDRecommendV3.explore(D, spec, env, { exhaustive }) : await (root.PGDRecommendV3 && root.PGDStageDB ? root.PGDRecommendV3 : root.PGDRecommendV2).run(D, spec, env, { exhaustive });
         finish(res);
       } catch (e) { S.busy = false; S.prog = ''; S.msg = '계산 오류: ' + e.message; hooks.render(); }
