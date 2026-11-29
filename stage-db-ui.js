@@ -3,7 +3,8 @@
   'use strict';
 
   const COLS = [
-    { key: 'i',        label: '단 감속비',       unit: ':1',  filter: 'value', fmt: v => Number.isInteger(v) ? String(v) : v.toFixed(1), valLabel: v => `${Number.isInteger(v) ? v : v.toFixed(1)} : 1` },
+    // 단 감속비는 자유 분수(예 3.333) → 표에는 3자리, 분류는 0.5 구간으로 묶음 (사용자 2026-11-29: 0.5단위 제한 해제)
+    { key: 'i',        label: '단 감속비',       unit: ':1',  filter: 'value', bin: v => Math.floor(v * 2 + 1e-9) / 2, fmt: v => (+v.toFixed(3)).toString(), valLabel: v => v >= 10 ? '10' : `${v.toFixed(1)} 이상 ~ ${(v + 0.5).toFixed(1)} 미만` },
     { key: 'm',        label: '모듈',            unit: 'mm',  filter: 'value', fmt: v => String(v), valLabel: v => `m${v}` },
     { key: 'beta',     label: '비틀림각',        unit: '°',   filter: 'value', fmt: v => v === 0 ? '0° (스퍼)' : `${v}°`, valLabel: v => v === 0 ? '0° (스퍼)' : `${v}° (헬리컬)` },
     { key: 'n',        label: '유성 개수',       unit: '개',  filter: 'value', fmt: v => `${v}개`, valLabel: v => `${v}개` },
@@ -84,7 +85,7 @@
     }
     const counts = new Map();
     for (const r of S.db.rows) {
-      const v = r[ci];
+      const v = col?.bin ? col.bin(r[ci]) : r[ci];
       counts.set(v, (counts.get(v) || 0) + 1);
     }
     return [...counts.keys()]
@@ -101,7 +102,7 @@
       for (const k of activeKeys) {
         const ci = idxOf(k);
         const col = COLS.find(c => c.key === k);
-        const token = col?.filter === 'range' ? odBinOf(r[ci]) : String(r[ci]);
+        const token = col?.filter === 'range' ? odBinOf(r[ci]) : String(col?.bin ? col.bin(r[ci]) : r[ci]);
         if (!S.filters[k].has(token)) { ok = false; break; }
       }
       if (ok) out.push(r);

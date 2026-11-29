@@ -17,12 +17,12 @@ const V2 = require(path.join(root, 'recommend-v2.js'));
 const BRG = globalThis.PGDBearings.crossRoller.find(b => /RA6008/.test(b.model || b.name || '')) || globalThis.PGDBearings.crossRoller[0];
 const RAD = Math.PI / 180;
 
-const MODS = [0.4, 0.5, 0.6, 0.7, 0.8, 1.0];
+const MODS = [0.4, 0.6, 0.8, 1.0];                    // 사용자 2026-11-29: 자동 탐색 모듈만 (0.5·0.7 제외)
 const BETAS = [0, 12];
 const NS = [3, 4, 5];
-const RATIOS = Array.from({ length: 15 }, (_, k) => 3 + k * 0.5);
+const I_MIN = 3, I_MAX = 10;                           // 단 감속비 범위 (사용자 2026-11-29: 0.5단위 제한 해제 — 두 단의 곱만 요청값과 정확히 일치하면 됨)
 const ZMIN = 12, ZR_MAX = 130, ADJ = 2.5, SHIFT_LIMIT = 0.5;
-const BASIS = { grade: 6, KA: 1.25, lifeH: 20000, rpm: 2000, bRule: '10m', kgMode: 'agma', version: 'd010-1' };
+const BASIS = { grade: 6, KA: 1.25, lifeH: 20000, rpm: 2000, bRule: '10m', kgMode: 'agma', version: 'd010-2', stageRatio: 'free 3~10' };
 
 const args = process.argv.slice(2);
 const out = path.resolve(args.find(a => !a.startsWith('--')) || path.join(root, 'stage-db.js'));
@@ -77,14 +77,15 @@ function evaluate(st) {
 
 const rows = [];
 const t0 = Date.now();
+// --part "beta:m" 로 한 구간만 계산 (병렬 실행 후 --merge 로 합침)
+const partIdx = args.indexOf('--part');
+const PART = partIdx >= 0 ? args[partIdx + 1].split(':').map(Number) : null;
 outer:
-for (const beta of BETAS) for (const m of MODS) for (const i of RATIOS) {
-  const k = i - 1;                                       // Zr/Zs
-  for (let S = ZMIN; ; S++) {
-    const Rz = k * S;
-    if (Rz > ZR_MAX) break;
-    if (!Number.isInteger(Math.round(Rz * 1e9) / 1e9)) continue;
-    const Rr = Math.round(Rz);
+for (const beta of BETAS) for (const m of MODS) {
+  if (args.includes('--merge')) continue;                 // 합치기만 할 때는 계산 생략
+  if (PART && (PART[0] !== beta || PART[1] !== m)) continue;
+  for (let S = ZMIN; S <= ZR_MAX / (I_MIN - 1); S++) for (let Rr = Math.ceil((I_MIN - 1) * S - 1e-9); Rr <= Math.min(ZR_MAX, Math.floor((I_MAX - 1) * S + 1e-9)); Rr++) {
+    const i = 1 + Rr / S;
     for (const n of NS) {
       if ((S + Rr) % n !== 0) continue;                  // 등간격 조립 조건
       const nominal = (Rr - S) / 2;
@@ -105,13 +106,17 @@ for (const beta of BETAS) for (const m of MODS) for (const i of RATIOS) {
         }
         const ev = evaluate(st);
         if (!ev || !Number.isFinite(ev.rated)) continue;
-        rows.push([i, m, beta, n, S, P, Rr, shift ? 1 : 0, +st.xs.toFixed(6), +st.xp.toFixed(6), +st.xr.toFixed(6),   // R-D010B 차단1: 중심거리 보존
+        rows.push([+i.toFixed(4), m, beta, n, S, P, Rr, shift ? 1 : 0, +st.xs.toFixed(6), +st.xp.toFixed(6), +st.xr.toFixed(6),   // R-D010B 차단1: 중심거리 보존
           st.b, +ev.OD.toFixed(2), +ev.rated.toFixed(3), +ev.fatigue.toFixed(3), +ev.stat.toFixed(3)]);
         if (rows.length >= LIMIT) break outer;
       }
     }
   }
 }
+if (PART) { fs.writeFileSync(out, JSON.stringify(rows)); console.log(`part ${PART.join(':')}: ${rows.length} rows, ${((Date.now() - t0) / 1000).toFixed(0)} s`); process.exit(0); }
+// --merge a.json,b.json,… : 부분 결과를 순서대로 합침
+const mergeIdx = args.indexOf('--merge');
+if (mergeIdx >= 0) { rows.length = 0; for (const pf of args[mergeIdx + 1].split(',')) rows.push(...JSON.parse(fs.readFileSync(pf, 'utf8'))); }
 const db = {
   schema: 'pgd-stage-db/1', basis: BASIS, generatedAt: new Date().toISOString(),
   cols: ['i', 'm', 'beta', 'n', 'zs', 'zp', 'zr', 'shift', 'xs', 'xp', 'xr', 'b', 'OD', 'Trated', 'Tfatigue', 'Tstatic'],
