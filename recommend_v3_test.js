@@ -109,5 +109,18 @@ function base(T, i, OD, H) {
     const sig = new Set([...ex.recommendations, ...ex.extras].map(r => [r.ratio.toFixed(2), r.cap.toFixed(1), Math.round(r.mass * 1000)].join('|')));
     assert.equal(sig.size, ex.recommendations.length + ex.extras.length, '탐색 목록 중복 없음');
   }
+  // 모듈 단계 회귀 (외부 리뷰 2026-11-29): 0.4·0.6으로 3안이 다 나오면 0.8·1.0을 쓰지 않는다 → 범위를 넓혀도 결과가 무거워지지 않음
+  {
+    const res = await V3.run(base(25, 25, 100, 100), { ratio: 25, OD: 100, H: 100, hollow: null }, env);
+    assert.equal(res.modTierUsed, 1, '1순위 모듈로 3안 확보');
+    assert.equal(res.recommendations.length, 3);
+    assert.ok(res.recommendations.every(r => r.stages.every(st => st.m <= 0.6 + 1e-9)), '모듈 0.4·0.6만 사용');
+    const std = res.recommendations.find(r => r.roleId === 'standard'), lt = res.recommendations.find(r => r.roleId === 'light');
+    assert.ok(std.mass < 0.9 && lt.mass < 0.7, `질량 회귀 없음: 표준 ${(std.mass * 1000).toFixed(0)} g, 경량 ${(lt.mass * 1000).toFixed(0)} g`);
+    // 1순위로 안 풀리는 큰 토크는 2순위(0.8·1.0)까지 넓혀 3안
+    const big = await V3.run(base(70, 25, 130, 80), { ratio: 25, OD: 130, H: 80, hollow: null }, env);
+    assert.equal(big.modTierUsed, 2);
+    assert.equal(big.recommendations.length, 3, '70 N·m · Ø130 3안');
+  }
   console.log('recommend_v3_test: PASS');
 })().catch(e => { console.error(e); process.exit(1); });

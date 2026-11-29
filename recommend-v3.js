@@ -23,6 +23,7 @@
     sizeIters: 5,            // 치폭 보정 반복 (탐색 가정값)
     sunRim: 1.25 * 2.25,     // 중공 썬 림 ≥ 1.25·ht (ISO 6336-3 YB=1 경계 + 여유, 가정값)
     odLower: false,          // 외경 하한 미적용(상한만, 하한은 순위로): 하한 강제 시 큰 기어 ↔ 여유율 상한 충돌로 공석 — 사용자 확인 대상
+    modTiers: [[0.4, 0.6], [0.8, 1.0]],   // 1순위 → 2순위 (1순위로 3안이 다 나오면 2순위는 쓰지 않음)
     mods: [0.4, 0.6, 0.8, 1.0], // 사용자 2026-11-29: 자동 탐색 모듈 0.4·0.6·0.8·1.0 (0.5·0.7 제외)
     stage1LeStage2: true,    // 1단 링 외경 ≤ 2단 (사용자)
     exploreVerifyMax: 70,    // 탐색 재검증 대상 최대 수 (속도)
@@ -206,12 +207,28 @@
     } catch (_) { return null; }
   }
 
+  // 모듈 단계 탐색 (사용자: 0.4·0.6 먼저, 다음 0.8·1.0): 1순위 모듈만으로 3안이 모두 나오면 그대로 쓰고,
+  // 빈 역할이 있을 때만 2순위까지 넓혀 다시 찾아 카드가 더 많이 나오는 쪽을 쓴다. (모듈 범위를 넓혀도 기존 결과가 무거워지지 않게)
   async function run(baseDesign, rawSpec, env, opt = {}) {
+    let best = null;
+    for (let t = 0; t < RULE.modTiers.length; t++) {
+      const mods = RULE.modTiers.slice(0, t + 1).flat().filter(m => RULE.mods.includes(m));
+      if (t > 0 && mods.length === best._modCount) continue;
+      const res = await runCore(baseDesign, rawSpec, env, { ...opt, _mods: mods });
+      res.modTierUsed = t + 1; res._modCount = mods.length;
+      if (!best || res.recommendations.length > best.recommendations.length) best = res;
+      if (best.recommendations.length >= 3) break;
+    }
+    return best;
+  }
+
+  async function runCore(baseDesign, rawSpec, env, opt = {}) {
     const t0 = Date.now();
     const V2 = env.V2 || root.PGDRecommendV2;
     const db = env.stageDB || root.PGDStageDB;
     if (!V2 || !db) throw new Error('추천 v3: PGDRecommendV2 또는 stage-db 미로딩');
-    const rows = loadRows(db).filter(r => RULE.mods.some(m => Math.abs(r.m - m) < 1e-9));
+    const useMods = opt._mods || RULE.mods;
+    const rows = loadRows(db).filter(r => useMods.some(m => Math.abs(r.m - m) < 1e-9));
     const T = baseDesign.req.Trated;
     const spec = { ratio: +rawSpec.ratio, OD: +rawSpec.OD, H: +rawSpec.H, hollow: rawSpec.hollow };
     const bearings = env.bearings || root.PGDBearings?.crossRoller || [];
@@ -285,8 +302,8 @@
             row.cap > floorCap && row.mass >= floorMass && widthRuleOK(row, p, role) &&
             !row.R.ctx.stages.some(st => (st.carrier?.warnings || []).some(w => w.includes('링 이끝 내경')));  // 캐리어-링 간섭 형상 제외
           if (inWin) { ok.push({ ...row, screen: p, overMargin: row.cap > capHi + 1e-6 }); if (row.cap <= capHi + 1e-6) break; }
-          if (!row.fullyFeasible) (row.fails || []).forEach(x => bump(x.label || x.key));
-          else if (row.cap > capHi + 1e-6) bump('여유율 상한 초과(과설계)');
+          if (inWin) { /* 채택 — 탈락 사유 아님 (여유율 초과는 순위만 낮춤) */ }
+          else if (!row.fullyFeasible) (row.fails || []).forEach(x => bump(x.label || x.key));
           else if (row.cap < capLo - 1e-6) bump('요구 정격 미달');
           else if (row.H > Hhi + 0.05) bump('길이 초과');
           else if (ringODof(row) > ODhi + 0.05) bump('외경 초과');
@@ -400,7 +417,7 @@
     }
     // 빈 카드가 있으면 탐색 폭을 넓혀 한 번 더 (사용자 3A)
     if (recommendations.length < 3 && !opt.exhaustive && !opt._retried) {
-      const again = await run(baseDesign, rawSpec, env, { ...opt, exhaustive: true, _retried: true });
+      const again = await runCore(baseDesign, rawSpec, env, { ...opt, exhaustive: true, _retried: true });
       again.retried = true;
       if (again.recommendations.length >= recommendations.length) return again;
     }
