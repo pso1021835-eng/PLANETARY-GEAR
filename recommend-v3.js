@@ -465,20 +465,47 @@
       pairs.sort((x, y) => odOf(x) - odOf(y) || (x.a.T0 + (x.b?.T0 || 0)) - (y.a.T0 + (y.b?.T0 || 0)));
       // 한계 찾기: 최대 치폭(b=d썬) 기준 DB 예상 용량이 큰 짝 4개 + 가벼운 쪽(링 외경 20·40% 지점) 2개
       const bMaxOf = r => RULE.bPerD1 * r.m * r.zs / Math.cos(r.beta * RAD);
-      const estCap = p => p.b ? Math.min(p.a.T0 / p.a.b0 * bMaxOf(p.a) * p.b.i, p.b.T0 / p.b.b0 * bMaxOf(p.b)) : p.a.T0 / p.a.b0 * bMaxOf(p.a);
-      const strong = pairs.slice().sort((x, y) => estCap(y) - estCap(x)).slice(0, opt.exhaustive ? 12 : 4);
-      const light2 = pairs.length ? [0.2, 0.4].map(q => pairs[Math.min(pairs.length - 1, Math.round(q * (pairs.length - 1)))]) : [];
-      const spread = pairs.length ? (opt.exhaustive ? [0.5, 0.6, 0.7, 0.8, 0.9, 1] : [0.6, 0.8, 1]).map(q => pairs[Math.min(pairs.length - 1, Math.round(q * (pairs.length - 1)))]) : [];
-      const pick = [...new Set([...strong, ...spread, ...light2])];
+      // 길이 추정(가정값): 전체 길이 ≈ (치폭 합 + 10·모듈 합) × 1.7 → 목표 길이에 들어가는 치폭까지만 용량으로 본다
+      const fitWidths = p => {
+        const st = p.b ? [p.a, p.b] : [p.a];
+        const bMin = st.map(r => RULE.bPerMod * r.m), bMx = st.map(bMaxOf);
+        const budget = H / 1.7 - RULE.bPerMod * st.reduce((x, r) => x + r.m, 0);
+        const sMin = bMin.reduce((x, y) => x + y, 0), sMax = bMx.reduce((x, y) => x + y, 0);
+        if (budget < sMin - 1e-9) return null;                      // 최소 치폭(10m)만으로도 길이 초과
+        const fct = sMax > sMin ? Math.min(1, (budget - sMin) / (sMax - sMin)) : 0;
+        return bMin.map((v, j) => v + (bMx[j] - v) * fct);
+      };
+      const estCap = p => {
+        const w = fitWidths(p);
+        if (!w) return 0;
+        return p.b ? Math.min(p.a.T0 / p.a.b0 * w[0] * p.b.i, p.b.T0 / p.b.b0 * w[1]) : p.a.T0 / p.a.b0 * w[0];
+      };
+      for (let j = pairs.length - 1; j >= 0; j--) if (!fitWidths(pairs[j])) pairs.splice(j, 1);   // 길이에 못 들어가는 짝 제외
+      const Tmin = +rawSpec.Tmin > 0 ? +rawSpec.Tmin : 0;
+      let pick;
+      if (Tmin) {
+        // 토크 지정: 요구 토크를 낼 수 있는 짝 중 '작은 외경'부터 (작고 토크 밀도 높은 안을 찾는 것이 목적)
+        pick = pairs.filter(p => estCap(p) >= Tmin * 1.05).slice(0, opt.exhaustive ? 16 : 7);
+      } else {
+        const strong = pairs.slice().sort((x, y) => estCap(y) - estCap(x)).slice(0, opt.exhaustive ? 12 : 4);
+        const light2 = pairs.length ? (opt.exhaustive ? [0.2, 0.4] : [0.3]).map(q => pairs[Math.min(pairs.length - 1, Math.round(q * (pairs.length - 1)))]) : [];
+        const spread = pairs.length ? (opt.exhaustive ? [0.5, 0.6, 0.7, 0.8, 0.9, 1] : [0.6, 0.8, 1]).map(q => pairs[Math.min(pairs.length - 1, Math.round(q * (pairs.length - 1)))]) : [];
+        // DB의 최소 치폭 정격(정밀 계산값)이 큰 짝도 후보에 넣는다 — 추정 용량 순위만으로는 좋은 조합을 놓침 (2026-11-29)
+        const capMin = p => p.b ? Math.min(p.a.T0 * p.b.i, p.b.T0) : p.a.T0;
+        const strongMin = pairs.slice().sort((x, y) => capMin(y) - capMin(x)).slice(0, opt.exhaustive ? 16 : 8);
+        pick = [...new Set([...strong, ...strongMin, ...spread, ...light2])];
+      }
       for (const p of pick) {
         const st = p.b ? [p.a, p.b] : [p.a];
         const bMax = st.map(r => Math.floor(RULE.bPerD1 * r.m * r.zs / Math.cos(r.beta * RAD) * 2) / 2);
         const bMin = st.map(r => RULE.bPerMod * r.m);
-        const bMid = bMin.map((v, j) => Math.round((v + bMax[j]) / 2 * 2) / 2);
-        for (const bs of [bMin, bMid, bMax]) {
-          const ringDa = ringDaOf(st[st.length - 1]);
-          const ringOD = Math.max(...st.map(r => r.OD));
-          const brgs = bearingOrder('standard', brgAll.filter(x => x.b.d + 1.2 <= ringDa - 0.6), ringOD, V2, 0, OD, OD).slice(0, RULE.bearingTries);
+        const ringDa = ringDaOf(st[st.length - 1]);
+        const ringOD = Math.max(...st.map(r => r.OD));
+        const brgFit = bearingOrder('standard', brgAll.filter(x => x.b.d + 1.2 <= ringDa - 0.6), ringOD, V2, 0, OD, OD);
+        // 수급 순위 상위 2개 + 폭이 가장 얇은 것 1개 (목표 길이가 짧을 때 대비)
+        const thin = brgFit.slice().sort((x, y) => x.b.B - y.b.B || Math.abs(x.b.D - ringOD) - Math.abs(y.b.D - ringOD))[0];
+        const brgs = [...new Set([...brgFit.slice(0, 2), thin].filter(Boolean))];
+        const evalAt = bs => {
           let row = null;
           for (const brg of brgs) {                                   // 장착(2-8) 실패 시 다음 베어링
             const cand = { beta: p.a.beta, type: p.type, bearing: brg.b, lim: brg.lim,
@@ -486,14 +513,40 @@
             const espec = { ratio: i, OD, H, hollow: rawSpec.hollow };
             const D = V2.buildDesign(base, espec, cand, bs, { grade: V2.RULE.grade }, env.E);
             row = V2.evaluateDesign(D, espec, cand, bs, { grade: V2.RULE.grade }, env);
-            if (!row.ok || row.fullyFeasible || !(row.fails || []).some(x => /^(mount|brg|env:OD)/.test(x.key))) break;
+            if (!row.ok || row.fullyFeasible || !(row.fails || []).some(x => /^(mount|brg|env:OD|env:H)/.test(x.key))) break;   // 길이 초과면 더 얇은 베어링으로
           }
-          if (!row) continue;
           progress({ phase: 'eval', pct: Math.min(100, Math.round(++k / (ratios.length * 27) * 100)) });
-          if (!row.ok || !row.fullyFeasible || !(row.cap > T0)) continue;
-          if (+rawSpec.Tmin > 0 && row.cap < +rawSpec.Tmin) continue;        // 토크만 입력·감속비 빈칸: 요구 토크 이상만
-          if (Math.max(ringODof(row), row.OD) > OD + 0.05 || row.H > H + 0.05) continue;
-          out.push({ ...row, ringOD: ringODof(row), screen: p, explore: true });
+          return row;
+        };
+        const sum = a => a.reduce((x, y) => x + y, 0);
+        const clampB = bs => bs.map((v, j) => Math.min(bMax[j], Math.max(bMin[j], Math.round(v * 2) / 2)));
+        const good = row => row && row.ok && row.fullyFeasible && row.cap > T0 && Math.max(ringODof(row), row.OD) <= OD + 0.05 && row.H <= H + 0.05;
+        const keep = row => out.push({ ...row, ringOD: ringODof(row), screen: p, explore: true });
+        if (Tmin) {
+          // 요구 토크를 내는 최소 치폭을 찾는다 (최소 치폭 → 부족하면 비율로 키움, 최대 3회)
+          let bs = bMin.slice(), row = evalAt(bs);
+          for (let it = 0; it < 3 && row && row.ok && Number.isFinite(row.cap) && row.cap > 0 && row.cap < Tmin * 1.03; it++) {
+            const nb = clampB(bs.map(v => v * Math.min(2, Tmin * 1.08 / row.cap)));
+            if (nb.every((v, j) => v === bs[j])) break;
+            bs = nb; row = evalAt(bs);
+          }
+          if (good(row) && row.cap >= Tmin) keep(row);
+        } else {
+          // 외경 안 한계: 최소 치폭 1개 + 목표 길이에 들어가는 가장 큰 치폭 1개 (길이를 넘으면 줄여서 맞춤)
+          const rMin = evalAt(bMin);
+          if (good(rMin)) keep(rMin);
+          let bs = bMax.slice(), row = evalAt(bs);
+          for (let it = 0; it < 4 && row && row.ok && row.H > H + 0.05; it++) {
+            // 길이 초과분만큼 치폭을 줄인다 (2단 캐리어 두께 = b + 10m 이라 치폭 1 mm ≈ 길이 1.6 mm, 가정)
+            const extra = sum(bs) - sum(bMin);
+            if (extra <= 0) break;
+            const cut = (row.H - H) / 1.6 + 0.5;
+            const fct = Math.max(0, (extra - cut) / extra);
+            const nb = clampB(bs.map((v, j) => bMin[j] + (v - bMin[j]) * fct));
+            if (nb.every((v, j) => v === bs[j])) break;
+            bs = nb; row = evalAt(bs);
+          }
+          if (good(row) && bs.some((v, j) => v !== bMin[j])) keep(row);
         }
       }
     }
@@ -512,10 +565,24 @@
       return V2.evaluateDesign(D, espec, cand, r.bs, { grade: V2.RULE.grade }, env);
     };
     const all = [];
-    for (const r of all0.slice(0, RULE.exploreVerifyMax)) {
+    // 재검증 대상: 감속비마다 용량 상위 3개 + 가장 가벼운 1개 (모든 감속비가 표에 남도록), 전체 상한 RULE.exploreVerifyMax
+    const byRatio = new Map();
+    for (const r of all0) { const k = r.ratio.toFixed(3); if (!byRatio.has(k)) byRatio.set(k, []); byRatio.get(k).push(r); }
+    const toVerify = [];
+    for (const list of byRatio.values()) {
+      const lightest = list.slice().sort((x, y) => x.mass - y.mass)[0];
+      for (const r of [...new Set([...list.slice(0, +rawSpec.Tmin > 0 ? 6 : 5), lightest])]) toVerify.push(r);
+    }
+    toVerify.sort((x, y) => y.cap - x.cap);
+    for (const r of toVerify.slice(0, RULE.exploreVerifyMax)) {
       if (opt.signal?.aborted) throw opt.signal.reason || new Error('취소');
       let T = r.cap, lo = 0, hit = null;
-      for (let it = 0; it < 4 && T > T0; it++) {
+      if (+rawSpec.Tmin > 0) {                                  // 토크 지정: 요구 토크·그에 비례한 외력으로 전 항목 판정
+        const v = verifyAt(r, +rawSpec.Tmin);
+        if (v.ok && v.fullyFeasible && v.cap >= +rawSpec.Tmin - 1e-6) all.push({ ...v, ringOD: ringODof(v), screen: r.screen, explore: true, verifiedT: +rawSpec.Tmin });
+        continue;
+      }
+      for (let it = 0; it < 6 && T > T0; it++) {
         const v = verifyAt(r, T);
         if (v.ok && v.fullyFeasible && v.cap >= T - 1e-6) { hit = { v, T }; break; }
         const ratios2 = (v.fails || []).filter(x => x.bound === 'min' && x.need > 0 && Number.isFinite(x.have)).map(x => {
@@ -533,15 +600,22 @@
     { const sig = new Set(); for (let j = all.length - 1; j >= 0; j--) { const r = all[j]; const k = [r.ratio.toFixed(2), r.cap.toFixed(1), Math.round(r.mass * 1000)].join('|'); if (sig.has(k)) all.splice(j, 1); else sig.add(k); } }
     const tag = (r, roleId, title) => ({ ...r, roleId, role: title + ' (i=' + r.ratio.toFixed(1) + ')', marginPct: null, grade5: grade5Of(r, r.cap, env.E) });
     const recs = [];
-    if (all.length) {
-      // 가장 가벼움 = 최소 질량 +5% 이내에서 정격이 가장 큰 안 (거의 같은 무게에 훨씬 센 안이 있으면 그쪽)
-      const minMass = Math.min(...all.map(r => r.mass));
-      const light = all.filter(r => r.mass <= minMass * 1.05).sort((x, y) => y.cap - x.cap)[0];
+    if (all.length && +rawSpec.Tmin > 0) {
+      // 토크 지정: 요구 토크를 내는 안 중 가장 가벼움 / 가장 작은 외경 / 가장 짧음 (서로 다른 안)
+      const odT = r => Math.max(r.ringOD, r.OD);
+      const light = all.slice().sort((x, y) => x.mass - y.mass)[0];
+      const small = all.filter(r => r !== light).sort((x, y) => odT(x) - odT(y) || x.mass - y.mass)[0];
+      const short = all.filter(r => r !== light && r !== small).sort((x, y) => x.H - y.H || x.mass - y.mass)[0];
+      recs.push(...[small && tag(small, 'standard', '탐색 · 가장 작은 외경'), tag(light, 'light', '탐색 · 가장 가벼움'), short && tag(short, 'high', '탐색 · 가장 짧음')].filter(Boolean));
+    } else if (all.length) {
+      // 토크 미지정: 목적은 '작고 토크 밀도 높은 감속기' → 가장 셈 / 토크 밀도(N·m/kg) 최고 / 그 사이의 작은 안
+      // (최강의 30% 미만인 약한 안은 카드에서 제외 — 가볍기만 하고 쓸모없는 안 방지)
       const high = all[0];
-      // 중간 = 정격이 경량과 최강 사이이고 질량도 그 사이인 안 중 무게 대비 토크가 좋은 안 (가벼움 < 중간 < 셈 일관성)
-      const mids = all.filter(r => r !== light && r !== high && r.cap > light.cap * 1.02 && r.cap < high.cap * 0.98 && r.mass >= light.mass && r.mass <= high.mass);
-      const mid = mids.sort((x, y) => y.cap / y.mass - x.cap / x.mass)[0];
-      recs.push(...[mid && tag(mid, 'standard', '탐색 · 중간'), tag(light, 'light', '탐색 · 가장 가벼움'), high !== light && tag(high, 'high', '탐색 · 가장 셈')].filter(Boolean));
+      const useful = all.filter(r => r.cap >= 0.3 * high.cap);
+      const dens = r => r.cap / r.mass;
+      const dense = useful.filter(r => r !== high).sort((x, y) => dens(y) - dens(x))[0];
+      const small = useful.filter(r => r !== high && r !== dense && r.cap >= 0.5 * high.cap).sort((x, y) => x.mass - y.mass)[0];
+      recs.push(...[dense && tag(dense, 'standard', '탐색 · 토크 밀도 최고'), small && tag(small, 'light', '탐색 · 작고 가벼움'), tag(high, 'high', '탐색 · 가장 셈')].filter(Boolean));
     }
     const used = new Set(recs.map(r => r.gearKey + '|' + r.bs.join('/')));
     const extras = all.filter(r => !used.has(r.gearKey + '|' + r.bs.join('/'))).slice(0, 30)
