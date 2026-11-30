@@ -20,6 +20,7 @@
     const col = n => { const i = head.indexOf(n); if (i < 0) throw new Error(`CSV에 '${n}' 열이 없습니다 (로봇팔 사이트의 CSV 저장 파일인지 확인)`); return i; };
     const it = col('time_s'), ij = col('joint'), iv = col('velocity_deg_s'), iq = col('output_torque_Nm');
     // 선택 열: 관절 반력(감속기 판정 페이지에서 저장한 CSV에만 값이 있음)
+    const iPos = head.indexOf('actual_deg');   // 선택 열: 관절 각도(링크 관성 추정의 중력 항)
     const iFa = head.indexOf('joint_Fa_N'), iFr = head.indexOf('joint_Fr_N'), iM = head.indexOf('joint_M_Nm');
     // 반력 크기만 사용(로봇팔 CSV는 크기로 기록하지만 부호 있는 외부 CSV도 받도록 절댓값 — GHB 리뷰)
     const num = (c, i) => (i >= 0 && c[i] !== undefined && c[i] !== '' && Number.isFinite(+c[i])) ? Math.abs(+c[i]) : NaN;
@@ -28,8 +29,8 @@
       const c = splitCsvLine(lines[k]);
       const name = c[ij], t = +c[it], v = +c[iv], q = +c[iq];
       if (!name || !Number.isFinite(t) || !Number.isFinite(v) || !Number.isFinite(q)) continue;
-      if (!series[name]) { series[name] = { t: [], tau: [], vel: [], fa: [], fr: [], mm: [] }; joints.push(name); }
-      const s = series[name]; s.t.push(t); s.tau.push(q); s.vel.push(v);
+      if (!series[name]) { series[name] = { t: [], tau: [], vel: [], pos: [], fa: [], fr: [], mm: [] }; joints.push(name); }
+      const s = series[name]; s.t.push(t); s.tau.push(q); s.vel.push(v); s.pos.push(iPos >= 0 && c[iPos] !== '' ? +c[iPos] : NaN);
       s.fa.push(num(c, iFa)); s.fr.push(num(c, iFr)); s.mm.push(num(c, iM));
     }
     if (!joints.length) throw new Error('읽을 수 있는 관절 데이터가 없습니다');

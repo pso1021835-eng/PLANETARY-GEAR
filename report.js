@@ -483,6 +483,9 @@
 
     // 검사 제원 (ISO 1328-1:2013 형태 · 등급별 허용 편차 µm) — 가공·검사 발주용
     const inspRows = snap.gearSpec.filter(g => g.insp && !g.sharedRingBody).map(g => `<tr data-rep-insp="${esc(g.stage + '-' + g.part)}"><td>${g.stage}단</td><td class="l">${esc(g.part)}</td><td>${g.grade ?? '—'}급</td><td>${f(g.insp.fp, 1)}</td><td>${f(g.insp.Fp, 1)}</td><td>${f(g.insp.Fa, 1)}</td><td>${f(g.insp.Fb, 1)}</td><td>${f(g.insp.Fr, 1)}</td></tr>`).join('');
+    // 전위 선정 근거 (shift-rule.js) — 단마다 한 줄
+    const SR = opts.PGDShiftRule || root.PGDShiftRule, EE = opts.PGD || root.PGD;
+    const shiftWhy = (D && SR && EE) ? SR.explainDesign(EE, D).map(w => `<li data-rep-shift="${w.stage}"><b>${w.stage}단</b> ${esc(w.text)}</li>`).join('') : '';
     const drawCards = (D && R && PGDDraw) ? snap.drawingCheck.parts.map(p => {
       let svg = '';
       try { svg = PGDDraw.render(R, D, p.id); } catch (e) { svg = `<p class="bad">도면 생성 실패: ${esc(e.message)}</p>`; }
@@ -539,6 +542,7 @@
           <tr><th>단</th><th class="l">부품</th><th>z</th><th>mn</th><th>αn</th><th>β</th><th>x</th><th>d</th><th>da</th><th>df</th><th>b</th><th>등급</th><th>수량</th><th>치두께 sn</th><th>걸치기 Wk</th><th>볼넘김 Md</th><th>SH</th><th>SF</th><th class="l">재질 · 열처리</th></tr>
           ${gearRows}
         </table></div>
+        ${shiftWhy ? `<p class="note"><b>전위 선정 근거</b> (규칙: 무전위 우선 → 유성·링 표준 전위 → 최대 미끄럼률 최소 → 전위량 최소)</p><ul class="note">${shiftWhy}</ul>` : ''}
         ${inspRows ? `<h3>검사 제원 (허용 편차 µm · ISO 1328-1:2013 식 형태, 원문 대조 전)</h3>
         <div class="scroll"><table class="rep-tbl rep-insp"><tr><th>단</th><th class="l">부품</th><th>등급</th><th>단일 피치 fp</th><th>누적 피치 Fp</th><th>전체 치형 Fα</th><th>전체 잇줄 Fβ</th><th>흔들림 Fr</th></tr>${inspRows}</table></div>
         <p class="note">Fα = √(fHα²+ffα²), Fβ = √(fHβ²+ffβ²), Fr = 0.9·Fp(가정). 측정 치수(걸치기·오버볼)는 위 표.</p>` : ''}
