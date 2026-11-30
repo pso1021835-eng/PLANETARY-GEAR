@@ -1,0 +1,70 @@
+const assert = require('node:assert/strict');
+const E = require('./engine');
+const Report = require('./report');
+
+const D = E.defaultDesign();
+const base = E.analyze(D);
+assert.deepEqual(base.errors, []);
+const outside = structuredClone(D);
+outside.materials[0].surfaceHV = 600;
+let result = E.analyze(outside);
+assert.match(result.errors[0], /경도 범위 밖.*판정 불가/);
+assert.equal(result.capacityLife, undefined);
+assert.equal(result.ctx.stages[0].mats[0].hardness.usedHV, null);
+outside.materials[0].hardnessPolicy = 'boundary';
+result = E.analyze(outside);
+assert.deepEqual(result.errors, []);
+assert.equal(result.ctx.stages[0].mats[0].hardness.usedHV, 660);
+assert.ok(result.register.some(entry => /경도 범위 밖/.test(entry.item) && entry.src === '가정'));
+delete outside.materials[0].hardnessPolicy;
+outside.materials[0].surfaceHV = 820;   // 상한 초과: 외삽 없이 상한값 자동 적용(보수) + 경고 (CLD 2026-11-30)
+result = E.analyze(outside);
+assert.deepEqual(result.errors, []);
+assert.equal(result.ctx.stages[0].mats[0].hardness.usedHV, 800);
+assert.equal(result.ctx.stages[0].mats[0].hardness.status, 'above-range-capped');
+outside.materials[0].surfaceHV = 800;
+assert.deepEqual(E.analyze(outside).errors, []);
+
+const shear = structuredClone(D);
+shear.stages[0].pin.allowShear = 1;
+result = E.analyze(shear);
+const pin = result.carrierPin[0];
+assert.equal(pin.gov.mode, 'shear');
+assert.ok(pin.Sshear < 1);
+assert.equal(pin.Sshear, Math.min(...pin.cases.map(c => c.S.shear)));
+assert.equal(result.verdict.find(v => v.id.startsWith('유성 핀·캐리어')).ok, false);
+
+const sun = structuredClone(D);
+sun.loads.kgMode = 'model';
+sun.stages[0].sunBearing = { model: '6802' };
+assert.equal(E.SUN_BEARINGS.find(b => b.model === '6802').Z, 14);
+result = E.analyze(sun);
+assert.match(result.rated.stages[0].KgNote, /6802/);
+
+assert.equal(base.gearGoverning[0].kind, '스퍼');
+assert.equal(base.gearGoverning[0].eb, 0);
+assert.equal(E.gearGradeComparison(D)[0].grade, 5);
+const tuned = E.templateDesign();
+tuned.loads.basis = 'tolerance';
+const unmodified = E.analyze(tuned);
+tuned.stages[0].carrier.seatTiltCompliance = 1e-5;
+tuned.stages[1].bearing.needleTiltStiffness = 1e6;
+tuned.stages[1].carrier.seatTiltCompliance = 1e-7;
+assert.equal(E.analyze(tuned).capacityLife, unmodified.capacityLife);
+tuned.loads.experimentalSupport = true;
+const withSupport = E.analyze(tuned);
+const factors = withSupport.rated.rows.find(row => row.stage === 2).f;
+assert.ok(factors.fshNeedle > 0 && factors.fshSeat > 0);
+assert.notEqual(withSupport.capacityLife, unmodified.capacityLife);
+
+const nearLimit = structuredClone(D);
+nearLimit.req.SFstat = base.emergRootCheck.S + 0.00000001;
+const reviewed = E.analyze(nearLimit);
+const snap = Report.buildSnapshot(nearLimit, reviewed, { PGD: E });
+const root = snap.verdict.find(v => v.id === 'gear-emergency-root');
+assert.equal(root.target, nearLimit.req.SFstat);
+assert.equal(root.value, reviewed.emergRootCheck.S);
+assert.equal(root.state, 'fail');
+assert.equal(Number(root.valueText) >= Number(root.targetText), root.ok);
+assert.match(Report.renderHTML(snap), /data-gear-governing/);
+console.log('engine_imp1_test: PASS');

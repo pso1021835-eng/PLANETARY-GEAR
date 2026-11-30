@@ -468,7 +468,9 @@ function studioVerdict(id) {
   } else if (m[1] === 'carrier' && R.carrierPin?.[st - 1]) {
     const c = R.carrierPin[st - 1];
     const at = k => c.modes[k].case ? ` · ${c.modes[k].kind} ${fmt(c.modes[k].T, 1)} N·m` : '';
-    chip('핀 굽힘', fmt(c.Sbend, 2) + (c.Sbend < 1 ? ' · 미달' : '') + at('bend'), c.Sbend >= 1); chip('구멍 면압', fmt(c.Spress, 2) + at('press'), c.Spress >= 1);
+    chip('핀 굽힘', fmt(c.Sbend, 2) + (c.Sbend < 1 ? ' · 미달' : '') + at('bend'), c.Sbend >= 1);
+    chip('핀 전단', fmt(c.Sshear, 2) + at('shear'), c.Sshear >= 1);
+    chip('구멍 면압', fmt(c.Spress, 2) + at('press'), c.Spress >= 1);
     if (Number.isFinite(c.Sweb)) chip('기둥', fmt(c.Sweb, 2) + at('web'), c.Sweb >= 1);
     chip('핀 처짐', fmt(c.rated.defl, 2) + ' µm', null);
   }
@@ -1065,7 +1067,7 @@ const W = {
         <td><select data-p="req.duty.${i}.mode" data-t="str">${[['rated', '정격 rpm 사용'], ['set', '지정 rpm으로 회전'], ['stop', '0 rpm 정지 (유지 토크)']].map(([k, t]) => `<option value="${k}" ${k === m ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
         <td>${m === 'set' ? `<input type="number" data-p="req.duty.${i}.rpm" data-t="num" value="${l.rpm ?? ''}" style="width:90px">` : `<span class="note">${m === 'stop' ? '0' : `${D.req.rpm} (정격)`}</span>`}</td>
         <td><input type="number" data-p="req.duty.${i}.ext" data-t="num" value="${l.ext ?? ''}" placeholder="${fmt(Math.abs(T / D.req.Trated * 100), 1)}" style="width:80px"></td><td><button class="btn" data-del="${i}">삭제</button></td></tr>`; }).join('')}
-      </table></div><p><button class="btn" id="addDuty">구간 추가</button> <span class="note">시간 합 ${fmt(tot, 2)} ${sec ? '초' : '%'} — 시간 비중 = 구간 시간 / 합 (정지·무부하 구간 포함 전체 경과 시간 기준) · ${Nm ? 'N·m로 입력한 값은 그대로 보관 (정격 토크를 바꿔도 유지)' : '% 값은 정격 토크 대비'} · 정지 구간은 회전수 0(피로 손상 없음), 유지 토크는 정적 판정 · 음수 rpm = 역회전</span></p>${dutyChart()}</div>`;
+      </table></div><p><button class="btn" id="addDuty">구간 추가</button> <button class="btn" id="impDuty" title="로봇팔 토크–각변위 사이트에서 저장한 CSV의 관절 출력 토크·각속도를 부하 스펙트럼으로 변환">로봇팔 CSV 불러오기</button> <span class="note">시간 합 ${fmt(tot, 2)} ${sec ? '초' : '%'} — 시간 비중 = 구간 시간 / 합 (정지·무부하 구간 포함 전체 경과 시간 기준) · ${Nm ? 'N·m로 입력한 값은 그대로 보관 (정격 토크를 바꿔도 유지)' : '% 값은 정격 토크 대비'} · 정지 구간은 회전수 0(피로 손상 없음), 유지 토크는 정적 판정 · 음수 rpm = 역회전</span></p>${dutyChart()}</div>`;
   },
   finder() {
     const st = R?.ctx?.stages || [];
@@ -1159,8 +1161,10 @@ const W = {
       <tr><td>유성 베어링 허용 정격 (목표 수명)</td><td>${R.bearingCap.map(v => fmt(v, 1)).join(' / ')} N·m</td></tr>
       <tr><td>피크 ${D.req.Tpeak} N·m 지배 안전율</td><td class="${R.peakCheck.ok ? '' : 'bad'}">${fmt(R.peakCheck.S, 3)} / ${R.peakCheck.target} · ${R.peakCheck.label}</td></tr>
       <tr><td>비상 ${D.req.Temerg} N·m 지배 안전율</td><td class="${R.emergCheck.ok ? '' : 'bad'}">${fmt(R.emergCheck.S, 3)} / ${R.emergCheck.target} · ${R.emergCheck.label}</td></tr>
+      <tr><td>비상 치근 굽힘 SF</td><td class="${R.emergRootCheck.ok ? '' : 'bad'}">${R.emergRootCheck.S} / ${R.emergRootCheck.target} · ${esc(R.emergRootCheck.where || '—')}</td></tr>
       <tr><td><b>허용 정격 (기어·유성 베어링)</b></td><td><b>${fmt(R.reducerCap, 2)} N·m</b> · ${esc(R.reducerGov)}</td></tr>
-      ${Number.isFinite(bl) ? `<tr><td><b>출력 베어링 M0 (참고)</b></td><td><b>${fmt(bl, 1)} N·m</b> · ${esc(D.outBearing?.name || '출력 베어링')}</td></tr>` : ''}</table></div>`;
+      ${Number.isFinite(bl) ? `<tr><td><b>출력 베어링 M0 (참고)</b></td><td><b>${fmt(bl, 1)} N·m</b> · ${esc(D.outBearing?.name || '출력 베어링')}</td></tr>` : ''}</table>
+      ${window.PGDReport?.gearGoverningHTML?.(R.gearGoverning, E.gearGradeComparison(D)) || ''}</div>`;
   },
   lube() {
     if (!R?.lube) return '';
@@ -1180,15 +1184,26 @@ const W = {
     const rows = [];
     for (let i = 0; i < D.config.stages; i++) for (let k = 0; k < 3; k++) {
       const idx = i * 3 + k, shared = i === 1 && k === 2 && D.config.sharedRing, m = R.ctx.stages[i]?.mats[k];
+      const path = `materials.${idx}`;
+      const status = m?.error ? `<b class="bad">${esc(m.error)}</b>`
+        : m?.hardness?.status === 'boundary-assumption' ? `<b class="warn">가정값 ${m.hvUsed} HV</b>` : fmt(m?.hv, 1);
       rows.push(`<tr><td>${i + 1}단 ${E.NAMES[k]}</td>
        <td class="l">${shared ? '1단 링과 공유' : `<select data-p="materials.${idx}.family">${Object.entries(E.FAMILY).map(([f, v]) => `<option value="${f}" ${D.materials[idx].family === f ? 'selected' : ''}>${v.label}</option>`).join('')}</select>`}</td>
-       <td>${shared ? '' : `<input type="number" step="any" data-t="num" data-p="materials.${idx}.surfaceHRC" value="${D.materials[idx].surfaceHRC}" style="width:70px">`}</td>
+       <td>${shared ? '' : num(path + '.surfaceHRC', 'HRC')}</td>
+       <td>${shared ? '' : num(path + '.surfaceHV', 'HV 우선', { placeholder: '공란 = HRC 환산' })}</td>
        <td>${shared ? '' : `<input type="number" step="any" data-t="num" data-p="materials.${idx}.coreHRC" value="${D.materials[idx].coreHRC}" style="width:70px">`}</td>
        <td>${shared ? '' : `<input type="number" step="any" data-t="num" data-p="materials.${idx}.depth" value="${D.materials[idx].depth}" style="width:70px">`}</td>
-       <td>${fmt(m?.hv, 0)}</td><td>${fmt(m?.HlimISO, 0)}</td><td>${fmt(m?.FlimISO, 0)}</td></tr>`);
+       <td>${status}${!shared && ['out-of-range', 'boundary-assumption'].includes(m?.hardness?.status)
+         ? sel(path + '.hardnessPolicy', '범위 이탈 처리', [['strict', '판정 불가'], ['boundary', 'ISO 표 끝점으로 추정']]) : ''}</td><td>${fmt(m?.HlimISO, 0)}</td><td>${fmt(m?.FlimISO, 0)}</td></tr>`);
     }
-    return `<div class="card scroll"><h3>기어 재료 <span class="srcchip sD">설계자 결정</span></h3><table><tr><th>부품</th><th class="l">재료</th><th>표면 HRC</th><th>심부 HRC</th><th>경화 깊이 mm</th><th>표면 HV</th><th>σHlim</th><th>σFlim</th></tr>${rows.join('')}</table>
-      <p class="note">σHlim·σFlim은 1 % 파손확률 기준값(MPa, ISO 6336-5). 질화강(NV)은 ISO 표가 650 HV까지라 그 이상은 650 HV 값을 씁니다.</p></div>`;
+    return `<div class="card scroll"><h3>기어 재료 <span class="srcchip sD">설계자 결정</span></h3><table><tr><th>부품</th><th class="l">재료</th><th>표면 HRC</th><th>표면 HV</th><th>심부 HRC</th><th>경화 깊이 mm</th><th>사용 경도 및 판정</th><th>σHlim</th><th>σFlim</th></tr>${rows.join('')}</table>
+      <p class="note">σHlim·σFlim은 1 % 파손확률 기준값(MPa, ISO 6336-5). 표 범위 밖에서 끝점으로 추정하려면 해당 부품에서 직접 선택하세요.</p>
+      <p><select id="hpKey">${Object.entries(E.HARDNESS_PROFILES || {}).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select>
+        <button class="btn" id="hpApply" type="button">실측 경도 곡선을 모든 기어에 적용</button>
+        <span class="note">깊이별 경도(실측)를 모듈 비례로 환산해 표면 아래 전단 강도를 봅니다. 경화 깊이 칸 = 400 HV 유효 깊이 환산값.</span></p>
+      ${(R.caseProfile || []).length ? `<table><tr><th>단</th><th>치합</th><th>부품</th><th>피크 p0 MPa</th><th>최대 전단 깊이 µm</th><th>그 깊이 경도 HV</th><th>최소 여유</th><th>필요 400 HV 깊이 mm</th><th>곡선 400 HV 깊이 mm</th><th>환산</th></tr>
+        ${R.caseProfile.map(c => `<tr class="${c.ok ? '' : 'bad'}"><td>${c.stage}단</td><td>${c.mesh}</td><td>${c.partName}</td><td>${fmt(c.p0, 0)}</td><td>${fmt(c.zMax * 1000, 0)}</td><td>${fmt(c.hvAtZmax, 0)}</td><td>${fmt(c.Smin, 2)}</td><td>${fmt(c.need400, 3)}</td><td>${fmt(c.eht400, 3)}</td><td>${c.mode === 'module' ? `모듈 비례 ×${fmt(c.scale, 3)}` : '공정 그대로'}</td></tr>`).join('')}</table>
+        <p class="note"><span class="srcchip">근사</span> 선접촉 하중선 위 주전단응력 τ1(z) vs 국부 전단 강도 0.8·HV(z) MPa(가정값). 비교·경고용이며 합불에는 넣지 않습니다. 곡선 출처: ${esc((D.materials.find(m => m.hardnessSource) || {}).hardnessSource || '—')}</p>` : ''}</div>`;
   },
   caseDepth() {
     const cd = R?.caseDepth || [];
@@ -1238,15 +1253,26 @@ const W = {
   pinLoad() {
     if (!R?.carrierPin) return '';
     const sc = v => `<td class="${v < 1 ? 'bad' : ''}">${Number.isFinite(v) ? fmt(v, 2) : '—'}</td>`;
-    return `<div class="card scroll"><h3>핀 하중·응력 (운전 구간 전체)</h3><table><tr><th>단</th><th>운전 조건</th><th>출력 토크 N·m</th><th>핀 하중 N</th><th>굽힘 σ MPa</th><th>구멍 면압 MPa</th><th>S 핀 굽힘</th><th>S 구멍 면압</th><th>S 기둥</th></tr>
-      ${R.carrierPin.map(c => c.cases.map(k => { const gov = c.gov.case === k.label && c.gov.S < 1; return `<tr class="${gov ? 'bad' : ''}"${k.duty != null ? ` data-vgo="duty:${k.duty}" style="cursor:pointer" title="듀티 ${k.duty + 1}행으로 이동"` : ''}><td>${c.stage}단</td><td>${esc(k.label)}</td><td>${fmt(k.T, 2)}</td><td>${fmt(Math.abs(k.F), 0)}</td><td>${fmt(k.sigma, 2)}</td><td>${fmt(k.p, 1)}</td>${sc(k.S.bend)}${sc(k.S.press)}${sc(k.S.web)}</tr>`; }).join('')).join('')}
-      </table><p class="note">허용: 핀 굽힘 ${R.carrierPin.map(c => fmt(c.allow, 2)).join(' / ')} MPa · 구멍 면압 ${fmt(D.carrier.allowP, 0)} MPa · 기둥 ${fmt(D.carrier.allowB, 0)} MPa. 회전 구간은 동하중(Kv) 포함, 정지 유지·지정 피크·비상은 0 rpm 정적. 최저: ${R.carrierPin.map(c => `${c.stage}단 ${c.gov.name} ${fmt(c.gov.S, 2)} (${c.gov.case} ${fmt(c.gov.T, 1)} N·m)`).join(' · ')}. 정격 처짐 ${R.carrierPin.map(c => fmt(c.rated.defl, 2) + ' µm').join(' / ')}. 핀 지지판은 강체로 가정합니다.</p></div>`;
+    return `<div class="card scroll"><h3>핀 하중·응력 (운전 구간 전체)</h3><table><tr><th>단</th><th>운전 조건</th><th>출력 토크 N·m</th><th>핀 하중 N</th><th>굽힘 σ MPa</th><th>전단 τ MPa</th><th>구멍 면압 MPa</th><th>S 핀 굽힘</th><th>S 핀 전단</th><th>S 구멍 면압</th><th>S 기둥</th></tr>
+      ${R.carrierPin.map(c => c.cases.map(k => { const gov = c.gov.case === k.label && c.gov.S < 1; return `<tr class="${gov ? 'bad' : ''}"${k.duty != null ? ` data-vgo="duty:${k.duty}" style="cursor:pointer" title="듀티 ${k.duty + 1}행으로 이동"` : ''}><td>${c.stage}단</td><td>${esc(k.label)}</td><td>${fmt(k.T, 2)}</td><td>${fmt(Math.abs(k.F), 0)}</td><td>${fmt(k.sigma, 2)}</td><td>${fmt(k.tau, 2)}</td><td>${fmt(k.p, 1)}</td>${sc(k.S.bend)}${sc(k.S.shear)}${sc(k.S.press)}${sc(k.S.web)}</tr>`; }).join('')).join('')}
+      </table><p class="note">허용: 핀 굽힘 ${R.carrierPin.map(c => fmt(c.allow, 2)).join(' / ')} MPa · 핀 전단 ${R.carrierPin.map(c => fmt(c.allowShear, 2) + (c.shearIsInput ? '' : ' (가정값)')).join(' / ')} MPa · 구멍 면압 ${fmt(D.carrier.allowP, 0)} MPa · 기둥 ${fmt(D.carrier.allowB, 0)} MPa. 회전 구간은 동하중(Kv) 포함, 정지 유지·지정 피크·비상은 0 rpm 정적. 최저: ${R.carrierPin.map(c => `${c.stage}단 ${c.gov.name} ${fmt(c.gov.S, 2)} (${c.gov.case} ${fmt(c.gov.T, 1)} N·m)`).join(' · ')}. 정격 처짐 ${R.carrierPin.map(c => fmt(c.rated.defl, 2) + ' µm').join(' / ')}. 핀 지지판은 강체로 가정합니다.</p></div>`;
   },
   eff() {
     if (!R?.eff) return '';
-    return `<div class="card"><h3>효율 (정격) ${fmt(R.eff.total * 100, 1)} %</h3>
+    return W.thermalCard() + `<div class="card"><h3>효율 (정격) ${fmt(R.eff.total * 100, 1)} %</h3>
       <table><tr><th>단</th><th>썬–유성</th><th>유성–링</th><th>기어만</th><th>단 효율</th></tr>${R.eff.stages.map(s => `<tr><td>${s.stage}단</td><td>${fmt(s.etaMesh[0] * 100, 2)}</td><td>${fmt(s.etaMesh[1] * 100, 2)}</td><td>${fmt(s.gear * 100, 2)}</td><td>${fmt(s.eta * 100, 2)}</td></tr>`).join('')}</table>
       <p class="note">치합 손실: Ohlendorf 손실계수 HV × μ. 고정 링·썬 입력 유성 효율식. '기어만'이 KISSsoft 치합 효율 ηz에 대응하고, '단 효율'은 기타 손실 ${fmt(D.perf.otherLoss, 1)} %/단(베어링·씰·교반)을 더 뺀 값입니다. HV는 KISSsoft와 같고 μ 모델(ISO/TR 14179-2)은 KISSsoft의 Niemann μ보다 낮게 나옵니다.</p></div>`;
+  },
+  thermalCard() {
+    const T = R?.thermal; if (!T || T.error) return T?.error ? `<p class="bad">열 계산 오류: ${esc(T.error)}</p>` : '';
+    return `<div class="card"><h3>효율 곡선 · 열평형 온도 <span class="srcchip">근사</span></h3>
+      <table><tr><th>정격 대비</th>${T.curve.map(c => `<th>${fmt(c.frac * 100, 0)} %</th>`).join('')}</tr>
+      <tr><td>효율</td>${T.curve.map(c => `<td>${fmt(c.eta * 100, 1)} %</td>`).join('')}</tr>
+      <tr><td>손실 W (치합/니들/출력 베어링)</td>${T.curve.map(c => `<td>${fmt(c.Ploss, 1)} (${fmt(c.parts.mesh, 1)}/${fmt(c.parts.needle, 1)}/${fmt(c.parts.outBearing, 1)})</td>`).join('')}</tr></table>
+      <table><tr><td>방열 면적 (외경 ${fmt(T.OD, 0)} × 길이 ${fmt(T.L, 0)} mm, 가정)</td><td>${fmt(T.A * 1e4, 1)} cm²</td></tr>
+      <tr class="${T.Trated > 100 ? 'bad' : ''}"><td>정격 연속 운전 평형 온도 (주위 ${T.ambient} °C, α ${T.alpha} W/m²K)</td><td>${fmt(T.Trated, 0)} °C</td></tr>
+      <tr class="${T.Tduty > 100 ? 'bad' : ''}"><td>부하 스펙트럼 평균 손실 ${fmt(T.Pduty, 1)} W → 평형 온도</td><td><b>${fmt(T.Tduty, 0)} °C</b></td></tr></table>
+      <p class="note">${esc(T.src)}. 로봇 관절은 간헐 운전이 보통이므로 '부하 스펙트럼'(로봇팔 CSV 불러오기)으로 평균 손실을 보는 것이 현실적입니다. 실제로는 로봇 구조로의 전도 방열이 더해져 온도는 이보다 낮습니다.</p></div>`;
   },
   bl() {
     if (!R?.backlash) return '';
@@ -1255,9 +1281,12 @@ const W = {
       ${R.backlash.meshMargins.map(m => `<tr class="${m.min < 0 ? 'bad' : ''}"><td>${m.stage}단 ${m.mesh} · 최소 여유</td><td>${fmt(m.min, 2)} µm · ${m.min < 0 ? '간섭 가능' : '충족'}</td></tr>`).join('')}
       <tr><td>출력축 최대 백래시</td><td>${fmt(R.backlash.range[1], 2)} / 허용 ${fmt(D.req.backlashMax, 2)} arcmin</td></tr>
       ${R.backlash.stages.map(s => `<tr><td>${s.stage}단 기여 (출력축 환산)</td><td>${fmt(s.arcminOut, 2)} arcmin</td></tr>`).join('')}
-      <tr><td>비틀림 강성 (치합 + 핀 + 캐리어)</td><td>${fmt(R.stiffness.NmPerArcmin, 2)} N·m/arcmin</td></tr>
-      ${R.stiffness.stages.map(s => `<tr><td>${s.stage}단 캐리어 기준 · 치합+핀 / 캐리어</td><td>${fmt(s.Kmesh * Math.PI / 10800, 1)} / ${Number.isFinite(s.Kcar) ? fmt(s.Kcar * Math.PI / 10800, 1) : '강체'} N·m/′</td></tr>`).join('')}</table>
-      <p class="note">하우징·출력 베어링 비틀림, 저토크 비선형 영역은 뺀 값입니다.</p></div>`;
+      <tr><td>비틀림 강성 (치합 + 핀 + 니들 + 캐리어) <span class="srcchip">근사</span></td><td><b>${fmt(R.stiffness.NmPerArcmin, 2)} N·m/arcmin</b>${R.stiffness.needleMissing ? ' <span class="warn">니들 치수 미상 — 니들 미포함</span>' : ''}</td></tr>
+      <tr><td>참고: 니들 제외 (이전 계산)</td><td>${fmt(R.stiffness.NmPerArcminMeshPinCarrier, 2)} N·m/arcmin</td></tr>
+      ${R.stiffness.stages.map(s => `<tr><td>${s.stage}단 캐리어 기준 · 치합+핀 / 니들 / 캐리어</td><td>${fmt(s.Kmesh * Math.PI / 10800, 1)} / ${Number.isFinite(s.Knb) ? fmt(s.Knb * Math.PI / 10800, 1) : '—'} / ${Number.isFinite(s.Kcar) ? fmt(s.Kcar * Math.PI / 10800, 1) : '강체'} N·m/′</td></tr>`).join('')}
+      <tr><td>토크별 강성 (10 / 25 / 50 / 100 % 정격)</td><td>${(R.stiffness.atLoad || []).map(a => fmt(a.NmPerArcmin, 1)).join(' / ')} N·m/arcmin</td></tr>
+      ${R.stiffness.lostMotion ? `<tr><td>로스트 모션 (백래시 + ±3 % 정격 탄성) <span class="srcchip">근사</span></td><td>${fmt(R.stiffness.lostMotion.arcmin[0], 2)}~${fmt(R.stiffness.lostMotion.arcmin[1], 2)} arcmin</td></tr>` : ''}</table>
+      <p class="note">니들 접촉 강성(Palmgren 선접촉)·치합 강성의 하중 의존을 반영했습니다. 링·하우징·출력 베어링 비틀림, 마찰 히스테리시스는 뺀 값입니다(근사).</p></div>`;
   },
   mc() {
     return `<div class="card"><h3>몬테카를로 실행</h3><p><button class="btn primary" id="runMC">가상 검증 실행</button></p><div class="prog"><i id="prog"></i></div><div id="mcOut">${mcHTML()}</div></div>`;
@@ -1376,8 +1405,10 @@ const WB = {
       out.querySelectorAll('[data-ap]').forEach(x => x.onclick = () => { const p = list[+x.dataset.ap]; setShift(i, p.xs, p.xp, p.xr); });
     });
   },
+  mat(m) { const hp = m.querySelector('#hpApply'); if (hp) hp.onclick = () => { E.applyHardnessProfile(D, m.querySelector('#hpKey').value); changed(); }; },
   case(m) { const b = m.querySelector('#cApply'); if (b) b.onclick = () => { E.applyCase(D, m.querySelector('#cPos').value + '-' + m.querySelector('#cAxis').value, R?.ratio); D.anim.rpm = D.req.rpm; changed(); }; },
   duty(m) {
+    const imp = m.querySelector('#impDuty'); if (imp && window.PGDDutyImportUI) imp.onclick = () => window.PGDDutyImportUI.open(D, changed);
     const a = m.querySelector('#addDuty'); if (a) a.onclick = () => { const l = { torque: 50, time: 10, rpm: 0, mode: 'rated' }; if (dutyUnits().torque === 'Nm') l.Tnm = +(D.req.Trated * .5).toPrecision(12); D.req.duty.push(l); changed(); };
     m.querySelectorAll('[data-dunit]').forEach(sl => sl.onchange = () => { setDutyUnit(sl.dataset.dunit, sl.value); changed(); });
     m.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { D.req.duty.splice(+b.dataset.del, 1); changed(); });
@@ -1839,7 +1870,7 @@ function ovInputs() {
   const topic = ovCompare.topic;
   if (!topic) return '';
   if (topic === 'other') return ovOtherInputs();
-  if (topic === 'material') return (!R?.errors?.length && W.mat()) || '<p class="note">기어 제원을 확인하면 재료표를 표시합니다.</p>';
+  if (topic === 'material') return W.mat() || '<p class="note">기어 제원을 확인하면 재료표를 표시합니다.</p>';
   if (topic === 'share') {
     const basis = [['iso','ISO 6336:2019 (KISSsoft 방식) · 기본'],['ideal','이론 (오차 0) · 옵션']];
     if (D.loads.basis === 'tolerance') basis.push(['tolerance','공차 한계 (기존 설계)']);
@@ -2299,7 +2330,8 @@ $('#recGo').onclick = async () => {
       const relaxRatio = relaxInteger && !Number.isInteger(+spec.ratio);
       R2 = await runRecV2(design, {
         ratio: spec.ratio, OD: spec.OD, H: spec.H, hollow: spec.hollow, mods: spec.mods, betas: spec.betas,
-        modes: spec.modes, relaxInteger: relaxRatio, ratioTolPct: relaxRatio ? Math.min(1, spec.ratioTolPct > 0 ? +spec.ratioTolPct : 1) : 0,
+        modes: spec.modes, allowShift: spec.allowShift, ns: spec.ns, ns2: spec.ns2, b: spec.b, minSunPCD: spec.minSunPCD,
+        relaxInteger: relaxRatio, ratioTolPct: relaxRatio ? Math.min(1, spec.ratioTolPct > 0 ? +spec.ratioTolPct : 1) : 0,
       }, {
         signal: ac.signal, exhaustive,
         onProgress: ev => setProg(`${phaseLabel[ev.phase] || ev.phase}… ${ev.done}/${ev.total} (${ev.pct}%)`, ev.pct),
@@ -2330,7 +2362,7 @@ $('#recGo').onclick = async () => {
     const bearingDetails = r => {
       const { bearing: b, bearingLimits: bl, bearingStiffness: bs } = r;
       const sup = r.supplyLabel ? ` <span class="tag">${esc(r.supplyLabel)}</span>` : '';
-      return `<b>${esc(b.maker + ' ' + b.model)}</b>${sup}<br><small class="note">d${b.d}×D${b.D}×B${b.B} · dp ${fmt(bl.dp, 1)} mm<br>M0 참고 ${fmt(bl.T_lim, 1)} · 정격 ${fmt(bl.T_rated, 1)} · 피크 ${fmt(bl.T_peak, 1)} · 비상 ${fmt(bl.T_emerg, 1)} N·m<br>Km ${bs?.Km ? fmt(bs.Km, 1) + ' N·m/arcmin' : '계산 불가'} · ${esc(bs?.method || '')}<br>치 파손 한계 토크 ${fmt(r.rootCapacity, 1)} N·m (비상 토크 대비 ${bl.T_emerg > 0 ? fmt(r.rootCapacity / bl.T_emerg, 2) : '—'}배)<br>비상 치근 SF ${fmt(r.rootAtLimit.SF, 2)} · 치면 SH ${fmt(r.rootAtLimit.SH, 2)} (참고)</small>`;
+      return `<b>${esc(b.maker + ' ' + b.model)}</b>${sup}<br><small class="note">d${b.d}×D${b.D}×B${b.B} · dp ${fmt(bl.dp, 1)} mm<br>M0 참고 ${fmt(bl.T_lim, 1)} · 정격 ${fmt(bl.T_rated, 1)} · 피크 ${fmt(bl.T_peak, 1)} · 비상 ${fmt(bl.T_emerg, 1)} N·m<br>Km ${bs?.Km ? fmt(bs.Km, 1) + ' N·m/arcmin' : '계산 불가'} · ${esc(bs?.method || '')}<br>치 파손 한계 토크 ${fmt(r.rootCapacity, 1)} N·m (비상 토크 대비 ${bl.T_emerg > 0 ? fmt(r.rootCapacity / bl.T_emerg, 2) : '—'}배)<br>비상 치근 SF ${r.rootAtLimit.SF} / 목표 ${r.rootAtLimit.target} · 치면 SH ${fmt(r.rootAtLimit.SH, 2)} (참고)</small>`;
     };
     const tierTag = R2.modTierUsed ? ` · 모듈 ${R2.modTierUsed}순위까지 탐색` : '';
     const covBanner = `<p class="note"><b>탐색 결과:</b> ${cov.satisfied ? `<span class="good">완전 충족 ${cov.foundCount}안 확보 (≥${cov.targetMin}안 달성)</span>` : `<span class="bad">완전 충족 ${cov.foundCount}안 (목표 ≥${cov.targetMin}안 미만)</span>`}${tierTag} · 탐색 ${R2.searched.toLocaleString()} → 정밀평가 ${R2.evaluated} · ${R2.ms} ms${cov.failReasons.length ? `<br>주요 제한: ${esc(cov.failReasons.slice(0, 3).join(' · '))}` : ''}${cov.relaxations.length ? `<br>완화 제안: ${esc(cov.relaxations.join(' · '))}` : ''}</p>`;
