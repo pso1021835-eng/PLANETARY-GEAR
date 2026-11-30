@@ -17,8 +17,11 @@ assert.deepEqual(result.errors, []);
 assert.equal(result.ctx.stages[0].mats[0].hardness.usedHV, 660);
 assert.ok(result.register.some(entry => /경도 범위 밖/.test(entry.item) && entry.src === '가정'));
 delete outside.materials[0].hardnessPolicy;
-outside.materials[0].surfaceHV = 820;
-assert.match(E.analyze(outside).errors[0], /경도 범위 밖/);
+outside.materials[0].surfaceHV = 820;   // 상한 초과: 외삽 없이 상한값 자동 적용(보수) + 경고 (CLD 2026-11-30)
+result = E.analyze(outside);
+assert.deepEqual(result.errors, []);
+assert.equal(result.ctx.stages[0].mats[0].hardness.usedHV, 800);
+assert.equal(result.ctx.stages[0].mats[0].hardness.status, 'above-range-capped');
 outside.materials[0].surfaceHV = 800;
 assert.deepEqual(E.analyze(outside).errors, []);
 

@@ -89,14 +89,21 @@
     let used = hv;
     if (hv < r[0] || hv > r[1]) {
       const rangeNote = `표면 ${hv.toFixed(1)} HV · ISO 표 범위 ${r[0]}~${r[1]} HV`;
-      if (m.hardnessPolicy !== 'boundary') {
+      // 상한 초과: ISO 선을 외삽하지 않고 상한값 사용(허용응력을 키우지 않으므로 보수) — 자동 적용 + 경고 (CLD, 2026-11-30)
+      // 하한 미만: 하한값을 쓰면 허용응력을 과대평가(KN-007) → 사용자가 'boundary'를 명시해야만 적용, 아니면 판정 불가
+      if (hv > r[1] && m.hardnessPolicy !== 'boundary') {
+        used = r[1];
+        hardness.status = 'above-range-capped';
+        out.warnings.push(`표면 경도가 ISO 표 상한을 넘어 상한 ${r[1]} HV 값을 적용(외삽 없음·보수) — ${rangeNote}`);
+      } else if (m.hardnessPolicy !== 'boundary') {
         hardness.status = 'out-of-range';
         out.error = `경도 범위 밖 · 판정 불가(가정값 필요) — ${rangeNote}`;
         return out;
+      } else {
+        used = clamp(hv, r[0], r[1]);
+        hardness.status = 'boundary-assumption';
+        out.warnings.push(`경도 범위 밖 · 가정값 ${used} HV 적용(사용자 선택) — ${rangeNote}`);
       }
-      used = clamp(hv, r[0], r[1]);
-      hardness.status = 'boundary-assumption';
-      out.warnings.push(`경도 범위 밖 · 가정값 ${used} HV 적용(사용자 선택) — ${rangeNote}`);
     }
     hardness.usedHV = used;
     out.hvUsed = used;
