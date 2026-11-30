@@ -70,15 +70,36 @@
   }
 
   function material(m, quality, reliability) {
-    const f = FAMILY[m.family];
-    const out = { family: m.family, label: f ? f.label : '?', warnings: [], quality };
+    const f = FAMILY[m?.family];
+    const out = { family: m?.family, label: f ? f.label : '?', warnings: [], quality };
     if (!f) { out.error = '지원하지 않는 재료'; return out; }
-    const hv = pos(m.surfaceHV) ? m.surfaceHV : hrc2hv(m.surfaceHRC);
-    const core = pos(m.coreHV) ? m.coreHV : hrc2hv(m.coreHRC);
     const r = f.hv[quality];
+    if (!r) { out.error = '지원하지 않는 재료 품질 등급'; return out; }
+    const direct = m.surfaceHV != null && m.surfaceHV !== '';
+    const hrc = m.surfaceHRC;
+    const hv = direct ? m.surfaceHV : hrc >= HP[0][1] && hrc <= HP.at(-1)[1] ? hrc2hv(hrc) : NaN;
+    const core = pos(m.coreHV) ? m.coreHV : hrc2hv(m.coreHRC);
+    Object.assign(out, { E: f.E, nu: f.nu, rho: f.rho, slip: f.slip, hv, core, depth: m.depth });
+    const hardness = out.hardness = { range: [...r], inputHV: hv, usedHV: null, status: 'in-range' };
+    if (!pos(hv)) {
+      hardness.status = 'unavailable';
+      out.error = '표면 경도 판정 불가 · 유효한 HV 또는 20.3~68 HRC 입력 필요';
+      return out;
+    }
     let used = hv;
-    if (hv > r[1]) { used = r[1]; out.warnings.push(`표면 ${hv.toFixed(0)} HV는 ISO 표 범위(${r[0]}~${r[1]} HV)를 넘어 ${r[1]} HV 끝점 값을 씁니다`); }
-    if (hv < r[0]) { used = r[0]; out.warnings.push(`표면 ${hv.toFixed(0)} HV는 ISO 표 범위 아래입니다 · ${r[0]} HV 값을 쓰며 실제는 더 낮을 수 있습니다`); }
+    if (hv < r[0] || hv > r[1]) {
+      const rangeNote = `표면 ${hv.toFixed(1)} HV · ISO 표 범위 ${r[0]}~${r[1]} HV`;
+      if (m.hardnessPolicy !== 'boundary') {
+        hardness.status = 'out-of-range';
+        out.error = `경도 범위 밖 · 판정 불가(가정값 필요) — ${rangeNote}`;
+        return out;
+      }
+      used = clamp(hv, r[0], r[1]);
+      hardness.status = 'boundary-assumption';
+      out.warnings.push(`경도 범위 밖 · 가정값 ${used} HV 적용(사용자 선택) — ${rangeNote}`);
+    }
+    hardness.usedHV = used;
+    out.hvUsed = used;
     const L = f.lines[quality];
     out.Hlim = L[0] * used + L[1];
     out.Flim = L[2] * used + L[3];
@@ -89,7 +110,6 @@
       out.Hlim *= Math.exp(2.326 * reliability.covH);
       out.Flim *= Math.exp(2.326 * reliability.covF);
     }
-    Object.assign(out, { E: f.E, nu: f.nu, rho: f.rho, slip: f.slip, hv, hvUsed: used, core, depth: m.depth });
     // case depth adequacy (Hertz max shear depth checked later per mesh)
     return out;
   }
@@ -525,7 +545,11 @@
       }
       geo.errors.forEach(e => errors.push(`${i + 1}단 ${e}`));
       geo.warns.forEach(e => warns.push(`${i + 1}단 ${e}`));
-      mats.forEach((mt, k) => mt.warnings.forEach(w => warns.push(`${i + 1}단 ${NAMES[k]}: ${w}`)));
+      mats.forEach((mt, k) => {
+        const label = `${i + 1}단 ${NAMES[k]}`;
+        if (mt.error) errors.push(`${label}: ${mt.error}`);
+        mt.warnings.forEach(w => warns.push(`${label}: ${w}`));
+      });
       const carrier = geo.parts.length && geo.meshes[0] ? carrierGeometry.resolve(st, geo, i, D.geom?.['carrier' + (i + 1)]?.plateD) : null;
       carrier?.errors.forEach(msg => errors.push(`${i + 1}단 ${msg}`));
       carrier?.warnings.forEach(msg => warns.push(`${i + 1}단 ${msg}`));
@@ -648,8 +672,12 @@
       const tilting = -Ft * Math.tan(Math.abs(st.beta) * rad) * planet.d;
       const pathT = geo.meshes.reduce((s, ms) => s + Math.cos(ms.aw) / Math.cos(ms.at), 0) * Ft;
       const pinForce = pathT * KA * Kg * Kvmax;
-      const pin = pinModel(st.pin, stg.carrier, pinForce, tilting * KA * Kg * Kvmax);
+      const pinMoment = tilting * KA * Kg * Kvmax;
+      const pin = pinModel(st.pin, stg.carrier, pinForce, pinMoment);
       const car = carrierModel(stg, D, Tin * ratio * KA);
+      const elasticSupport = D.loads.experimentalSupport === true && !D.loads.rigidCarrier;
+      const seatSlope = elasticSupport && pos(st.carrier?.seatTiltCompliance) ? pinForce * st.carrier.seatTiltCompliance : 0;
+      const needleSlope = D.loads.experimentalSupport === true && pos(st.bearing.needleTiltStiffness) ? Math.abs(pinMoment) / st.bearing.needleTiltStiffness : 0;
       const lastStage = stg.i === ctx.stages.length - 1, meshK = [];
       geo.meshes.forEach((ms, j) => {
         const P = pre[j], { ma, tl, line, k } = P, Kv = P.dyn.Kv, b = ms.b;
@@ -659,13 +687,15 @@
         if (sample?.fma?.[j] != null) { fma = sample.fma[j]; fmaSrc = smp.ideal ? '이론' : '시편'; }
         else if (D.loads.fmaMode === 'worst') { fma = tl[0].helixSlope + tl[1].helixSlope + D.loads.carrierParallel; fmaSrc = '규격'; }
         else { fma = Math.hypot(tl[0].helixSlope, tl[1].helixSlope, D.loads.carrierParallel); fmaSrc = '규격'; }
-        const fshCar = Math.abs(car.slope) * Math.cos(geo.at) * b * 1000;
+        const fshSeat = seatSlope * Math.cos(geo.at) * b * 1000;
+        const fshNeedle = needleSlope * Math.sin(geo.at) * b * 1000;
+        const fshCar = Math.abs(car.slope) * Math.cos(geo.at) * b * 1000 + fshSeat;
         const fshOB = lastStage && obr ? Math.abs(obr.tilt) * Math.cos(geo.at) * b * 1000 : 0;
         // sun torsion over the face width (ISO 6336-1 annex D, simplified form) with the torque of all n planets:
         // fsh = n · Fm/b · 0.023 · (b/d1)², hollow sun stiffened/weakened by 1/(1 − (di/d1)⁴)
         const sunBore = geo.rims?.[0]?.diameter || 0, hollow = 1 / Math.max(.2, 1 - (sunBore / sun.d) ** 4);
         const fshSun = j === 0 ? st.n * line * Kv * .023 * (b / sun.d) ** 2 * hollow : 0;
-        const fsh = pinGap + fshCar + fshOB + fshSun + (smp?.ideal ? 0 : (D.loads.extraFsh?.[stg.i] || 0));
+        const fsh = pinGap + fshCar + fshNeedle + fshOB + fshSun + (smp?.ideal ? 0 : (D.loads.extraFsh?.[stg.i] || 0));
         const crown = st.mod?.crown || 0; // crowning on the planet acts on both meshes
         // ISO 6336-1:2019 method C (as KISSsoft): Fβx = |1.33·B1·fsh − B2·fHβ5|, fHβ5 = helix slope tolerance of grade 5,
         // B1/B2 from the lead modification (none 1/1, crowning 0.5/0.5); the crowning is then not integrated a second time
@@ -725,7 +755,7 @@
           rows.push({
             id: `${stg.i}-${j}-${part}`, stage: stg.i + 1, mesh: ms.label, part, partName: NAMES[part],
             H, F, HP, FP, SH: HP / H, SF: FP / F, N,
-            f: { KA, Kg, KgSrc: kg.src, KgNote: kg.note, Kv, KvRegion: P.dyn.region, KHb, KFb, KHa, KFa, fma, fmaSrc, fsh, fshPin: pinGap, fshCar, fshOB, fshSun, wm: line * Kv, fbx, fby, fHb5, B1, B2, frac: face.frac, crown, cg: k.cg, cb: k.cb, cp: k.cp, Nres: P.dyn.N,
+            f: { KA, Kg, KgSrc: kg.src, KgNote: kg.note, Kv, KvRegion: P.dyn.region, KHb, KFb, KHa, KFa, fma, fmaSrc, fsh, fshPin: pinGap, fshCar, fshSeat, fshNeedle, fshOB, fshSun, wm: line * Kv, fbx, fby, fHb5, B1, B2, frac: face.frac, crown, cg: k.cg, cb: k.cb, cp: k.cp, Nres: P.dyn.N,
               ZH: ms.ZH, ZE, Zeps: ms.Zeps, Zbeta: ms.Zbeta, ZBD: ms[sym], sym, fZCa: ms.fZCa, YF: shape.YF, YS: shape.YS, Ybeta: shape.Ybeta, YB: rm.YB,
               ZL, ZV, ZR, ZNT, YNT, Ydel, YR, YM, Hlim: mat.Hlim, Flim: mat.Flim, Ft, H0,
               F0: Ft / (bw * st.m) * shape.YF * shape.YS * shape.Ybeta * rm.YB, sFn: shape.sFn, rhoF: shape.rhoF, hFe: shape.hFe, aFen: shape.aFen, xE: shape.x, rootSrc: shape.source },
@@ -764,6 +794,26 @@
     let best = null;
     r.rows.forEach(row => { for (const [k, t] of [['SH', D.SH], ['SF', D.SF]]) { const v = row[k] / t; if (!best || v < best.v) best = { v, row, mode: k === 'SH' ? '치면(피팅)' : '치근(굽힘)' }; } });
     return best;
+  }
+
+  function gearGoverning(ctx, rated, req) {
+    return ctx.stages.flatMap(({ st, geo, i }) => {
+      const g = staticCheck({ rows: rated.rows.filter(row => row.stage === i + 1) }, req);
+      if (!g.row) return [];
+      const mesh = geo.meshes.find(item => item.label === g.row.mesh);
+      return [{ stage: i + 1, kind: st.beta ? '헬리컬' : '스퍼', beta: st.beta, grade: st.grade,
+        mesh: g.row.mesh, part: g.row.partName, mode: g.mode, safety: g.S, target: g.target,
+        SH: g.row.SH, SF: g.row.SF, KHb: g.row.f.KHb, ea: mesh.ea, eb: mesh.eb }];
+    });
+  }
+
+  function gearGradeComparison(D, grade = 5) {
+    if (!D.stages.slice(0, D.config.stages).some(st => st.grade > grade)) return [];
+    const sample = { ...D, stages: D.stages.map(st => ({ ...st, grade: Math.min(st.grade, grade) })) };
+    const ctx = prepare(sample);
+    if (ctx.errors.length) return [];
+    const rated = evaluate(ctx, { Tout: D.req.Trated, rpm: D.req.rpm, cycles: cyclesFor(D.req.lifeH) });
+    return gearGoverning(ctx, rated, D.req);
   }
 
   // ------------------------------------------------------------ duty spectrum (Miner) — ISO 6336-6 style
@@ -1037,7 +1087,9 @@
   const SUN_BEARINGS = [
     { model: '6800', series: '6800', d: 10, D: 19, B: 5, C: 1720, C0: 840, Dw: 2.381, Z: 10, c0Src: '가정값 (동급 추정)' },
     { model: '6801', series: '6800', d: 12, D: 21, B: 5, C: 1920, C0: 1040, Dw: 2.381, Z: 11, c0Src: '가정값 (동급 추정)' },
-    { model: '6802', series: '6800', d: 15, D: 24, B: 5, C: 2280, C0: 1260, Dw: 2.381, Z: 13, c0Src: 'NSK 공개 카탈로그 (6802)' },
+    { model: '6802', series: '6800', d: 15, D: 24, B: 5, C: 2280, C0: 1260, Dw: 2.381, Z: 14,
+      c0Src: 'NSK 공개 카탈로그 (6802)', ballSrc: 'NSK 공개 카탈로그 (6802)',
+      sourceURL: 'https://www.nsk.com/jp-ja/engineering/products/bearings/ball-bearings/deep-groove-ball-bearings/single-row-deep-groove-ball-bearings/6802-apn.html' },
     { model: '6803', series: '6800', d: 17, D: 26, B: 5, C: 2230, C0: 1460, Dw: 2.381, Z: 14, c0Src: '가정값 (동급 추정)' },
     { model: '6804', series: '6800', d: 20, D: 32, B: 7, C: 4000, C0: 2470, Dw: 3.175, Z: 13, c0Src: '가정값 (동급 추정)' },
     { model: '6805', series: '6800', d: 25, D: 37, B: 7, C: 4300, C0: 2950, Dw: 3.175, Z: 15, c0Src: '가정값 (동급 추정)' },
@@ -1072,9 +1124,10 @@
   }
   const SUN_SUPPORT = { k: 20, play: 0, src: '가정 (썬 지지 베어링 미선택)' };
   function sunSupportK(D, stageIdx = 0, Fmean = 0) {
-    const sb = D?.stages?.[stageIdx]?.sunBearing;
-    const cat = sb?.model ? SUN_BEARINGS.find(b => b.model === sb.model) : null;
-    if (!cat) return { ...SUN_SUPPORT };
+    const input = D?.stages?.[stageIdx]?.sunBearing;
+    const model = String((typeof input === 'object' ? input?.model : input) ?? '').trim();
+    const cat = model ? SUN_BEARINGS.find(b => b.model === model) : null;
+    if (!cat) return model ? { ...SUN_SUPPORT, unknownModel: model, src: '가정 (지원하지 않는 썬 지지 베어링)' } : { ...SUN_SUPPORT };
     // 사용자 결정 B: 썬 동심 베어링 내부틈새 = 0 (예압 가정, 보수) — 반경 강성만 Kγ 힘평형에 반영
     // Palmgren (1959) / Harris Vol.1 Eq.(7.31): δr(mm) = 4.36e-4 · Qmax^(2/3) / Dw^(1/3), Qmax = 5·Fr/Z
     // 가정: 반경 하중 대용 Fr = max(0.05·C0, Fmean) (치합 평균접선력 Fmean 대용 및 C0×0.05 하한)
@@ -1084,8 +1137,8 @@
     const k = Fr / Math.max(deltaUm, 1e-6); // N/µm (할선 반경 강성)
     return {
       k, play: 0, crRange: [0, 0], model: cat.model, clearance: '0',
-      c0Src: cat.c0Src, FrRef: Fr,
-      src: `Palmgren/Harris 반경 강성 (${cat.c0Src} · 틈새 0 가정(보수) · Dw·Z 및 Fr=max(0.05·C0, Fmean) 가정)`,
+      c0Src: cat.c0Src, ballSrc: cat.ballSrc || '가정값 (동급 추정)', sourceURL: cat.sourceURL, FrRef: Fr,
+      src: `Palmgren/Harris 반경 강성 · C0 ${cat.c0Src} · Dw·Z ${cat.ballSrc || '가정값 (동급 추정)'} · 틈새 0 및 Fr=max(0.05·C0, Fmean) 가정`,
     };
   }
 
@@ -1153,6 +1206,8 @@
     return ctx.stages.map(stg => {
       const st = stg.st, pin = st.pin, b = stg.geo.parts[1].width;
       const A = Math.PI * pin.d ** 2 / 4;
+      const shearIsInput = pos(pin.allowShear);
+      const allowShear = shearIsInput ? pin.allowShear : pin.allow / Math.sqrt(3);
       const engagement = stg.carrier.engagement, fit = Math.min(...engagement);
       const R0 = rr.stages[stg.i], reactions = R0.pin.reactions;
       const shear = F => 4 / 3 * Math.abs(F) * Math.max(...reactions) / A;
@@ -1162,17 +1217,18 @@
       const out = { stage: stg.i + 1, d: pin.d, type: pin.type, span: R0.pin.span, fit, geometry: stg.carrier,
         rated: { ...one(R0), defl: R0.pin.meanDefl * 1000, tilt: R0.pin.tilt * b * 1000 },
         peak: one(at('peak')), emerg: one(at('emerg')),
-        allow: pin.allow, carrierAllowP: D.carrier.allowP };
-      const modes = { bend: { name: '핀 굽힘', S: Infinity }, press: { name: '핀 구멍 면압', S: Infinity }, web: { name: '캐리어 기둥 굽힘', S: Infinity } };
+        allow: pin.allow, allowShear, shearIsInput, carrierAllowP: D.carrier.allowP };
+      const modes = { bend: { name: '핀 굽힘', S: Infinity }, shear: { name: '핀 전단', S: Infinity }, press: { name: '핀 구멍 면압', S: Infinity }, web: { name: '캐리어 기둥 굽힘', S: Infinity } };
       out.cases = cases.map((c, k) => {
         const so = res[k].stages[stg.i], v = one(so), car = so.car;
-        const S = { bend: pin.allow / v.sigma, press: D.carrier.allowP / v.p, web: car.double ? D.carrier.allowB / Math.abs(car.sigma) : Infinity };
-        for (const m in S) if (S[m] < modes[m].S) Object.assign(modes[m], { S: S[m], stage: stg.i + 1, part: m === 'web' ? `C${stg.i + 1} 기둥` : `${stg.i + 1}단 유성 핀`, case: c.label, kind: c.kind, duty: c.duty, T: c.T, F: v.F, sigma: m === 'bend' ? v.sigma : m === 'press' ? v.p : Math.abs(car.sigma) });
+        const S = { bend: pin.allow / v.sigma, shear: allowShear / v.tau, press: D.carrier.allowP / v.p, web: car.double ? D.carrier.allowB / Math.abs(car.sigma) : Infinity };
+        const stress = { bend: v.sigma, shear: v.tau, press: v.p, web: Math.abs(car.sigma) };
+        for (const m in S) if (S[m] < modes[m].S) Object.assign(modes[m], { S: S[m], stage: stg.i + 1, part: m === 'web' ? `C${stg.i + 1} 기둥` : `${stg.i + 1}단 유성 핀`, case: c.label, kind: c.kind, duty: c.duty, T: c.T, F: v.F, sigma: stress[m] });
         const { op, ...info } = c;
         return { ...info, ...v, carSigma: car.double ? Math.abs(car.sigma) : null, S };
       });
       out.modes = modes;
-      out.Sbend = modes.bend.S; out.Spress = modes.press.S; out.Sweb = modes.web.S;
+      out.Sbend = modes.bend.S; out.Sshear = modes.shear.S; out.Spress = modes.press.S; out.Sweb = modes.web.S;
       out.gov = Object.entries(modes).reduce((g, [k, m]) => m.S < g.S ? { mode: k, ...m } : g, { S: Infinity });
       out.carrierTorque = D.req.Tpeak / ctx.stages.slice(stg.i + 1).reduce((v, s) => v * s.geo.ratio, 1);
       out.car = { rated: R0.car, peak: at('peak').car };
@@ -1525,7 +1581,10 @@
     // capacity()/minSafety() uses for the static limit torque, so the peak verdict and staticCap always agree.
     out.peakCheck = staticCheck(out.peak, stTarget);
     // 비상 정적: 치근 SF ≥ SFstat(기본 1.2, 2026-11-28 사용자 Q3), 치면 SH ≥ 1
-    out.emergCheck = staticCheck(out.emerg, { SH: 1, SF: D.req.SFstat ?? 1.2 });
+    const emergencyTargets = { SH: 1, SF: D.req.SFstat ?? 1.2 };
+    out.emergCheck = staticCheck(out.emerg, emergencyTargets);
+    out.emergRootCheck = staticCheck(out.emerg, { SF: emergencyTargets.SF });
+    out.gearGoverning = gearGoverning(ctx, out.rated, D.req);
     out.peakS = out.peakCheck.ratio;      // min over meshes of S / target (≥ 1 = pass)
     out.emergS = out.emergCheck.ratio;
     out.govStatic = governing(ctx, { rpm: 0, static: true, Tout: Math.max(out.staticCap, 1e-6) }, stTarget);
@@ -1575,6 +1634,7 @@
   function staticCheck(res, t) {
     let g = null;
     res.rows.forEach(r => [['H', r.SH, t.SH], ['F', r.SF, t.SF]].forEach(([mode, S, target]) => {
+      if (!(target > 0)) return;
       const ratio = S / target;
       if (!g || ratio < g.ratio) g = { ratio, S, target, mode, row: r };
     }));
@@ -1630,17 +1690,21 @@
     const hasSunBrg = ctx.stages.some(s => !!sunSupportK(D, s.i).model);
     const kgUsesModel = D.loads?.kgMode === 'model' && ctx.basis !== 'ideal';
     add('하중', '썬 동심 지지 베어링',
-      ctx.stages.map(s => { const k = sunSupportK(D, s.i); return k.model ? `${k.model}: ${k.k.toFixed(1)} N/µm · 틈새 0 가정(보수)${kgUsesModel ? '' : ` [미적용: Kγ=${D.loads?.kgMode}]`}` : `${k.k.toFixed(1)} N/µm · 틈새 0 가정(보수) (미선택 가정)`; }).join(' / '),
+      ctx.stages.map(s => { const k = sunSupportK(D, s.i, so[s.i]?.Ft); return k.model ? `${k.model}: ${k.k.toFixed(1)} N/µm · 틈새 0 가정(보수)${kgUsesModel ? '' : ` [미적용: Kγ=${D.loads?.kgMode}]`}` : `${k.k.toFixed(1)} N/µm · 틈새 0 가정(보수) (${k.unknownModel ? `미지원 ${k.unknownModel}` : '미선택'})`; }).join(' / '),
       '가정',
       hasSunBrg
         ? (kgUsesModel
-          ? 'Palmgren(1959)/Harris Vol.1 Eq.(7.31) 반경 강성 · 내부틈새 0 가정(보수, 예압) · 가정: Dw·Z 동급 추정, 반경하중 Fr=max(0.05·C0, Fmean) 대용(6802 외 C0 추정)'
+          ? 'Palmgren(1959)/Harris Vol.1 Eq.(7.31) 반경 강성 · 내부틈새 0 가정(보수, 예압) · Fr=max(0.05·C0, Fmean) 대용 · NSK 6802의 C/C0·Dw·Z 공개값, 다른 형번은 추정'
           : `현재 Kγ 계산 방식(${D.loads?.kgMode})으로 인해 Kγ 힘평형에 미적용 — 2-7 또는 5-6에서 힘평형 모델(model) 선택 시 반영`)
         : '썬 지지 베어링 미선택 → 고정 가정 20 N/µm · 틈새 0 가정(보수)');
     if (ctx.basis === 'iso') add('하중', 'KHβ 치폭 오차', 'Fβx = |1.33·B1·fsh − B2·fHβ5| (ISO 6336-1:2019 방법 C)', '규격', 'fHβ5 = 5급 잇줄 기울기 공차, B1·B2 = 리드 수정별 · KISSsoft와 같은 방식 · Kv·KHα는 정밀도 등급 공차');
     else if (ctx.basis === 'ideal') add('하중', '오차·공차', '0 (이론 계산)', '이론', '피치·치형·잇줄 오차, 유성 위치 오차, 캐리어 평행도 = 0 · 공차는 시편 시뮬레이션(11-1)에서만 무작위로 반영');
     else add('하중', 'fma (잇줄 오차)', D.loads.fmaMode === 'worst' ? '최악합 (식 64)' : '제곱합 (식 66)', '규격', 'ISO 1328 공차 + 캐리어 핀 구멍 평행도 ' + D.loads.carrierParallel + ' µm');
     add('하중', 'fsh (지지 변형)', '핀 + 캐리어 + 출력 베어링', '모델', '핀 보 처짐·기울기, 캐리어 기둥 비틀림(양단 지지), 출력 베어링 롤러 모델 기울기(마지막 단)');
+    if (D.loads.experimentalSupport === true) {
+      const input = ctx.stages.map(({ i, st }) => `${i + 1}단 니들 ${st.bearing.needleTiltStiffness ?? '미입력'} N·mm/rad · 핀 좌 ${st.carrier?.seatTiltCompliance ?? '미입력'} rad/N`).join(' / ');
+      add('하중', '추가 지지 변형 (전문가 추정)', input, '가정', '입력된 니들 틸트 강성·캐리어 핀 좌 기울기 컴플라이언스만 적용. KISSsoft ±2% 확인 전 기본 비활성');
+    }
     add('요소', '캐리어 기둥', ctx.stages.map(s => s.carrier?.web ? `평행 홈 A ${s.carrier.web.A.toFixed(0)} mm² · I ${s.carrier.web.I.toFixed(0)} mm⁴ ×${s.st.n}` : '편단 (기둥 없음)').join(' / '), '모델', '캐리어 형상(포켓 마감)에서 단면 계산 · 양단 고정 보 · 판 자체 변형은 강체');
     add('요소', '출력 베어링 롤러', `Z ${D.outBearing.Z} · Dw ${D.outBearing.Dw} · Lw ${D.outBearing.Lw} mm · 예압 ${D.outBearing.preload} µm`, '가정', 'Palmgren 선접촉 강성 · 접촉각 45° 교차 배열');
     add('윤활', '윤활제', `${D.lube.type === 'grease' ? '그리스' : '오일'} · ν40 ${D.lube.nu40} / ν100 ${D.lube.nu100} mm²/s · ${D.lube.temp} °C`, '가정', '제품 데이터시트 값 입력 · 운전 온도는 가정');
@@ -1652,6 +1716,13 @@
     add('강도', 'ZB/ZD · fZCa', (ctx.stages[0].geo.meshes[0].fZCa).toFixed(2), '규격', 'ISO 6336-2:2019 표 3 · 치형 수정 근거 수준');
     add('강도', '수명계수 ZNT·YNT', 'ISO 표 2 곡선', '규격', '정적 → 내구 → 10¹⁰회 0.85 (일반 윤활)');
     add('강도', '재료 등급', D.design.quality, '가정', 'ME는 품질 증빙 필요 · 없으면 MQ');
+    ctx.stages.forEach(s => s.mats.forEach((m, k) => {
+      if (m.hardness?.status === 'boundary-assumption') {
+        add('강도', `${s.i + 1}단 ${NAMES[k]} 경도 범위 밖`, `${m.hv.toFixed(1)} → ${m.hvUsed} HV`, '가정', '사용자가 ISO 표 끝점으로 추정 계산하도록 선택');
+      }
+    }));
+    add('요소', '유성 핀 허용 전단', o.carrierPin.map(s => `${s.stage}단 ${fmtN(s.allowShear)} MPa (${s.shearIsInput ? '직접 입력' : '가정값'})`).join(' / '),
+      '가정', '직접 입력이 없으면 핀 허용 굽힘/√3을 사용하는 등방성 항복 근사');
     add('강도', '피로강도 산포 (시편 예측)', `σln H ${D.reliability.covH} · F ${D.reliability.covF}`, '가정', 'ISO 값 = 1 % 파손확률 · 중앙값 = ×exp(2.326σ)');
     add('요소', '유성 베어링 C / C0', ctx.stages.map(s => `${s.st.bearing.C}/${s.st.bearing.C0} N`).join(', '), '가정', '카탈로그 값 입력');
     add('요구', '관절 케이스', CASES[D.req.case]?.label || '사용자 정의', '가정', CASES[D.req.case]?.note || '직접 입력');
@@ -1713,7 +1784,8 @@
   // Kept as the scaling base of the recommender (추천 제원) and for the 2-stage hollow layout.
   function templateDesign() {
     // SCM440 ion-nitrided: surface HRC 58–62, core HRC 25–28, effective case 0.1 mm (gears 3, 5, 7, 8 and housing ring 2)
-    const mat = () => ({ family: 'NV', surfaceHRC: 60, coreHRC: 26.5, depth: 0.10 });
+    // Use 650 HV as an in-range calculation input for newly created sizing templates. Saved specimens keep their measured hardness.
+    const mat = () => ({ family: 'NV', surfaceHRC: hv2hrc(650), coreHRC: 26.5, depth: 0.10 });
     const stage = (b, extra) => Object.assign({ s: 46, p: 23, n: 3, m: 0.6, beta: 12, alpha: 20, b, xs: 0, xp: 0, xr: 0, autoRingShift: true,
       grade: 7,                                         // 정밀도 '-' (hob/skiving, nitrided, not ground) → ISO 7 assumed
       mod: { crown: 0, tip: 0, verified: 'none' }, sunBore: null, planetBore: 7, ringOD: null,
@@ -1762,7 +1834,7 @@
     const ideal = run('ideal'), iso = run('iso');
     return ideal && iso ? { ideal: ideal.cap, iso: iso.cap, ratio: iso.cap / ideal.cap, wm: iso.wm, lowLoad: iso.wm < 100, kg: D.loads?.kgMode === 'fixed' ? D.loads.kgFixed : D.loads?.kgMode } : null;
   }
-  const api = { basisBand, shiftMap, shiftCandidates, shiftScore, lubrication, rollerModel, carrierModel, sunSupportK, SUN_BEARINGS, sunBearingClearance, viscosityAt, CASES, applyCase, outputBearing, carrierPin, sensitivity, analyze, prepare, evaluate, capacity, monteCarlo, geometry, ringTeeth, ringShiftOffset, matchRingShift, sharedStage, sharedRingOf, syncSharedRing, planetShiftFor, centresFor, tolerances, material, FAMILY, hrc2hv, hv2hrc, curve, ZN, YN, defaultDesign, templateDesign, cyclesFor, spectrumDamage, bearingLife, staticCheck, dutyMode, dutyLevels, dutyTorque, setDutyUnit, syncDutyTorque, migrateDuty, validateExt, NAMES };
+  const api = { gearGradeComparison, basisBand, shiftMap, shiftCandidates, shiftScore, lubrication, rollerModel, carrierModel, sunSupportK, SUN_BEARINGS, sunBearingClearance, viscosityAt, CASES, applyCase, outputBearing, carrierPin, sensitivity, analyze, prepare, evaluate, capacity, monteCarlo, geometry, ringTeeth, ringShiftOffset, matchRingShift, sharedStage, sharedRingOf, syncSharedRing, planetShiftFor, centresFor, tolerances, material, FAMILY, hrc2hv, hv2hrc, curve, ZN, YN, defaultDesign, templateDesign, cyclesFor, spectrumDamage, bearingLife, staticCheck, dutyMode, dutyLevels, dutyTorque, setDutyUnit, syncDutyTorque, migrateDuty, validateExt, NAMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.PGD = api;
   api.backdrive = backdrive;

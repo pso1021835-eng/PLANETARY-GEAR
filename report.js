@@ -6,7 +6,7 @@
 (function (root) {
   'use strict';
 
-  const CALC_VERSION = 'PGD-engine/pgd-1 · ISO 6336:2019';
+  const CALC_VERSION = 'PGD-engine/pgd-1 · ISO 6336:2019 · PG-IMP-1';
   const APPROX_RE = /효율|백래시|강성|변형|열평형/;
 
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -20,10 +20,18 @@
     return D?.config?.sharedRing ? `${n}단 링 공유` : `${n}단 링 분리`;
   }
 
+  const verdictDigits = x => Math.abs(x) < 10 ? 3 : 1;
+  const targetDigits = x => Math.abs(x) < 10 ? 2 : 1;
+  function needsExactSafety(v) {
+    return !v.unit && fin(v.value) && fin(v.target) &&
+      (v.value >= v.target) !== (+v.value.toFixed(verdictDigits(v.value)) >= +v.target.toFixed(targetDigits(v.target)));
+  }
+
   function formatVerdictValue(v) {
     if (v.na || typeof v.ok !== 'boolean' || Number.isNaN(v.value)) return '계산 불가';
     if (!fin(v.value)) return v.value === Infinity ? '∞' : '—';
-    const d = v.unit === 'h' ? 0 : v.unit === 'µm' ? 1 : Math.abs(v.value) < 10 ? 3 : 1;
+    if (needsExactSafety(v)) return String(v.value);
+    const d = v.unit === 'h' ? 0 : v.unit === 'µm' ? 1 : verdictDigits(v.value);
     const num = v.unit === 'h' && v.value >= 1e6 ? (v.value / 1e6).toFixed(1) + 'M'
       : v.unit === 'h' && v.value >= 1e4 ? (v.value / 1e3).toFixed(0) + 'k'
       : v.value.toFixed(d);
@@ -32,7 +40,8 @@
 
   function formatTargetValue(v) {
     if (!fin(v.target)) return '—';
-    const d = v.unit === 'h' ? 0 : v.unit === 'µm' ? 1 : Math.abs(v.target) < 10 ? 2 : 1;
+    if (needsExactSafety(v)) return String(v.target);
+    const d = v.unit === 'h' ? 0 : v.unit === 'µm' ? 1 : targetDigits(v.target);
     const num = v.unit === 'h' && v.target >= 1e6 ? (v.target / 1e6).toFixed(1) + 'M'
       : v.unit === 'h' && v.target >= 1e4 ? (v.target / 1e3).toFixed(0) + 'k'
       : v.target.toFixed(d);
@@ -165,8 +174,9 @@
     const hasBearing = !ob?.invalid && ext && ob.C0 > 0 && ob.dp > 0;
     const p0 = hasBearing ? ext.Fr + 2000 * ext.M / ob.dp + .44 * ext.Fa : NaN;
     const emergencyRows = R.emerg?.rows || [];
-    const root = emergencyRows.reduce((worst, row) => !worst || row.SF < worst.SF ? row : worst, null);
-    const rootSafety = emergencyRows.every(row => typeof row.SF === 'number' && !Number.isNaN(row.SF)) ? root?.SF : NaN;
+    const engineRoot = R.emergRootCheck;
+    const root = engineRoot?.row ?? emergencyRows.reduce((worst, row) => !worst || row.SF < worst.SF ? row : worst, null);
+    const rootSafety = engineRoot?.S ?? (emergencyRows.every(row => typeof row.SF === 'number' && !Number.isNaN(row.SF)) ? root?.SF : NaN);
     const check = (id, k, value, target, note, valid = true) => {
       const na = !valid || typeof value !== 'number' || Number.isNaN(value);
       return { id, k, value, target, ok: !na && value >= target, na, note };
@@ -175,7 +185,7 @@
       Math.max(3, Number(D.req?.s0) || 0), hasBearing ? `정격 P₀ ${f(p0, 1)} N` : '출력 베어링 정정격·외력 확인', !!hasBearing);
     const emergency = check('out-bearing-emergency-fs', '출력 베어링 비상 fs', ob?.s0emerg, 1,
       hasBearing ? `${f(D.req?.Temerg, 1)} N·m 비상 외력` : '출력 베어링 정정격·외력 확인', !!hasBearing);
-    const rootCheck = check('gear-emergency-root', '비상 토크 치근 SF', rootSafety, Number(D.req?.SFstat) || 1.2,
+    const rootCheck = check('gear-emergency-root', '비상 토크 치근 SF', rootSafety, engineRoot?.target ?? D.req?.SFstat ?? 1.2,
       root ? `${f(D.req?.Temerg, 1)} N·m · ${root.stage}단 ${root.mesh} ${root.partName}` : '비상 치근 평가 없음', D.req?.Temerg > 0);
     const labels = {
       '정격 토크 · 목표 수명 (기어)': '정격 피로 · 목표 수명 (기어)',
@@ -187,6 +197,15 @@
       if (id === '출력 베어링 정적 s0 (최저)') return [rated, emergency];
       return [labels[id] ? { ...v, k: labels[id] } : v];
     });
+  }
+
+  function gearGoverningHTML(current = [], comparison = []) {
+    if (!current.length) return '';
+    const tbody = (rows, label) => rows.map(s => `<tr><td>${s.stage}단 · ${label}</td><td>${esc(s.kind)} ${fTrim(s.beta)}° · ${s.grade}급</td><td>${esc(s.mesh)} · ${esc(s.part)} · ${s.mode === 'H' ? '치면' : '치근'}</td><td>${f(s.SH, 3)} / ${f(s.SF, 3)}</td><td>${f(s.KHb, 3)}</td><td>${f(s.ea, 3)} / ${f(s.eb, 3)}</td></tr>`).join('');
+    return `<div class="scroll"><table class="rep-tbl" data-gear-governing>
+      <caption>정격 운전에서 단별 기어 지배 조건</caption>
+      <tr><th>비교</th><th>치형·정밀도</th><th>지배 위치</th><th>SH / SF</th><th>KHβ</th><th>물림률 εα / εβ</th></tr>
+      ${tbody(current, '현 설계')}${tbody(comparison, '5급 비교')}</table></div>`;
   }
 
   function buildSnapshot(D, R, opts = {}) {
@@ -361,6 +380,8 @@
       },
       verdict,
       ratedFactors,
+      gearGoverning: srcR.gearGoverning || [],
+      gearGradeComparison: E?.gearGradeComparison?.(srcD) || [],
       modPriority,
       carrierWidths,
       hasShift: gearSpec.some(g => Math.abs(g.x) > 1e-4),
@@ -501,6 +522,7 @@
           <tr><th class="l">항목</th><th>계산값</th><th>기준</th><th>판정</th><th class="l">비고</th></tr>
           ${verdictRows}
         </table></div>
+        ${gearGoverningHTML(snap.gearGoverning, snap.gearGradeComparison)}
 
         <h3>가정값 목록 (${snap.assumptions.length}건 · 확정 전 확인 대상)</h3>
         <div class="rep-assump-grid" data-rep-assumptions>
@@ -561,7 +583,7 @@ th.l,td.l{text-align:left}tr.bad td{color:#b42318}
 </style></head><body>${body}</body></html>`;
   }
 
-  const api = { CALC_VERSION, buildSnapshot, renderHTML, buildStandaloneHTML, verifyDrawingConsistency, renderBackdrive };
+  const api = { CALC_VERSION, buildSnapshot, renderHTML, buildStandaloneHTML, verifyDrawingConsistency, renderBackdrive, gearGoverningHTML };
   root.PGDReport = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
