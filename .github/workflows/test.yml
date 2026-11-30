@@ -95,3 +95,4 @@ jobs:
           node tests/report-browser.cjs
           node tests/simple-flow-browser.cjs
           node tests/duty-import-browser.cjs
+          node tests/stage-db-browser.cjs
