@@ -33,7 +33,10 @@ function base(T, i, OD, H) {
   const badZero = rows.filter(r => r.shift && Math.abs(r.xs) <= 1e-6 && Math.abs(r.xp) <= 1e-6 && Math.abs(r.xr) <= 1e-6);
   assert.equal(badZero.length, 0, '③ 물리 전위 0인 행은 shift=false여야 함');
   const zeroCount = rows.filter(r => !r.shift).length;
-  assert.equal(zeroCount, 7748, `③ 무전위 행 수 7740+8=7748 (실제 ${zeroCount})`);
+  // 단 DB 재생성(전위 규칙 shift-2, 2026-11-30) 뒤에는 오표시 8행이 생성 단계에서 바로 잡혀 무전위 행 = 전위값이 모두 0인 행
+  const physZero = rows.filter(r => Math.abs(r.xs) <= 1e-6 && Math.abs(r.xp) <= 1e-6 && Math.abs(r.xr) <= 1e-6).length;
+  assert.equal(zeroCount, physZero, `③ 무전위 행 수 = 물리 전위 0인 행 수 (실제 ${zeroCount} / ${physZero})`);
+  assert.ok(zeroCount >= 7740, `③ 무전위 행 수 유지 (${zeroCount})`);
 
   // ① why() 공석 사유에 거짓 '1단 링이 2단보다 커지는 조합만 남음' 미노출 확인
   {

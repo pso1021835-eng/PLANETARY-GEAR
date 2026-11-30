@@ -1320,6 +1320,7 @@ const W = {
   shiftmap() {
     const ns = D.config.stages, maps = [];
     for (let i = 0; i < ns; i++) maps.push(E.shiftMap(D, i));
+    const shiftWhy = window.PGDShiftRule ? window.PGDShiftRule.explainDesign(E, D) : [];
     const card = (m, i) => {
       const N = m.vals.length, cs = 9, pad = 30, W_ = pad + N * cs + 6, idx = v => Math.round((v - m.lo) / m.step);
       const okb = m.pts.filter(p => p.ok).map(p => p.bal), bmin = Math.min(...okb), bmax = Math.max(...okb);
@@ -1332,6 +1333,7 @@ ${p.ok ? `εα ${fmt(p.ea[0], 2)} / ${fmt(p.ea[1], 2)} · 미끄럼률 S–P ${f
       return `<div class="card smap"><h3>${i + 1}단 전위 지도 <span class="note">${m.mode === 'curve' ? '링 공유(잇수 지정): 링 전위 고정 → 가능한 점은 곡선 위' : '링 전위는 중심거리가 같도록 자동'}</span></h3>
         <svg viewBox="0 0 ${W_} ${N * cs + 26}" width="${W_}" style="max-width:100%;font-size:9px;fill:var(--mute)">${cells}${ticks}${mark}<text x="${pad + N * cs / 2}" y="${N * cs + 26}" text-anchor="middle">썬 전위 xs →</text></svg>
         <p class="note">세로 = 유성 전위 xp. 칸을 누르면 그 전위로 바꿉니다. 현재 xs ${fmt(cu.xs, 3)} · xp ${fmt(cu.xp, 3)} · xr ${fmt(cu.xr, 3)}. 표준 기준 랙(이뿌리 1.25m, 끝 R 0.38m) 기준.</p>
+        ${shiftWhy[i] ? `<p class="note" data-shift-why="${i + 1}"><b>전위 선정 근거:</b> ${esc(shiftWhy[i].text)}</p>` : ''}
         <div class="sm-go"><button class="btn" type="button" data-sg="slide" data-st="${i}">미끄럼률 균형</button><button class="btn" type="button" data-sg="cap" data-st="${i}">허용 토크 최대</button><button class="btn" type="button" data-sg="bend" data-st="${i}">굽힘 균형 (썬=유성)</button></div>
         <div class="sm-out" id="smOut${i}"></div></div>`;
     };
