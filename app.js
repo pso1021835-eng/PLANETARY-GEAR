@@ -2299,7 +2299,8 @@ $('#recGo').onclick = async () => {
       const relaxRatio = relaxInteger && !Number.isInteger(+spec.ratio);
       R2 = await runRecV2(design, {
         ratio: spec.ratio, OD: spec.OD, H: spec.H, hollow: spec.hollow, mods: spec.mods, betas: spec.betas,
-        modes: spec.modes, relaxInteger: relaxRatio, ratioTolPct: relaxRatio ? Math.min(1, spec.ratioTolPct > 0 ? +spec.ratioTolPct : 1) : 0,
+        modes: spec.modes, allowShift: spec.allowShift, ns: spec.ns, ns2: spec.ns2, b: spec.b, minSunPCD: spec.minSunPCD,
+        relaxInteger: relaxRatio, ratioTolPct: relaxRatio ? Math.min(1, spec.ratioTolPct > 0 ? +spec.ratioTolPct : 1) : 0,
       }, {
         signal: ac.signal, exhaustive,
         onProgress: ev => setProg(`${phaseLabel[ev.phase] || ev.phase}… ${ev.done}/${ev.total} (${ev.pct}%)`, ev.pct),

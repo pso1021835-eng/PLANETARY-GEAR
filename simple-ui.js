@@ -133,7 +133,8 @@
       const modLbl = r.modTierLabel || (r.modTier ? `모듈 ${r.modTier}순위` : '');
       const modStr = (r.stages || []).map(s => `m${s.m}`).join('+');
       const brgModel = r.bearing?.model || r.D?.outBearing?.name || '—';
-      const supplyTag = r.supplyLabel || (r.supplyTier >= 1 && r.supplyTier <= 5 ? `베어링 ${r.supplyTier}순위` : '목록 외');
+      const supplyTag = r.supplyWarning || r.supplyLabel || (r.supplyTier >= 1 && r.supplyTier <= 5 ? `베어링 ${r.supplyTier}순위` : '목록 외');
+      const relaxTag = (r.relaxedRules && r.relaxedRules.length) ? ` · 완화: ${r.relaxedRules.join(', ')}` : '';
       const shiftTag = r.shiftApplied ? ' · 전위 적용' : '';
       // 사용자 3A: 목표 외경·길이 대비 % (외경 = 링 림 외경), 여유율 상한 초과 표시 (1A)
       // 외경 = 전체(링 림·출력 베어링 중 큰 값), 괄호에 링 림 외경
@@ -142,13 +143,13 @@
       const envTag = `목표 대비 외경 ${S.ran?.autoOD ? '자동' : sgn(dOD)} · 길이 ${S.ran?.autoH ? '자동' : sgn(dH)}${r.ringOD && Math.abs(r.ringOD - odRef) > 0.5 ? ' · 링 Ø' + r.ringOD.toFixed(0) : ''}`;
       const overTag = r.overMargin ? ` (역할 범위 +${(r.marginWindowPct ?? 0).toFixed(0)}% 초과 — 범위 안 안 없음)` : '';
       return `<article class="sp-opt ${i === S.pick ? 'sel' : ''}" data-sp-pick="${i}" tabindex="0" role="button" aria-pressed="${i === S.pick}">
-        <div class="sp-opt-top"><span class="sp-role">${esc(roleOf(r, i))}</span><span class="sp-light ${cls}"><i></i>${esc(lbl)}</span></div>
+        <div class="sp-opt-top"><span class="sp-role">${esc(roleOf(r, i))}</span><span class="sp-light ${r.tier6Fallback || (r.relaxedRules && r.relaxedRules.length) ? 'warn' : cls}"><i></i>${esc(r.tier6Fallback ? '충족·6순위' : lbl)}</span></div>
         <div class="sp-big">${cap.toFixed(1)} <small>N·m (허용 정격)</small></div>
         <div class="sp-meta">
           ${exploring && !S.ran?.T ? `<div>탐색 모드<b data-sp-card-margin="${i}">요구 토크 없음 · 감속비 ${r.ratio.toFixed(1)}</b></div>` : `<div>여유율 (요구 ${reqT.toFixed(1)} 대비)<b class="${m >= 0 ? 'good' : 'bad'}" data-sp-card-margin="${i}">${m >= 0 ? '+' : ''}${m.toFixed(1)} %${overTag ? `<small class="warn" data-sp-card-over="${i}">${esc(overTag)}</small>` : ''}</b></div>`}
-          <div>베어링 · 정격/비상 fs<b data-sp-card-fs="${i}">${esc(brgModel)} (${esc(supplyTag)}) · fs ${fmtFs(fs)} / ${fmtFs(fsE)}</b></div>
+          <div>베어링 · 정격/비상 fs<b data-sp-card-fs="${i}">${esc(brgModel)} (<span class="${r.tier6Fallback ? 'warn' : ''}">${esc(supplyTag)}</span>) · fs ${fmtFs(fs)} / ${fmtFs(fsE)}</b></div>
           <div>피크 · 비상 (×2 / ×3)<b data-sp-card-req="${i}">${exploring && !S.ran?.T ? '허용 ' + (cap * 2).toFixed(1) + ' · ' + (cap * 3).toFixed(1) : peakT.toFixed(0) + ' · ' + emergT.toFixed(0)} N·m</b></div>
-          <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${odRef.toFixed(0)}×${r.H.toFixed(0)} <small data-sp-card-env="${i}">(${esc(envTag)})</small> · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}${shiftTag}</b></div>
+          <div>질량 · 외경×길이<b data-sp-card-tier="${i}">${massGOf(r)} g · Ø${odRef.toFixed(0)}×${r.H.toFixed(0)} <small data-sp-card-env="${i}">(${esc(envTag)})</small> · ${esc(modeOf(r))}${modLbl ? ` · ${esc(modLbl)}(${esc(modStr)})` : ''}${shiftTag}${relaxTag ? `<small class="warn" data-sp-card-relax="${i}">${esc(relaxTag)}</small>` : ''}</b></div>
         </div>
       </article>`;
     }).join('') + S.missingRoles.map(({ roleId, title, reason }) =>
@@ -212,6 +213,7 @@
           <div class="sp-optgrp"><span class="note">헬리컬</span><div class="sp-seg" role="group" aria-label="헬리컬"><button type="button" class="btn${(inp.helix || 'any') === 'any' ? ' on' : ''}" data-sp-opt="helix" data-val="any" aria-pressed="${(inp.helix || 'any') === 'any'}" title="스퍼·헬리컬(12°)을 단별로 자동 선택 (1·2단 혼합 포함)">자동</button><button type="button" class="btn${(inp.helix || 'any') === 'spur' ? ' on' : ''}" data-sp-opt="helix" data-val="spur" aria-pressed="${(inp.helix || 'any') === 'spur'}" title="1·2단 모두 스퍼(0°)">스퍼만</button><button type="button" class="btn${(inp.helix || 'any') === 'helical' ? ' on' : ''}" data-sp-opt="helix" data-val="helical" aria-pressed="${(inp.helix || 'any') === 'helical'}" title="1·2단 모두 헬리컬(12°)">헬리컬만</button></div></div>
           <div class="sp-optgrp"><span class="note">전위</span><div class="sp-seg" role="group" aria-label="전위"><button type="button" class="btn${(inp.shift || 'any') === 'any' ? ' on' : ''}" data-sp-opt="shift" data-val="any" aria-pressed="${(inp.shift || 'any') === 'any'}" title="전위 기어 포함">허용</button><button type="button" class="btn${(inp.shift || 'any') === 'none' ? ' on' : ''}" data-sp-opt="shift" data-val="none" aria-pressed="${(inp.shift || 'any') === 'none'}" title="표준 치형(전위계수 0) 기어만 — 조합이 줄어 카드가 빌 수 있음">무전위만</button></div></div>
           <div class="sp-optgrp"><span class="note">링기어</span><div class="sp-seg" role="group" aria-label="링기어"><button type="button" class="btn${(inp.ring || 'any') === 'any' ? ' on' : ''}" data-sp-opt="ring" data-val="any" aria-pressed="${(inp.ring || 'any') === 'any'}" title="공유·분리 자동 선택 (표준안은 공유 우선, 경량안은 분리 우선)">자동</button><button type="button" class="btn${(inp.ring || 'any') === 'shared' ? ' on' : ''}" data-sp-opt="ring" data-val="shared" aria-pressed="${(inp.ring || 'any') === 'shared'}" title="1·2단이 링기어 하나를 함께 씀 (같은 모듈·잇수·비틀림각)">공유만</button><button type="button" class="btn${(inp.ring || 'any') === 'sep' ? ' on' : ''}" data-sp-opt="ring" data-val="sep" aria-pressed="${(inp.ring || 'any') === 'sep'}" title="1·2단 링기어 따로">분리만</button></div></div>
+          <div class="sp-optgrp"><span class="note">공석 완화</span><div class="sp-seg" role="group" aria-label="공석 완화"><button type="button" class="btn${(inp.relax || 'on') === 'on' ? ' on' : ''}" data-sp-opt="relax" data-val="on" aria-pressed="${(inp.relax || 'on') === 'on'}" title="공석 시 6순위 베어링·경량-표준 질량차 10%·치폭≤1.25·d썬을 경고 배지와 함께 폴백 허용">완화 허용</button><button type="button" class="btn${(inp.relax || 'on') === 'strict' ? ' on' : ''}" data-sp-opt="relax" data-val="strict" aria-pressed="${(inp.relax || 'on') === 'strict'}" title="기존 엄격 기준 고정 (1~5순위 베어링 · 질량차 20% · 치폭≤1.0·d썬)">엄격 기준</button></div></div>
         </div>
         ${errHTML}
         ${S.busy && S.prog ? `<p class="note" id="spProg" style="margin:8px 0 0">${esc(S.prog)}</p>` : ''}
@@ -281,6 +283,9 @@
       shift: !exhaustive && S.input.shift === 'none' ? 'none' : 'any',
       helix: !exhaustive && ['spur', 'helical'].includes(S.input.helix) ? S.input.helix : 'any',
       ring: !exhaustive && ['shared', 'sep'].includes(S.input.ring) ? S.input.ring : 'any',
+      allowTier6Fallback: S.input.relax !== 'strict',
+      lightMassGapFallback: S.input.relax === 'strict' ? 0.20 : 0.10,
+      bPerD1Fallback: S.input.relax === 'strict' ? 1.0 : 1.25,
       mods: [0.4, 0.6, 0.8, 1.0], betas: [0, 12], // 사용자 2026-11-29: 모듈 0.4·0.6·0.8·1.0
     };
     const finish = res => {
