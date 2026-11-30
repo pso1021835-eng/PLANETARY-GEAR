@@ -512,7 +512,7 @@
     how: '3D 형상 부피 × 밀도(강 7.85, AL 2.7 g/cm³) 합계. 형상 근사이므로 측정과 비교한다.',
     why: '로봇 관절 중량·관성은 상위 관절 토크를 바꾼다.',
     rows: [['C', '중량', c => c.X?.mass ? `${f(c.X.mass, 0)} g` : '—', 'Σ 부피 × 밀도'], ['M', 'num', 'verify.massMeas', '측정 중량 g (시제품)'], ['D', 'num', 'req.massMax', '중량 목표 g']],
-    w: ['bom'], k: '중량 ≤ 목표 (입력 시)', ok: c => c.D.req.massMax && c.X?.mass ? c.X.mass <= c.D.req.massMax : null };
+    w: ['bom', 'motor'], k: '중량 ≤ 목표 (입력 시)', ok: c => c.D.req.massMax && c.X?.mass ? c.X.mass <= c.D.req.massMax : null };
 
   // ============================================================== 11 검증
   I['11-1'] = { what: '공차 시편 시뮬레이션: 가공·조립·정렬 오차를 무작위로 넣은 시편 N개로 강도 분포를 구한다.',

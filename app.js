@@ -154,6 +154,17 @@ function procExtra() {
   try { if (window.PGD3D && R && !R.errors?.length) { ensureD(); const pl = PGD3D.partsList(R, D); X.parts = pl.length; X.mass = pl.reduce((s, p) => s + (p.mass || 0) * (p.qty || 1), 0) * 1000; } } catch (e) { }
   XC = X; XC_MC = MC; return X;
 }
+// 링크 관성 추정(로봇팔 CSV) 상태 — 저장하지 않는 화면 상태
+let MOTOR_EST = null;
+function motorEstHTML(est, o) {
+  const s = est.parsed.series[est.joint], MM = window.PGDMotor, e = MM.estimateLinkInertia(s);
+  if (!e) return '<p class="note">이 관절 기록으로는 추정할 수 없습니다(표본 부족).</p>';
+  const mf = MM.motorFromSeries(s, { ratio: o.i, eta: o.eta, Jrot: o.Jrot });
+  return `<table><tr><td>추정 링크 관성 <span class="srcchip">시뮬레이션 추정</span></td><td><b>${fmt(e.J, 5)} kg·m²</b> ${e.ok ? `<button class="btn" id="mmApplyJ" data-j="${e.J}" type="button">링크 관성에 넣기</button>` : '<span class="warn">가속 변화가 작아 식별 불충분 — 쓰지 마세요</span>'}</td></tr>
+    <tr><td class="note">적합도 R² · 가속 기여 비율 · 쿨롱 마찰${e.usedPos ? ' · 중력 진폭' : ''}</td><td class="note">${fmt(e.r2, 3)} · ${fmt(e.accShare * 100, 0)} % · ${fmt(e.coulomb, 3)} N·m${e.usedPos ? ` · ${fmt(e.gravity, 3)} N·m` : ' (각도 열 없음 → 중력 항 제외)'}</td></tr>
+    ${o.Jm ? `<tr><td>기록 기준 모터축 토크 RMS / 최대 (가속 토크 포함)</td><td><b>${fmt(mf.rms, 3)} / ${fmt(mf.peak, 3)} N·m</b> · 최대 ${fmt(mf.rpmMax, 0)} rpm</td></tr>` : '<tr><td colspan="2" class="note">모터 회전자 관성을 넣으면 이 기록의 모터축 RMS·최대 토크(가속 토크 포함)를 계산합니다.</td></tr>'}</table>
+    <p class="note">τ = J·α + 중력(sin·cos) + 상수 + 쿨롱 마찰 최소제곱 근사입니다. 다른 관절이 함께 움직이면 결합 관성이 오차로 남습니다. 단일 관절 운동 기록에서 가장 정확합니다.</p>`;
+}
 function procEval() { return window.PGDProc ? PGDProc.evaluate(R, D, procExtra()) : []; }
 // 간소 입력 모드: 30분 초안에 쓰지 않는 11 검증 · 12 출력물 · D 가공성 단계는 목록에서 숨긴다 ('입력 전체'에서 다시 보임)
 const HIDE_MIN = ['11', '12', 'D'];
@@ -1288,6 +1299,31 @@ const W = {
       ${R.stiffness.lostMotion ? `<tr><td>로스트 모션 (백래시 + ±3 % 정격 탄성) <span class="srcchip">근사</span></td><td>${fmt(R.stiffness.lostMotion.arcmin[0], 2)}~${fmt(R.stiffness.lostMotion.arcmin[1], 2)} arcmin</td></tr>` : ''}</table>
       <p class="note">니들 접촉 강성(Palmgren 선접촉)·치합 강성의 하중 의존을 반영했습니다. 링·하우징·출력 베어링 비틀림, 마찰 히스테리시스는 뺀 값입니다(근사).</p></div>`;
   },
+  // 개선 목록 5번: 관성·모터 정합 (motor-match.js) — 감속기 관성(입력축), 링크 반사 관성·관성비, 모터 토크·속도, 2관성 고유진동수
+  motor() {
+    const MM = window.PGDMotor; if (!MM || !R?.ctx || R.errors?.length || !window.PGD3D) return '';
+    let o; try { o = MM.match(R, D, PGD3D.partsList(R, D), D.motor || {}, { J: D.req.JL, acc: D.req.accOut }); } catch (e) { return `<p class="bad">관성 계산 오류: ${esc(e.message)}</p>`; }
+    const cm = J => fmt(J * 1e4, 4), est = MOTOR_EST;
+    return `<div class="card"><h3>관성 · 모터 정합 <span class="srcchip">근사</span></h3>
+      <div class="grid">
+        ${num('motor.J', '모터 회전자 관성 kg·cm² (데이터시트)', { min: 0, placeholder: '미입력' })}
+        ${num('motor.Tc', '모터 연속 토크 N·m', { min: 0, placeholder: '미입력' })}
+        ${num('motor.Tp', '모터 피크 토크 N·m', { min: 0, placeholder: '미입력' })}
+        ${num('motor.nmax', '모터 최대 속도 rpm', { min: 0, placeholder: '미입력' })}
+        ${num('req.JL', '링크(부하) 관성 kg·m² — 출력축 기준', { min: 0, placeholder: '미입력 · 아래 CSV로 추정 가능' })}
+        ${num('req.accOut', '출력축 최대 각가속도 rad/s²', { min: 0, placeholder: '미입력 (가속 토크 제외)' })}
+      </div>
+      <table><tr><td>감속기 관성 (모터축 환산)</td><td><b>${cm(o.gearbox.J)} kg·cm²</b></td></tr>
+        ${o.gearbox.rows.map(r => `<tr><td class="note">${r.stage === 'out' ? '출력' : r.stage + '단'} ${esc(r.name)}</td><td class="note">${cm(r.J)}</td></tr>`).join('')}
+        ${o.JL ? `<tr><td>링크 관성 → 모터축 반사 (÷ ${fmt(o.i, 2)}²)</td><td>${cm(o.JLreflected)} kg·cm²</td></tr>` : ''}
+        ${o.Jm ? `<tr><td>모터 + 감속기를 출력축에서 본 관성 (× i²) — 충돌 시 링크가 미는 관성</td><td>${fmt(o.Joutput, 5)} kg·m²</td></tr>` : ''}
+        ${o.checks.map(c => `<tr class="${c.ok ? '' : 'bad'}"><td>${esc(c.k)}</td><td>${fmt(c.v, 3)} / ${fmt(c.lim, 3)} ${c.ok ? '충족' : '초과'} <span class="note">${esc(c.note)}</span></td></tr>`).join('')}
+        ${o.fn ? `<tr><td>2관성 공진 (모터+감속기 ↔ 링크, 강성 ${fmt(R.stiffness.NmPerArcmin, 1)} N·m/arcmin)</td><td><b>${fmt(o.fn, 0)} Hz</b> · 모터 고정 시 링크 ${fmt(o.fLink, 0)} Hz</td></tr>` : ''}
+      </table>
+      <p class="note">${esc(o.gearbox.src)}. 공진 주파수는 위치 제어 대역의 상한을 가늠하는 1차 지표입니다(보통 대역은 공진의 1/3~1/5 — 가정값). 링·하우징·출력 베어링의 비틀림은 강성에 들어 있지 않습니다.</p>
+      <p><label class="btn" for="mmCsv">로봇팔 CSV로 링크 관성 추정</label><input type="file" id="mmCsv" accept=".csv,text/csv" hidden> <select id="mmJoint" ${est ? '' : 'hidden'}>${est ? est.joints.map(j => `<option ${j === est.joint ? 'selected' : ''}>${esc(j)}</option>`).join('') : ''}</select></p>
+      <div id="mmOut">${est ? motorEstHTML(est, o) : ''}</div></div>`;
+  },
   mc() {
     return `<div class="card"><h3>몬테카를로 실행</h3><p><button class="btn primary" id="runMC">가상 검증 실행</button></p><div class="prog"><i id="prog"></i></div><div id="mcOut">${mcHTML()}</div></div>`;
   },
@@ -1445,6 +1481,15 @@ const WB = {
     const p = m.querySelector('#vPlay'), g = m.querySelector('#vRing'); let ringOn = true;
     if (p) p.onclick = () => { const on = VIEW3D?.togglePlay(); p.textContent = on ? '일시정지' : '재생'; };
     if (g) g.onclick = () => { ringOn = !ringOn; ['ring', 'ring1', 'ring2'].forEach(id => VIEW3D?.setVisible(id, ringOn)); g.textContent = ringOn ? '링 숨기기' : '링 보이기'; };
+  },
+  motor(m) {
+    const f = m.querySelector('#mmCsv'); if (!f || !window.PGDDutyImport) return;
+    f.onchange = async () => { const file = f.files[0]; if (!file) return;
+      try { const P = PGDDutyImport.parseRobotCsv(await file.text()); const best = P.joints.map(j => [j, PGDDutyImport.stats(P.series[j]).peak]).sort((a, b) => b[1] - a[1])[0][0];
+        MOTOR_EST = { parsed: P, joints: P.joints, joint: best }; } catch (e) { MOTOR_EST = null; m.querySelector('#mmOut').innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+      render(true); };
+    const js = m.querySelector('#mmJoint'); if (js) js.onchange = () => { MOTOR_EST.joint = js.value; render(true); };
+    const ap = m.querySelector('#mmApplyJ'); if (ap) ap.onclick = () => { D.req.JL = +ap.dataset.j; changed(); };
   },
   mc(m) { const b = m.querySelector('#runMC'); if (b) b.onclick = () => runJob('mc', r => { MC = r; XC = null; renderVerdict(); renderRail(); render(true); }); },
   sens(m) { const b = m.querySelector('#runSens'); if (b) b.onclick = () => runJob('sens', r => { SENS = r; const o = m.querySelector('#sensOut'); if (o) o.innerHTML = sensHTML(); }); },

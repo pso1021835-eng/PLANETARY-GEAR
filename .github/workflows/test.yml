@@ -73,6 +73,8 @@ jobs:
         run: node gear_db_test.js
       - name: Profile shift rule test
         run: node shift_rule_test.js
+      - name: Motor match / inertia test
+        run: node motor_match_test.js
       - name: 검사 제원 Fp·Fα·Fβ (ISO 1328-1 식 형태)
         run: node inspection_test.js
       - name: 니들 포함 비틀림 강성·로스트모션·효율 곡선·열평형 (근사)
