@@ -1197,7 +1197,13 @@ const W = {
          ? sel(path + '.hardnessPolicy', '범위 이탈 처리', [['strict', '판정 불가'], ['boundary', 'ISO 표 끝점으로 추정']]) : ''}</td><td>${fmt(m?.HlimISO, 0)}</td><td>${fmt(m?.FlimISO, 0)}</td></tr>`);
     }
     return `<div class="card scroll"><h3>기어 재료 <span class="srcchip sD">설계자 결정</span></h3><table><tr><th>부품</th><th class="l">재료</th><th>표면 HRC</th><th>표면 HV</th><th>심부 HRC</th><th>경화 깊이 mm</th><th>사용 경도 및 판정</th><th>σHlim</th><th>σFlim</th></tr>${rows.join('')}</table>
-      <p class="note">σHlim·σFlim은 1 % 파손확률 기준값(MPa, ISO 6336-5). 표 범위 밖에서 끝점으로 추정하려면 해당 부품에서 직접 선택하세요.</p></div>`;
+      <p class="note">σHlim·σFlim은 1 % 파손확률 기준값(MPa, ISO 6336-5). 표 범위 밖에서 끝점으로 추정하려면 해당 부품에서 직접 선택하세요.</p>
+      <p><select id="hpKey">${Object.entries(E.HARDNESS_PROFILES || {}).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select>
+        <button class="btn" id="hpApply" type="button">실측 경도 곡선을 모든 기어에 적용</button>
+        <span class="note">깊이별 경도(실측)를 모듈 비례로 환산해 표면 아래 전단 강도를 봅니다. 경화 깊이 칸 = 400 HV 유효 깊이 환산값.</span></p>
+      ${(R.caseProfile || []).length ? `<table><tr><th>단</th><th>치합</th><th>부품</th><th>피크 p0 MPa</th><th>최대 전단 깊이 µm</th><th>그 깊이 경도 HV</th><th>최소 여유</th><th>필요 400 HV 깊이 mm</th><th>곡선 400 HV 깊이 mm</th><th>환산</th></tr>
+        ${R.caseProfile.map(c => `<tr class="${c.ok ? '' : 'bad'}"><td>${c.stage}단</td><td>${c.mesh}</td><td>${c.partName}</td><td>${fmt(c.p0, 0)}</td><td>${fmt(c.zMax * 1000, 0)}</td><td>${fmt(c.hvAtZmax, 0)}</td><td>${fmt(c.Smin, 2)}</td><td>${fmt(c.need400, 3)}</td><td>${fmt(c.eht400, 3)}</td><td>${c.mode === 'module' ? `모듈 비례 ×${fmt(c.scale, 3)}` : '공정 그대로'}</td></tr>`).join('')}</table>
+        <p class="note"><span class="srcchip">근사</span> 선접촉 하중선 위 주전단응력 τ1(z) vs 국부 전단 강도 0.8·HV(z) MPa(가정값). 비교·경고용이며 합불에는 넣지 않습니다. 곡선 출처: ${esc((D.materials.find(m => m.hardnessSource) || {}).hardnessSource || '—')}</p>` : ''}</div>`;
   },
   caseDepth() {
     const cd = R?.caseDepth || [];
@@ -1385,6 +1391,7 @@ const WB = {
       out.querySelectorAll('[data-ap]').forEach(x => x.onclick = () => { const p = list[+x.dataset.ap]; setShift(i, p.xs, p.xp, p.xr); });
     });
   },
+  mat(m) { const hp = m.querySelector('#hpApply'); if (hp) hp.onclick = () => { E.applyHardnessProfile(D, m.querySelector('#hpKey').value); changed(); }; },
   case(m) { const b = m.querySelector('#cApply'); if (b) b.onclick = () => { E.applyCase(D, m.querySelector('#cPos').value + '-' + m.querySelector('#cAxis').value, R?.ratio); D.anim.rpm = D.req.rpm; changed(); }; },
   duty(m) {
     const imp = m.querySelector('#impDuty'); if (imp && window.PGDDutyImportUI) imp.onclick = () => window.PGDDutyImportUI.open(D, changed);

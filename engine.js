@@ -1618,6 +1618,8 @@
     out.stiffness = stiffness(ctx, D);
     // case depth screen at peak torque
     out.caseDepth = out.peak.rows.map(r => ({ id: r.id, stage: r.stage, partName: r.partName, mesh: r.mesh, zMax: r.zMax, depth: ctx.stages[r.stage - 1].mats[r.part].depth, ratio: r.caseDepthRatio }));
+    out.caseProfile = caseProfile(D, ctx, out.peak.rows);
+    for (const c of out.caseProfile) if (!c.ok) (out.warns ||= []).push(`경화층(근사): ${c.stage}단 ${c.mesh} ${c.partName} 피크 하중 표면 아래 전단 여유 ${c.Smin.toFixed(2)} < 1 (깊이 ${(c.zAtMin * 1000).toFixed(0)} µm) — 필요 400 HV 깊이 ${c.need400.toFixed(3)} mm, 적용 곡선 ${Number.isFinite(c.eht400) ? c.eht400.toFixed(3) : '—'} mm`);
     // reducer limit (rated, constant torque, target life): gear vs bearing
     const brCap = ctx.stages.map(stg => {
       const br = stg.st.bearing;
@@ -1634,6 +1636,65 @@
     out.reducerGov = out.reducerCap === out.capacityLife ? '기어 · ' + (out.govRated ? `${out.govRated.row.stage}단 ${out.govRated.row.mesh} ${out.govRated.row.partName} ${out.govRated.mode}` : '') : `${brCap.indexOf(out.reducerCap) + 1}단 유성 베어링`;
     out.register = register(ctx, D, out);
     out.verdict = verdict(D, out);
+    return out;
+  }
+
+  // ============================================================ hardness-depth profile vs Hertz subsurface shear (근사 · C등급)
+  // Material may carry a measured hardness profile: m.profile = [[depth mm, HV], ...] (surface first) and m.profileModule
+  // (module of the measured part). m.profileScale: 'module' (default when profileModule given) scales depths by m / profileModule
+  // (same process scaled to the gear size — 가정), 'process' uses the measured depths as they are (same furnace process).
+  // Line contact on the load line (Johnson): τ1(z) = p0/b·(z − z²/√(b²+z²)), max 0.300·p0 at z = 0.786·b.
+  // Local shear endurance τper(z) = kτ·HV(z) [MPa], kτ = 0.8 (가정값: UTS ≈ 3.3·HV MPa, 전단 피로 ≈ 0.25·UTS) — 비교·경고용, 합불 미반영.
+  // 실측 경도 곡선 프리셋 (사용자 제공 성적서, 업체·발주처·로트 비공개 — 사용자 승인 2026-11-30)
+  // SCM440 이온질화, 모듈 1.2 부품 2개(웜축·웜휠) 평균, 하중 HV0.1. 백층 3.8~4.2 µm. 유효 경화 깊이(400 HV) ≈ 0.20 mm.
+  const HARDNESS_PROFILES = {
+    'scm440-ion-m1.2': { label: 'SCM440 이온질화 · 실측 곡선 (m1.2 부품 기준)', family: 'NV', surfaceHV: 684, coreHRC: 33.5, profileModule: 1.2, profileCoreHV: 331.5,
+      profile: [[0, 684], [0.05, 579], [0.10, 506.5], [0.15, 417.5], [0.20, 409], [0.25, 363.5], [0.30, 355]], eht400: 0.20,
+      source: '실측 성적서 (2026-11, SCM440 이온질화, 부품 2개 평균) — 업체·로트 비공개' }
+  };
+  // preset → material entry for module m (depth = 400 HV 유효 깊이를 모듈 비례로 환산, 곡선은 profileModule 기준으로 보관)
+  function applyHardnessProfile(D, key, idxList) {
+    const P = HARDNESS_PROFILES[key]; if (!P) return false;
+    (idxList || D.materials.map((_, k) => k)).forEach(k => {
+      const st = D.stages[Math.floor(k / 3)] || D.stages[0], m = +st.m || P.profileModule;
+      D.materials[k] = { family: P.family, surfaceHV: P.surfaceHV, coreHRC: P.coreHRC, depth: +(P.eht400 * m / P.profileModule).toFixed(3),
+        profile: P.profile.map(r => r.slice()), profileModule: P.profileModule, profileCoreHV: P.profileCoreHV, profileScale: 'module', profileKey: key, hardnessSource: P.source };
+    });
+    return true;
+  }
+  const CASE_KTAU = 0.8;
+  function hvAt(prof, z, core) {
+    if (!prof.length) return NaN;
+    if (z <= prof[0][0]) return prof[0][1];
+    for (let i = 1; i < prof.length; i++) if (z <= prof[i][0]) { const [z0, h0] = prof[i - 1], [z1, h1] = prof[i]; return h0 + (h1 - h0) * (z - z0) / (z1 - z0); }
+    return Number.isFinite(core) ? core : prof[prof.length - 1][1];
+  }
+  function caseProfile(D, ctx, rows) {
+    const out = [];
+    for (const r of rows) {
+      const stg = ctx.stages[r.stage - 1], i = r.stage - 1;
+      const src = D.materials?.[i === 1 && D.config.sharedRing && r.part === 2 ? 2 : i * 3 + r.part];
+      if (!src || !Array.isArray(src.profile) || src.profile.length < 2) continue;
+      const m = stg.st.m, mRef = +src.profileModule;
+      const mode = src.profileScale === 'process' || !(mRef > 0) ? 'process' : 'module';
+      const k = mode === 'module' ? m / mRef : 1;
+      const prof = src.profile.map(([z, hv]) => [z * k, hv]).sort((a, b) => a[0] - b[0]);
+      const core = +src.profileCoreHV || NaN;
+      const p0 = r.H, b = r.zMax / 0.786;
+      if (!(p0 > 0 && b > 0)) continue;
+      let Smin = Infinity, zAt = 0;
+      for (let t = 1; t <= 120; t++) {
+        const z = b * 3 * t / 120, tau = p0 / b * (z - z * z / Math.sqrt(b * b + z * z));
+        const S = CASE_KTAU * hvAt(prof, z, core) / tau;
+        if (S < Smin) { Smin = S; zAt = z; }
+      }
+      // effective depth of the (scaled) profile at 400 HV, and the depth the contact needs: deepest z where τ1(z)/kτ > 400 HV
+      let eht = NaN; for (let j = 1; j < prof.length; j++) if (prof[j - 1][1] >= 400 && prof[j][1] < 400) { eht = prof[j - 1][0] + (prof[j][0] - prof[j - 1][0]) * (prof[j - 1][1] - 400) / (prof[j - 1][1] - prof[j][1]); break; }
+      if (!Number.isFinite(eht) && prof[prof.length - 1][1] >= 400) eht = prof[prof.length - 1][0];
+      let need = 0; for (let t = 1; t <= 200; t++) { const z = b * 4 * t / 200, tau = p0 / b * (z - z * z / Math.sqrt(b * b + z * z)); if (tau / CASE_KTAU > 400) need = z; }
+      out.push({ id: r.id, stage: r.stage, partName: r.partName, mesh: r.mesh, p0, b, zMax: r.zMax, mode, scale: k, Smin, zAtMin: zAt,
+        hvAtZmax: hvAt(prof, r.zMax, core), eht400: eht, need400: need, ok: Smin >= 1, kTau: CASE_KTAU, src: '근사 · 국부 전단 강도 kτ=0.8 가정' });
+    }
     return out;
   }
 
@@ -1843,7 +1904,7 @@
     const ideal = run('ideal'), iso = run('iso');
     return ideal && iso ? { ideal: ideal.cap, iso: iso.cap, ratio: iso.cap / ideal.cap, wm: iso.wm, lowLoad: iso.wm < 100, kg: D.loads?.kgMode === 'fixed' ? D.loads.kgFixed : D.loads?.kgMode } : null;
   }
-  const api = { gearGradeComparison, basisBand, shiftMap, shiftCandidates, shiftScore, lubrication, rollerModel, carrierModel, sunSupportK, SUN_BEARINGS, sunBearingClearance, viscosityAt, CASES, applyCase, outputBearing, carrierPin, sensitivity, analyze, prepare, evaluate, capacity, monteCarlo, geometry, ringTeeth, ringShiftOffset, matchRingShift, sharedStage, sharedRingOf, syncSharedRing, planetShiftFor, centresFor, tolerances, material, FAMILY, hrc2hv, hv2hrc, curve, ZN, YN, defaultDesign, templateDesign, cyclesFor, spectrumDamage, bearingLife, staticCheck, dutyMode, dutyLevels, dutyTorque, setDutyUnit, syncDutyTorque, migrateDuty, validateExt, NAMES };
+  const api = { HARDNESS_PROFILES, applyHardnessProfile, caseProfile, gearGradeComparison, basisBand, shiftMap, shiftCandidates, shiftScore, lubrication, rollerModel, carrierModel, sunSupportK, SUN_BEARINGS, sunBearingClearance, viscosityAt, CASES, applyCase, outputBearing, carrierPin, sensitivity, analyze, prepare, evaluate, capacity, monteCarlo, geometry, ringTeeth, ringShiftOffset, matchRingShift, sharedStage, sharedRingOf, syncSharedRing, planetShiftFor, centresFor, tolerances, material, FAMILY, hrc2hv, hv2hrc, curve, ZN, YN, defaultDesign, templateDesign, cyclesFor, spectrumDamage, bearingLife, staticCheck, dutyMode, dutyLevels, dutyTorque, setDutyUnit, syncDutyTorque, migrateDuty, validateExt, NAMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.PGD = api;
   api.backdrive = backdrive;
