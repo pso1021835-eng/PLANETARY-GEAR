@@ -149,8 +149,14 @@
       ['D', 'sel', 'stages.{i}.sunBearing.model', '{s}단 썬 동심 베어링', { st: 1, o: [['', '미선택 (고정 가정 20 N/µm · 틈새 0 가정(보수))'], ...((globalThis.PGD?.SUN_BEARINGS || []).map(b => [b.model, `${b.model} (Ø${b.d}×Ø${b.D}×${b.B})`]))] }],
       ['D', 'sel', 'struct.c1Support', 'C1 지지 베어링', { o: [['none', '없음 (유성 위에 얹힘)'], ['out', '출력측 1개'], ['both', '양측'], ['nested', 'S2 양측 (S1 보어·C2 보어 안 베어링)']] }],
       ['P', '썬 지지 강성 · 틈새 (적용 상태)', c => { const active = c.D.loads?.kgMode === 'model' && c.R?.ctx?.basis !== 'ideal'; const sTxt = S(c).map((s, i) => { try { const k = globalThis.PGD.sunSupportK(c.D, i); return `S${i + 1} ${k.model ? k.model + ' · ' : ''}${f(k.k, 1)} N/µm · 틈새 0 가정(보수)`; } catch (e) { return ''; } }).join(' · '); return active ? `${sTxt} (힘평형 모델 적용 중)` : `${sTxt} — 미적용 (현재 Kγ=${c.D.loads?.kgMode || 'fixed'}, 위에서 힘평형 모델 선택 시 반영)`; }, 'Palmgren/Harris 볼 반경 강성 · 틈새 0 가정(보수) (가정: Dw·Z 추정, Fr=max(0.05·C0, Fmean) 대용)'],
+      ['P', '썬 지지 베어링 반력 · 수명 (근사)', c => (c.R?.sunSupport || []).map(x => {
+        const sel = x.selected, sg = x.suggest, F = v => f(v, 0);
+        const head = `S${x.stage} 반경 ${F(x.rated.Fr)} N · 축 ${F(x.rated.Fa)} N`;
+        const own = sel ? ` → ${sel.model}: L10 ${sel.L10h >= 1e6 ? '>1M' : F(sel.L10h)} h · s0 ${f(sel.s0, 1)} ${sel.ok ? '충족' : '미달'}` : ' → 형번 미선택';
+        return head + own + (sg && (!sel || sel.model !== sg.model) ? ` (조건 충족 최소 형번 ${sg.model}, 끼움 확인 필요)` : !sg ? ' (목록 안에 충족 형번 없음)' : '');
+      }).join(' / ') || '—', '반경 = 하중분배 불균형 (Kγ−1)·Fn·n/(n−1), 축 = 헬리컬 n·Ft·tanβ; 등가하중 X·Y 카탈로그 일반표, 수명 (C/P)³·10⁶/(60·썬 rpm), 정적 피크 기준'],
       ['C', '구속 상태', c => c.CK['gate-2']?.val || '—', '모든 회전 부품에 반경 지지가 있는가']],
-    up: ['2-1'], k: '2단이면 C1 지지 필요 (없으면 플로팅)' };
+    up: ['2-1'], k: '2단이면 C1 지지 필요 (없으면 플로팅)', ok: c => { const l = (c.R?.sunSupport || []).filter(x => x.selected); return l.length ? l.every(x => x.selected.ok) : null; } };
   I['2-8'] = { what: '출력 메인 베어링(크로스 롤러)을 축방향 어디에 둘지 정하고, 내륜–캐리어 보스 결합을 본다.',
     how: '위치: 2단 기어 폭 안 / 출력측 바깥 / 출력단 끝. 외부 모멘트 → 베어링 기울기 → C2 기울기 → 2단 KHβ 경로를 본다. 내륜–보스 결합(안착 지름·길이·어깨·끼워맞춤)을 자동 판정한다. 외륜 고정부·출력 플랜지는 사이트 범위 밖이다.',
     why: '베어링이 2단 치폭 중심에서 멀수록 외부 모멘트가 2단 치합 정렬을 더 흔든다(5-4). 길이(1-6)도 바뀐다.',
@@ -367,13 +373,17 @@
     rows: [['D', 'num', 'stages.{i}.carrier.pocketR', '{s}단 포켓 모서리 R mm (엔드밀 반경, 빈칸 = 안착 폭에 들어가는 최대 정수 mm 공구)', { st: .5, if: (D, i) => D.stages[i].pin.type !== 'single' }],
       ['C', '기둥 단면 (형상에서 자동)', c => S(c).map((s, i) => { const w = s.carrier?.web; return w ? `${i + 1}단 평행 홈 · R${f(w.rmin, 1)}~${f(w.rmax, 1)} · A ${f(w.A, 0)} mm² · I ${f(w.I, 0)} mm⁴` : `${i + 1}단 편단 (기둥 없음)`; }).join(' / '), 'I = ∫y²dA (기둥 대칭축 기준, 단면 다각형 적분)'],
       ['A', 'num', 'carrier.allowB', '기둥 허용 굽힘 MPa (재료 근거)'],
-      ['C', '기둥 굽힘 안전율 (듀티 전체 최저)', c => (c.R?.carrierPin || []).map((x, i) => `${i + 1}단 ${x.car?.rated?.double ? `${f(x.Sweb, 2)} (${x.modes.web.kind} ${f(x.modes.web.T, 1)} N·m)` : '편단'}`).join(' · ') || '—', '양단 고정 보, σ = M/Z']],
+      ['C', '기둥 굽힘 안전율 (듀티 전체 최저)', c => (c.R?.carrierPin || []).map((x, i) => `${i + 1}단 ${x.car?.rated?.double ? `${f(x.Sweb, 2)} (${x.modes.web.kind} ${f(x.modes.web.T, 1)} N·m)` : '편단'}`).join(' · ') || '—', '양단 고정 보, σ = M/Z'],
+      ['C', '포켓 · 모서리 R 생성 규칙 (사용자 지적 4)', c => S(c).map((s, i) => { const st = c.D.stages[i], g = s.geo?.parts?.[1], w = s.carrier?.web; if (!g) return ''; const pk = st.carrier?.pocket, pr = st.carrier?.pocketR;
+        return `${i + 1}단 포켓 폭 ${f(pk ?? g.da + 4, 1)} mm ${pk != null ? '(직접 입력)' : `= 유성 이끝원 ${f(g.da, 1)} + 4 (양쪽 2 mm 여유, 가정값)`} · R ${pr != null && pr >= 0 ? `${f(pr, 2)} (직접 입력)` : `${f(w?.pocketR ?? s.carrier?.pocketR, 2)} = 안착 폭에 들어가는 최대 정수 mm 엔드밀의 반경 (가정값)`} · 캐리어 두께 = 치폭 + 10·m (사용자 규칙 T29)`; }).filter(Boolean).join(' / ') || '—', '포켓 여유 2 mm·공구 규칙은 승인 전 가정값 — 값을 넣으면 그 값을 쓴다. 모서리 R–유성 이끝 간섭은 판정에 포함']],
     w: ['carStiff'], up: ['6-1', '2-9'], k: '기둥 안전율 ≥ 1', ok: c => (c.R?.carrierPin || []).length ? c.R.carrierPin.every(x => !x.car?.rated?.double || x.Sweb >= 1) : null };
   I['6-4'] = { what: '유성 핀 지름·조립홀·소재와 허용응력을 정한다.',
     how: '핀 지름은 굽힘·면압과 유성 보어(= 핀 + 2·Dw, 니들일 때)·유성 림 사이의 절충이다. 막힌 홀은 깊이 지정.',
     why: '핀이 굵으면 처짐은 줄지만 유성 림(3-9, D4)과 니들 공간(7-2)이 줄어든다.',
     rows: [['D', 'num', 'stages.{i}.pin.d', '{s}단 핀 지름 mm', { st: 1 }], ['D', 'sel', 'stages.{i}.pin.holeMode', '{s}단 조립홀', { st: 1, o: [['through', '관통'], ['blind', '깊이 지정']] }],
       ['D', 'num', 'stages.{i}.pin.depth', '{s}단 원통 깊이 mm', { st: 1, if: (D, i) => D.stages[i].pin.holeMode === 'blind' }],
+      ['C', '핀 지름 생성 규칙 (사용자 지적 8 · 자동 제원)', c => S(c).map((s, i) => { const g = s.geo?.parts?.[1]; if (!g) return ''; const df = g.df, bore = Math.max(3, Math.floor(0.55 * df * 2) / 2), dw = Math.max(1, Math.round(0.21 * bore * 2) / 2);
+        return `${i + 1}단 유성 보어 ≈ 0.55 × 이뿌리원 ${f(df, 1)} → ${f(bore, 1)} · 니들 Dw ≈ 0.21 × 보어 → ${f(dw, 1)} · 핀 = 보어 − 2·Dw → ${f(Math.max(2, bore - 2 * dw), 1)} mm (현재 ${f(c.D.stages[i].pin?.d, 1)})`; }).filter(Boolean).join(' / ') || '—', '자동 제원이 처음 잡는 값(비율 0.55·0.21은 가정값, 최소 핀 2 mm). 이후 굽힘·전단·면압·니들 수명 판정으로 걸러지고, 직접 입력하면 그 값을 쓴다'],
       ['D', 'sel', 'stages.{i}.pin.material', '{s}단 핀 소재', { st: 1, o: [['SUJ2', 'SUJ2'], ['SCM440', 'SCM440'], ['S45C', 'S45C']] }],
       ['A', 'num', 'stages.{i}.pin.allow', '{s}단 핀 허용 굽힘 MPa', { st: 1 }], ['A', 'num', 'stages.{i}.pin.allowShear', '{s}단 핀 허용 전단 MPa (빈칸: 굽힘/√3 가정)', { st: 1 }],
       ['A', 'num', 'carrier.allowP', '캐리어 구멍 허용 면압 MPa'],

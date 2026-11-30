@@ -126,6 +126,14 @@
     const exploring = !!S.ran?.explore;
     const reqT = Math.max(0.5, S.ran?.T ?? (+inp.Trated || 0.5));
     const peakT = reqT * 2, emergT = reqT * 3;
+    // 축 결합 한 줄 (사용자 지적 10): 모터축–1단 썬, 1단 캐리어–2단 썬
+    const JN = { integral: '일체', spline: '스플라인', key: '키', press: '압입', clamp: '클램프', pin: '다웰 핀', flange: '볼트 플랜지' };
+    const jointLine = D => {
+      if (!D?.struct) return '';
+      const a = D.struct.jointAuto || {}, two = (D.config?.stages || D.stages?.length) > 1;
+      const t = (k, label) => `${label} <b>${JN[D.struct[k]] || D.struct[k]}</b>${a[k] ? ` <span class="note">(${JN[a[k].from] || a[k].from} 전달 부족 → 자동 변경)</span>` : ''}`;
+      return `<p class="note" data-sp-joint>축 결합: ${t('s1motor', '모터축–1단 썬')}${two ? ` · ${t('c1s2', '1단 캐리어–2단 썬')}` : ''} · 치수·판정은 전문 모드 2-5/2-6</p>`;
+    };
     const cardsHTML = S.recs.map((r, i) => {
       const cap = capOf(r), fails = failOf(r), m = marginPctOf(r, reqT), fs = brgFsOf(r), fsE = brgEmergFsOf(r);
       const cls = fails === 0 ? 'ok' : fails <= 1 ? 'warn' : 'bad';
@@ -185,6 +193,7 @@
             <div class="sp-kpi"><span>정격 fs · 비상 fs (M0 점검)</span><b data-sp-sum-fs>정격 ${fmtFs(fs)} · 비상 ${fmtFs(fsE)}${fin(m0) ? ` · M0 ${m0.toFixed(1)}` : ''}</b></div>
           </div>
           <p class="sp-gov note" data-sp-sum-tier>감속비 <b>${sel.ratio.toFixed(2)}:1</b> · Ø${sel.OD.toFixed(0)}×${sel.H.toFixed(0)} · <b>${massGOf(sel)}g</b> · 지배: <b>${esc(sel.gov || '—')}</b> · 베어링: <b>${esc(sel.bearing?.model || sel.D?.outBearing?.name || '—')} (${esc(selSupply)})</b>${sel.modTierLabel ? ` · <b>${esc(sel.modTierLabel)}</b> (${esc((sel.stages || []).map(s => 'm' + s.m).join('+'))})` : ''}${sel.shiftApplied ? ' · <b>전위 적용</b>' : ''}</p>
+          ${jointLine(sel.D)}
           ${sel.grade5 && Number.isFinite(sel.grade5.cap) ? `<p class="note" data-sp-grade5>ISO 5급 적용 시: 허용 정격 <b>${sel.grade5.cap.toFixed(1)} N·m</b> (${sel.grade5.capGainPct >= 0 ? '+' : ''}${(sel.grade5.capGainPct ?? 0).toFixed(1)}%) · 여유율 ${(sel.grade5.marginPct ?? 0) >= 0 ? '+' : ''}${(sel.grade5.marginPct ?? 0).toFixed(1)}%</p>` : ''}
           <p class="note" data-sp-basis>적용 기준(가정값): ISO 6급 · 사용계수 KA 1.25 · 정격 수명 20,000 h · 관절 외력 Fr 4·T N · Fa 1.5·T N · M 0.5·T N·m (정격 토크 비례) · 피크·비상 정적 SF ≥ 1.2</p>
           ${S.msg ? `<p class="note good" id="spMsg">${esc(S.msg)}</p>` : ''}

@@ -1055,7 +1055,20 @@
     const OD = 2 * Math.max(L.housR, L.flangeR);
     const H = L.zFlange[1] - L.zIn;
 
-    const CK = C ? C.compute(R, D, {}) : {};
+    let CK = C ? C.compute(R, D, {}) : {};
+    // 사용자 지적 10 (2026-11-30): 결합 방식이 견본 비례 치수로 미달이면 후보를 버리지 않고 다른 결합 방식을 차례로 시도
+    // (기어·베어링 계산과 무관 → 판정만 다시 계산). 순서는 자동설계 JOINT_ORDER와 같고, 바꾼 내역은 D.struct.jointAuto에 남긴다.
+    if (C) for (const [id, key, order] of [['2-6', 's1motor', ['key', 'clamp', 'spline', 'flange', 'integral']], ['2-5', 'c1s2', ['spline', 'pin', 'key', 'press', 'integral']]]) {
+      if (CK[id]?.ok !== false) continue;
+      const was = D.struct[key];
+      for (const v of order) {
+        if (v === was) continue;
+        D.struct[key] = v;
+        const ck = C.compute(R, D, {});
+        if (ck[id]?.ok !== false) { CK = ck; (D.struct.jointAuto ||= {})[key] = { from: was, to: v }; break; }
+        D.struct[key] = was;
+      }
+    }
     const rawMount = CK['2-8']?.fit?.inner?.status || 'fail';
     const mountStatus = mapMountStatus(rawMount);
     const mountChecks = CK['2-8']?.fit?.inner?.checks || [];
