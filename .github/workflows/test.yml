@@ -69,6 +69,8 @@ jobs:
         run: node duty_import_test.js
       - name: 실측 경도 곡선(모듈 비례) vs 표면 아래 전단
         run: node case_profile_test.js
+      - name: Gear unit DB (2-layer) test
+        run: node gear_db_test.js
       - name: 검사 제원 Fp·Fα·Fβ (ISO 1328-1 식 형태)
         run: node inspection_test.js
       - name: 니들 포함 비틀림 강성·로스트모션·효율 곡선·열평형 (근사)

@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
 
-  const COLS = [
+  const STAGE_COLS = [
     // 단 감속비는 자유 분수(예 3.333) → 표에는 3자리, 분류는 0.5 구간으로 묶음 (사용자 2026-11-29: 0.5단위 제한 해제)
     { key: 'i',        label: '단 감속비',       unit: ':1',  filter: 'value', bin: v => Math.floor(v * 2 + 1e-9) / 2, fmt: v => (+v.toFixed(3)).toString(), valLabel: v => v >= 10 ? '10' : `${v.toFixed(1)} 이상 ~ ${(v + 0.5).toFixed(1)} 미만` },
     { key: 'm',        label: '모듈',            unit: 'mm',  filter: 'value', fmt: v => String(v), valLabel: v => `m${v}` },
@@ -21,6 +21,28 @@
     { key: 'Tfatigue', label: '피로 한계',       unit: 'N·m', filter: null,    fmt: v => v.toFixed(2) },
     { key: 'Tstatic',  label: '정적 한계',       unit: 'N·m', filter: null,    fmt: v => v.toFixed(2) },
   ];
+
+  // 기어 단위 보기(gear-db.js): 단 조합을 개별 기어로 분해한 표. 치수는 운전 조건과 무관한 값만.
+  const useBin = v => v >= 10 ? 10 : v >= 2 ? 2 : 1;
+  const GEAR_COLS = [
+    { key: 'kind',    label: '종류',         unit: '',   filter: 'value', fmt: v => v === 'I' ? '내치(링)' : '외치', valLabel: v => v === 'I' ? '내치(링)' : '외치' },
+    { key: 'm',       label: '모듈',         unit: 'mm', filter: 'value', fmt: v => String(v), valLabel: v => `m${v}` },
+    { key: 'beta',    label: '비틀림각',     unit: '°',  filter: 'value', fmt: v => v === 0 ? '0° (스퍼)' : `${v}°`, valLabel: v => v === 0 ? '0° (스퍼)' : `${v}° (헬리컬)` },
+    { key: 'hand',    label: '방향',         unit: '',   filter: null,    fmt: v => v === 'L' ? '좌' : v === 'R' ? '우' : '—' },
+    { key: 'z',       label: '잇수',         unit: '',   filter: null,    fmt: v => String(v) },
+    { key: 'x',       label: '전위계수',     unit: '',   filter: 'value', bin: v => v === 0 ? 0 : 1, fmt: v => v ? (v > 0 ? '+' : '') + v.toFixed(3) : '0', valLabel: v => +v ? '전위' : '무전위' },
+    { key: 'd',       label: '기준원 지름',   unit: 'mm', filter: null,    fmt: v => v.toFixed(3) },
+    { key: 'da',      label: '이끝원 지름',   unit: 'mm', filter: null,    fmt: v => v.toFixed(3) },
+    { key: 'df',      label: '이뿌리원 지름', unit: 'mm', filter: null,    fmt: v => v.toFixed(3) },
+    { key: 'db',      label: '기초원 지름',   unit: 'mm', filter: null,    fmt: v => v.toFixed(3) },
+    { key: 'sa',      label: '이끝 두께',     unit: 'mm', filter: null,    fmt: v => v.toFixed(3) },
+    { key: 'nSun',    label: '썬으로',       unit: '회', filter: null,    fmt: v => v ? String(v) : '—' },
+    { key: 'nPlanet', label: '유성으로',     unit: '회', filter: null,    fmt: v => v ? String(v) : '—' },
+    { key: 'nRing',   label: '링으로',       unit: '회', filter: null,    fmt: v => v ? String(v) : '—' },
+    { key: 'nStage',  label: '쓰는 단 조합', unit: '개', filter: 'value', bin: useBin, fmt: v => String(v), valLabel: v => +v >= 10 ? '10개 이상' : +v >= 2 ? '2 ~ 9개' : '1개(전용)' },
+    { key: 'nMate',   label: '짝 기어',      unit: '종', filter: null,    fmt: v => String(v) },
+  ];
+  let COLS = STAGE_COLS;
 
   const OD_BINS = [
     { id: '0-50',    label: '50 mm 미만',     min: 0,   max: 50 },
@@ -44,6 +66,11 @@
     pageSize: 100,
     filtered: [],
     openPopKey: null,
+    view: 'stage',       // 'stage' = 1단 조합표, 'gear' = 개별 기어표
+    stageDb: null,
+    gearDb: null,        // PGDGearDB.build 결과
+    gearPick: null,      // 단 조합표를 이 기어(번호)를 쓰는 조합으로 좁힘
+    saved: {},           // 보기별 필터·정렬 보관
   };
 
   let dlg = null;
@@ -97,7 +124,10 @@
     if (!S.db) { S.filtered = []; return; }
     const activeKeys = Object.keys(S.filters).filter(k => S.filters[k] instanceof Set);
     const out = [];
-    for (const r of S.db.rows) {
+    const pickRefs = S.view === 'stage' && S.gearPick != null && S.gearDb ? S.gearDb.refs : null;
+    for (let ri = 0; ri < S.db.rows.length; ri++) {
+      const r = S.db.rows[ri];
+      if (pickRefs && !pickRefs[ri].includes(S.gearPick)) continue;
       let ok = true;
       for (const k of activeKeys) {
         const ci = idxOf(k);
@@ -111,8 +141,8 @@
     if (si >= 0) {
       const dir = S.sortDir;
       out.sort((a, b) => {
-        const d = a[si] - b[si];
-        return d === 0 ? 0 : (d < 0 ? -dir : dir);
+        const x = a[si], y = b[si];
+        return x === y ? 0 : (x < y ? -dir : dir);
       });
     }
     S.filtered = out;
@@ -123,6 +153,9 @@
 
   function activeFilterSummary() {
     const chips = [];
+    if (S.view === 'stage' && S.gearPick != null && S.gearDb) {
+      chips.push(`<span class="sdb-chip" data-sdb-chip="gearPick">선택 기어: <b>${esc(root.PGDGearDB.label(S.gearDb.rows[S.gearPick]))}</b> <button type="button" data-sdb-unpick aria-label="선택 기어 해제">×</button></span>`);
+    }
     for (const col of COLS) {
       const set = S.filters[col.key];
       if (!(set instanceof Set)) continue;
@@ -147,6 +180,7 @@
         const ci = idxOf(c.key);
         const v = ci >= 0 ? r[ci] : '';
         if (c.key === 'shift') return cell(v ? '전위' : '무전위');
+        if (typeof v === 'string' && c.fmt) return cell(c.fmt(v));
         return cell(v);
       }).join(','));
     }
@@ -159,7 +193,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gear-stage-db-${S.filtered.length}.csv`;
+    a.download = `${S.view === 'gear' ? 'gear-unit-db' : 'gear-stage-db'}-${S.filtered.length}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -181,6 +215,10 @@
         <div class="sdb-head">
           <div>
             <h3 id="sdbTitle">기어 DB · 1단 사전계산표</h3>
+            <div class="sdb-views" role="group" aria-label="보기 전환">
+              <button type="button" class="btn" id="sdbViewStage" data-sdb-view="stage" aria-pressed="true">단 조합</button>
+              <button type="button" class="btn" id="sdbViewGear" data-sdb-view="gear" aria-pressed="false">개별 기어</button>
+            </div>
             <p class="sdb-basis note" id="sdbBasis" data-sdb-basis>불러오는 중…</p>
           </div>
           <div class="sdb-head-actions">
@@ -205,8 +243,10 @@
 
     dlg.querySelector('#sdbClose').onclick = () => close();
     dlg.querySelector('#sdbCsv').onclick = () => downloadCSV();
+    dlg.querySelectorAll('[data-sdb-view]').forEach(b => { b.onclick = () => setView(b.dataset.sdbView); });
     dlg.querySelector('#sdbReset').onclick = () => {
       S.filters = {};
+      S.gearPick = null;
       S.openPopKey = null;
       applyFilterSort(true);
       render();
@@ -224,6 +264,7 @@
 
   function renderHeader() {
     const thead = dlg.querySelector('#sdbThead');
+    const extra = S.view === 'gear' ? '<th><div class="sdb-th"><span class="sdb-sort">단 조합 보기</span></div></th>' : '';
     const ths = COLS.map(col => {
       const sorted = S.sortKey === col.key;
       const arrow = sorted ? (S.sortDir > 0 ? '▲' : '▼') : '⇅';
@@ -237,7 +278,7 @@
         </div>
       </th>`;
     }).join('');
-    thead.innerHTML = `<tr>${ths}</tr>`;
+    thead.innerHTML = `<tr>${ths}${extra}</tr>`;
 
     thead.querySelectorAll('[data-sdb-sort]').forEach(btn => {
       btn.onclick = () => {
@@ -337,6 +378,8 @@
     dlg.querySelector('#sdbCount').textContent = `표시 ${shown.toLocaleString()}건 / 전체 ${total.toLocaleString()}건`;
     const chipsEl = dlg.querySelector('#sdbChips');
     chipsEl.innerHTML = activeFilterSummary();
+    const unpick = chipsEl.querySelector('[data-sdb-unpick]');
+    if (unpick) unpick.onclick = () => { S.gearPick = null; applyFilterSort(true); render(); };
     chipsEl.querySelectorAll('[data-sdb-clear]').forEach(btn => {
       btn.onclick = () => {
         delete S.filters[btn.dataset.sdbClear];
@@ -384,31 +427,59 @@
   function renderBody() {
     const tbody = dlg.querySelector('#sdbTbody');
     if (S.loading) {
-      tbody.innerHTML = `<tr><td colspan="${COLS.length}" class="sdb-empty">1단 기어 DB 불러오는 중…</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${COLS.length + 1}" class="sdb-empty">1단 기어 DB 불러오는 중…</td></tr>`;
       return;
     }
     if (S.error) {
-      tbody.innerHTML = `<tr><td colspan="${COLS.length}" class="sdb-empty bad">${esc(S.error)}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${COLS.length + 1}" class="sdb-empty bad">${esc(S.error)}</td></tr>`;
       return;
     }
     if (!S.filtered.length) {
-      tbody.innerHTML = `<tr><td colspan="${COLS.length}" class="sdb-empty">조건에 맞는 조합이 없습니다. 필터를 완화하거나 초기화하세요.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${COLS.length + 1}" class="sdb-empty">조건에 맞는 조합이 없습니다. 필터를 완화하거나 초기화하세요.</td></tr>`;
       return;
     }
     const start = (S.page - 1) * S.pageSize;
     const slice = S.filtered.slice(start, start + S.pageSize);
     const idxs = COLS.map(c => idxOf(c.key));
+    const gearView = S.view === 'gear';
     tbody.innerHTML = slice.map(r => `<tr>${COLS.map((c, j) => {
       const ci = idxs[j];
       const v = ci >= 0 ? r[ci] : '';
       return `<td data-k="${esc(c.key)}" data-v="${esc(v)}">${esc(c.fmt ? c.fmt(v) : v)}</td>`;
-    }).join('')}</tr>`).join('');
+    }).join('')}${gearView ? `<td><button type="button" class="btn" data-sdb-pick="${r[0]}" title="이 기어를 쓰는 1단 조합만 보기">조합 ${r[idxOf('nStage')]}개</button></td>` : ''}</tr>`).join('');
+    if (gearView) tbody.querySelectorAll('[data-sdb-pick]').forEach(b => { b.onclick = () => { S.gearPick = +b.dataset.sdbPick; setView('stage', true); }; });
+  }
+
+  // 보기 전환: 보기마다 필터·정렬을 따로 기억한다. 개별 기어표는 처음 열 때 단 DB에서 만든다(약 0.1 s).
+  function setView(view, force) {
+    if (!S.stageDb || (view === S.view && !force)) return;
+    S.saved[S.view] = { filters: S.filters, sortKey: S.sortKey, sortDir: S.sortDir };
+    if (view === 'gear' && !S.gearDb) {
+      try { S.gearDb = root.PGDGearDB.build(S.stageDb, root.PGD); }
+      catch (e) { S.error = (e && e.message) || '기어 단위 DB를 만들지 못했습니다.'; render(); return; }
+    }
+    S.view = view;
+    COLS = view === 'gear' ? GEAR_COLS : STAGE_COLS;
+    S.db = view === 'gear' ? S.gearDb : S.stageDb;
+    S.colIdx = {};
+    S.db.cols.forEach((k, i) => { S.colIdx[k] = i; });
+    const sv = S.saved[view] || (view === 'gear' ? { filters: {}, sortKey: 'nStage', sortDir: -1 } : { filters: {}, sortKey: 'OD', sortDir: 1 });
+    S.filters = sv.filters; S.sortKey = sv.sortKey; S.sortDir = sv.sortDir;
+    S.openPopKey = null;
+    const pop = dlg.querySelector('#sdbPop'); if (pop) pop.hidden = true;
+    applyFilterSort(true);
+    render();
   }
 
   function render() {
     ensureDialog();
     const basisEl = dlg.querySelector('#sdbBasis');
-    if (S.db) {
+    dlg.querySelectorAll('[data-sdb-view]').forEach(b => { const on = b.dataset.sdbView === S.view; b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.classList.toggle('primary', on); });
+    dlg.querySelector('#sdbTitle').textContent = S.view === 'gear' ? '기어 DB · 개별 기어표' : '기어 DB · 1단 사전계산표';
+    if (S.view === 'gear' && S.gearDb) {
+      const t = S.gearDb.stats;
+      basisEl.innerHTML = `1단 조합 ${t.stages.toLocaleString()}개를 <b>개별 기어 ${t.gears.toLocaleString()}종</b>(외치 ${t.external.toLocaleString()} · 내치 ${t.internal.toLocaleString()})으로 분해 · 무전위 ${t.unshifted.toLocaleString()}종 · 둘 이상의 조합에 쓰이는 기어 ${t.reused.toLocaleString()}종. <span class="note">치수는 운전 조건·치폭·재료와 무관한 값(기준 랙 20°)입니다. 헬리컬 방향은 썬 좌·유성/링 우로 둔 <b>가정</b>입니다. "조합 N개"를 누르면 그 기어를 쓰는 단 조합만 봅니다.</span>`;
+    } else if (S.db) {
       basisEl.innerHTML = `<b>가정값:</b> ${esc(formatBasis(S.db.basis))} · <span class="note">1단 단독 사전계산(링 림 외경·치폭 10·m)이며 실제 2단 추천 시 베어링·외력·실제 치폭으로 재검증</span>`;
     } else if (S.loading) {
       basisEl.textContent = '1단 사전계산 DB(stage-db.json)를 불러오는 중…';
@@ -435,7 +506,7 @@
       if (!data || !Array.isArray(data.cols) || !Array.isArray(data.rows)) {
         throw new Error('기어 DB 형식이 올바르지 않습니다.');
       }
-      S.db = data;
+      S.db = data; S.stageDb = data;
       S.colIdx = {};
       data.cols.forEach((k, i) => { S.colIdx[k] = i; });
       applyFilterSort(true);
@@ -485,8 +556,12 @@
     open,
     close,
     toCSV,
+    setView,
     state: () => ({
       loaded: !!S.db,
+      view: S.view,
+      gearPick: S.gearPick,
+      gearStats: S.gearDb ? S.gearDb.stats : null,
       total: S.db ? S.db.rows.length : 0,
       filtered: S.filtered.length,
       page: S.page,
