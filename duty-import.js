@@ -21,7 +21,8 @@
     const it = col('time_s'), ij = col('joint'), iv = col('velocity_deg_s'), iq = col('output_torque_Nm');
     // 선택 열: 관절 반력(감속기 판정 페이지에서 저장한 CSV에만 값이 있음)
     const iFa = head.indexOf('joint_Fa_N'), iFr = head.indexOf('joint_Fr_N'), iM = head.indexOf('joint_M_Nm');
-    const num = (c, i) => (i >= 0 && c[i] !== undefined && c[i] !== '' && Number.isFinite(+c[i])) ? +c[i] : NaN;
+    // 반력 크기만 사용(로봇팔 CSV는 크기로 기록하지만 부호 있는 외부 CSV도 받도록 절댓값 — GHB 리뷰)
+    const num = (c, i) => (i >= 0 && c[i] !== undefined && c[i] !== '' && Number.isFinite(+c[i])) ? Math.abs(+c[i]) : NaN;
     const series = {}, joints = [];
     for (let k = 1; k < lines.length; k++) {
       const c = splitCsvLine(lines[k]);
