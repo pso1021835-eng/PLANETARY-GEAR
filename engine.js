@@ -1753,7 +1753,7 @@
       duty: c.duty.map(([tq, tm]) => ({ torque: tq, time: tm, rpm: 0, mode: 'rated' })), ext: { Fr: +(c.ext[0] * T).toFixed(1), Fa: +(c.ext[1] * T).toFixed(1), M: +(c.ext[2] * T).toFixed(2) } });
     return D;
   }
-  // Basic example = KISSsoft report "HDS_82pi_1stage_common_R2 · Planetary gear set (spur)", ISO 6336:2019.
+  // Basic example = reference KISSsoft case ref-case-1-spur, ISO 6336:2019.
   // Gear data, load, life, lubricant and materials as in the report; parts the report does not cover (pins, needles,
   // carrier, housing, output bearing) are assumed and scaled from the RDP-RH065 template (가정).
   function defaultDesign() {
@@ -1766,7 +1766,7 @@
       pin: { d: 7, type: 'double', material: 'SUJ2', wall: 1.5, allow: 1200, holeMode: 'through', depth: null },
       carrier: { width: 8.5, groove: 5.5, pocket: null, pocketShape: 'slot', outerD: null, innerD: null, bossD: null, bossT: 4, material: 'S45C' } });
     Object.assign(D, {
-      name: 'HDS 82pi · 1단 유성 (KISSsoft 보고서 R2 기준)',
+      name: 'ref-case-1-spur · 1단 유성',
       config: { stages: 1, sharedRing: false, floatingSun: false },
       stages: [st, JSON.parse(JSON.stringify(st))],
       materials: Array.from({ length: 6 }, () => ({ family: 'Eh', surfaceHRC: 61, coreHRC: 28, depth: 0.3 })),

@@ -35,7 +35,7 @@ function check(name, D) {
   });
 }
 (async () => {
-  check('HDS 82pi', E.defaultDesign());
+  check('ref-case-1-spur', E.defaultDesign());
   check('RH065', E.templateDesign());
   for (const [B, i, o] of [['THK RU42', 25, {}], ['THK RU42', 25, { O1: 'Y', O2: 'Y' }], ['THK RU66', 9, { O2: 'Y', O1: 'Y' }], ['THK RU42', 5, {}]]) {
     const r = await BF.run(Q.parseBF({ I7: i, B1: B, I3: 3000, ...o }), env); assert.strictEqual(r.status, 'ok', r.error);

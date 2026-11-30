@@ -5,8 +5,8 @@
   "file": "standard-d100-l100-i25.json"
  },
  {
-  "id": "hds-82pi",
-  "name": "HDS 82pi 1단 스퍼 (KISSsoft 보고서 R2)",
+  "id": "ref-case-1-spur",
+  "name": "ref-case-1-spur · 1단 스퍼",
   "builtin": "defaultDesign"
  },
  {
