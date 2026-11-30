@@ -1153,6 +1153,35 @@
     };
   }
 
+  // ------------------------------------------------------------ sun support bearing load path (사용자 지적 5, 2026-11-30)
+  // 썬 동심 베어링 반력: ① 반경 = 하중분배 불균형 (Kγ−1)·Fn·n/(n−1) (한 유성이 Kγ배를 받고 나머지가 고르게 덜 받는 최악 배치, 근사)
+  // ② 축 = 헬리컬 치합 축력 합 n·Ft·tanβ (모든 유성이 같은 방향). 깊은홈 볼 X·Y는 카탈로그 일반표(ISO 281 형식), 수명 = (C/P)³, 속도 = 썬 절대 회전수(보수).
+  const DGBB_XY = [[0.014, 0.19, 2.30], [0.028, 0.22, 1.99], [0.056, 0.26, 1.71], [0.084, 0.28, 1.55], [0.11, 0.30, 1.45], [0.17, 0.34, 1.31], [0.28, 0.38, 1.15], [0.42, 0.42, 1.04], [0.56, 0.44, 1.00]];
+  function dgbbP(Fr, Fa, C0) {
+    if (!(Fa > 0)) return { P: Fr, e: null, Y: 0 };
+    const q = Fa / C0, row = DGBB_XY.find(r => q <= r[0]) || DGBB_XY[DGBB_XY.length - 1];
+    const e = row[1], Y = row[2];
+    return { P: Fa / Math.max(Fr, 1e-9) <= e ? Fr : 0.56 * Fr + Y * Fa, e, Y };
+  }
+  function sunSupportLoads(ctx, D, rated, peak) {
+    return ctx.stages.map(stg => {
+      const i = stg.i, n = stg.st.n, so = rated.stages[i], sp = peak.stages[i];
+      const aw = stg.geo.meshes[0].at ?? stg.geo.at, beta = (+stg.st.beta || 0) * Math.PI / 180;
+      const loads = s => { const Fn = s.Ft / Math.cos(aw); return { Fr: Math.max(0, s.Kg - 1) * Fn * n / Math.max(1, n - 1), Fa: n * s.Ft * Math.tan(beta) }; };
+      const r = loads(so), p = loads(sp), cat = (() => { const m = String(D.stages[i]?.sunBearing?.model ?? D.stages[i]?.sunBearing ?? '').trim(); return m ? SUN_BEARINGS.find(b => b.model === m) : null; })();
+      const rpm = Math.abs(so.nIn || D.req.rpm || 0);
+      const judge = b => {
+        const Pd = dgbbP(r.Fr, r.Fa, b.C0).P, L10h = Pd > 0 && rpm > 0 ? (b.C / Pd) ** 3 * 1e6 / (60 * rpm) : Infinity;
+        const P0 = Math.max(p.Fr, 0.6 * p.Fr + 0.5 * p.Fa), s0 = P0 > 0 ? b.C0 / P0 : Infinity;
+        return { model: b.model, L10h, s0, P: Pd, P0, ok: L10h >= D.req.lifeH && s0 >= (D.req.s0 || 1) };
+      };
+      // 조건을 만족하는 가장 작은(외경·폭) 형번 — 형상 끼움은 사용자가 확인 (근사)
+      const fit = SUN_BEARINGS.map(judge).filter(x => x.ok).sort((a, b) => { const A = SUN_BEARINGS.find(q => q.model === a.model), B = SUN_BEARINGS.find(q => q.model === b.model); return A.D * A.B - B.D * B.B; })[0] || null;
+      return { stage: i + 1, rated: r, peak: p, rpm, selected: cat ? judge(cat) : null, suggest: fit,
+        src: '근사 · 반경 = (Kγ−1)·Fn·n/(n−1), 축 = n·Ft·tanβ, X·Y 카탈로그 일반표, L10 = (C/P)³, 썬 절대 회전수' };
+    });
+  }
+
   // ------------------------------------------------------------ output main bearing (cross-roller style equivalent load)
   // Output-bearing external loads: the catalogue formulas use magnitudes, so each entry is a size ≥ 0 in its unit.
   // Blank = not entered (not "no load"): the result is "계산 불가" until 0 (no load) or a value is entered.
@@ -1685,6 +1714,7 @@
     out.backlash = backlash(ctx, D);
     out.tooth = toothData(ctx);
     out.stiffness = stiffness(ctx, D);
+    try { out.sunSupport = sunSupportLoads(ctx, D, out.rated, out.peak); } catch (e) { out.sunSupport = []; }
     // case depth screen at peak torque
     out.caseDepth = out.peak.rows.map(r => ({ id: r.id, stage: r.stage, partName: r.partName, mesh: r.mesh, zMax: r.zMax, depth: ctx.stages[r.stage - 1].mats[r.part].depth, ratio: r.caseDepthRatio }));
     out.caseProfile = caseProfile(D, ctx, out.peak.rows);
@@ -1973,7 +2003,7 @@
     const ideal = run('ideal'), iso = run('iso');
     return ideal && iso ? { ideal: ideal.cap, iso: iso.cap, ratio: iso.cap / ideal.cap, wm: iso.wm, lowLoad: iso.wm < 100, kg: D.loads?.kgMode === 'fixed' ? D.loads.kgFixed : D.loads?.kgMode } : null;
   }
-  const api = { slidingOf, HARDNESS_PROFILES, applyHardnessProfile, caseProfile, gearGradeComparison, basisBand, shiftMap, shiftCandidates, shiftScore, lubrication, rollerModel, carrierModel, sunSupportK, SUN_BEARINGS, sunBearingClearance, viscosityAt, CASES, applyCase, outputBearing, carrierPin, sensitivity, analyze, prepare, evaluate, capacity, monteCarlo, geometry, ringTeeth, ringShiftOffset, matchRingShift, sharedStage, sharedRingOf, syncSharedRing, planetShiftFor, centresFor, tolerances, material, FAMILY, hrc2hv, hv2hrc, curve, ZN, YN, defaultDesign, templateDesign, cyclesFor, spectrumDamage, bearingLife, staticCheck, dutyMode, dutyLevels, dutyTorque, setDutyUnit, syncDutyTorque, migrateDuty, validateExt, NAMES };
+  const api = { sunSupportLoads, dgbbP, slidingOf, HARDNESS_PROFILES, applyHardnessProfile, caseProfile, gearGradeComparison, basisBand, shiftMap, shiftCandidates, shiftScore, lubrication, rollerModel, carrierModel, sunSupportK, SUN_BEARINGS, sunBearingClearance, viscosityAt, CASES, applyCase, outputBearing, carrierPin, sensitivity, analyze, prepare, evaluate, capacity, monteCarlo, geometry, ringTeeth, ringShiftOffset, matchRingShift, sharedStage, sharedRingOf, syncSharedRing, planetShiftFor, centresFor, tolerances, material, FAMILY, hrc2hv, hv2hrc, curve, ZN, YN, defaultDesign, templateDesign, cyclesFor, spectrumDamage, bearingLife, staticCheck, dutyMode, dutyLevels, dutyTorque, setDutyUnit, syncDutyTorque, migrateDuty, validateExt, NAMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.PGD = api;
   api.backdrive = backdrive;

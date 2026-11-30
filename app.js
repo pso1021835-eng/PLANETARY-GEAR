@@ -165,6 +165,15 @@ function motorEstHTML(est, o) {
     ${o.Jm ? `<tr><td>기록 기준 모터축 토크 RMS / 최대 (가속 토크 포함)</td><td><b>${fmt(mf.rms, 3)} / ${fmt(mf.peak, 3)} N·m</b> · 최대 ${fmt(mf.rpmMax, 0)} rpm</td></tr>` : '<tr><td colspan="2" class="note">모터 회전자 관성을 넣으면 이 기록의 모터축 RMS·최대 토크(가속 토크 포함)를 계산합니다.</td></tr>'}</table>
     <p class="note">τ = J·α + 중력(sin·cos) + 상수 + 쿨롱 마찰 최소제곱 근사입니다. 다른 관절이 함께 움직이면 결합 관성이 오차로 남습니다. 단일 관절 운동 기록에서 가장 정확합니다.</p>`;
 }
+// 자동 제원·추천의 숨은 제약 (사용자 지적 11) — 가정 대장 아래 접힌 표 하나. 새 창 없음.
+function constraintsHTML() {
+  const C = window.PGDConstraints; if (!C) return '';
+  const K = { user: '사용자 결정', std: '규격·카탈로그', assume: '구현 가정값' }, n = k => C.rows.filter(r => r[6] === k).length;
+  return `<details class="card" data-constraints><summary>자동 제원·추천의 숨은 제약 ${C.rows.length}개 — 사용자 결정 ${n('user')} · 규격 ${n('std')} · <b>구현 가정값 ${n('assume')}</b> (감사 ${C.asOf})</summary>
+    <p class="note">추천이 후보를 거르고 순위를 매길 때 쓰는 조건 전체입니다. '구현 가정값'은 근거 결정이 없는 값으로, 검토 대상입니다. 화면 표시 열은 감사 당시 기준입니다.</p>
+    <div class="scroll" style="max-height:420px"><table><tr><th>#</th><th class="l">조건</th><th class="l">값</th><th class="l">근거</th><th class="l">화면 표시</th></tr>
+    ${C.rows.map(r => `<tr${r[6] === 'assume' ? ' class="warnrow"' : ''}><td>${r[0]}</td><td class="l">${esc(r[1])}</td><td class="l note">${esc(r[2])}${r[7] ? `<br><b>→ ${esc(r[7])}</b>` : ''}</td><td class="l">${K[r[6]]}<br><span class="note">${esc(r[4])}</span></td><td class="l note">${esc(r[5])}</td></tr>`).join('')}</table></div></details>`;
+}
 function procEval() { return window.PGDProc ? PGDProc.evaluate(R, D, procExtra()) : []; }
 // 간소 입력 모드: 30분 초안에 쓰지 않는 11 검증 · 12 출력물 · D 가공성 단계는 목록에서 숨긴다 ('입력 전체'에서 다시 보임)
 const HIDE_MIN = ['11', '12', 'D'];
@@ -1331,7 +1340,7 @@ const W = {
   register() {
     if (!R?.register) return '';
     return `<div class="card scroll"><table><tr><th class="l">구분</th><th class="l">항목</th><th class="l">값</th><th class="l">근거</th><th class="l">설명</th></tr>
-      ${R.register.map(r => `<tr><td class="l">${r.group}</td><td class="l">${esc(r.item)}</td><td class="l">${esc(String(r.value))}</td><td class="l">${tag(r.src)}</td><td class="l note">${esc(r.basis)}</td></tr>`).join('')}</table></div>`;
+      ${R.register.map(r => `<tr><td class="l">${r.group}</td><td class="l">${esc(r.item)}</td><td class="l">${esc(String(r.value))}</td><td class="l">${tag(r.src)}</td><td class="l note">${esc(r.basis)}</td></tr>`).join('')}</table></div>` + constraintsHTML();
   },
   housingDims() {
     let L = null; try { L = PGD3D.layout(R, D); } catch (e) { }
