@@ -80,7 +80,7 @@
     const hv = direct ? m.surfaceHV : hrc >= HP[0][1] && hrc <= HP.at(-1)[1] ? hrc2hv(hrc) : NaN;
     const core = pos(m.coreHV) ? m.coreHV : hrc2hv(m.coreHRC);
     Object.assign(out, { E: f.E, nu: f.nu, rho: f.rho, slip: f.slip, hv, core, depth: m.depth });
-    const hardness = out.hardness = { range: [...r], inputHV: hv, usedHV: null, status: 'in-range' };
+    const hardness = out.hardness = { range: [...r], inputHV: hv, usedHV: null, status: 'in-range', source: m.hardnessSource };
     if (!pos(hv)) {
       hardness.status = 'unavailable';
       out.error = '표면 경도 판정 불가 · 유효한 HV 또는 20.3~68 HRC 입력 필요';
@@ -1719,6 +1719,8 @@
     ctx.stages.forEach(s => s.mats.forEach((m, k) => {
       if (m.hardness?.status === 'boundary-assumption') {
         add('강도', `${s.i + 1}단 ${NAMES[k]} 경도 범위 밖`, `${m.hv.toFixed(1)} → ${m.hvUsed} HV`, '가정', '사용자가 ISO 표 끝점으로 추정 계산하도록 선택');
+      } else if (m.family === 'NV' && m.hv === 650 && m.hardness.source === 'sizing-template') {
+        add('강도', `${s.i + 1}단 ${NAMES[k]} 표면 경도`, '650 HV', '가정', '질화강 계산용 템플릿 입력 · 도면 경도 또는 실측치 확인 필요');
       }
     }));
     add('요소', '유성 핀 허용 전단', o.carrierPin.map(s => `${s.stage}단 ${fmtN(s.allowShear)} MPa (${s.shearIsInput ? '직접 입력' : '가정값'})`).join(' / '),
@@ -1785,7 +1787,7 @@
   function templateDesign() {
     // SCM440 ion-nitrided: surface HRC 58–62, core HRC 25–28, effective case 0.1 mm (gears 3, 5, 7, 8 and housing ring 2)
     // Use 650 HV as an in-range calculation input for newly created sizing templates. Saved specimens keep their measured hardness.
-    const mat = () => ({ family: 'NV', surfaceHRC: hv2hrc(650), coreHRC: 26.5, depth: 0.10 });
+    const mat = () => ({ family: 'NV', surfaceHRC: hv2hrc(650), coreHRC: 26.5, depth: 0.10, hardnessSource: 'sizing-template' });
     const stage = (b, extra) => Object.assign({ s: 46, p: 23, n: 3, m: 0.6, beta: 12, alpha: 20, b, xs: 0, xp: 0, xr: 0, autoRingShift: true,
       grade: 7,                                         // 정밀도 '-' (hob/skiving, nitrided, not ground) → ISO 7 assumed
       mod: { crown: 0, tip: 0, verified: 'none' }, sunBore: null, planetBore: 7, ringOD: null,
