@@ -120,6 +120,30 @@
     return prev;
   }
 
-  const api = { parseRobotCsv, stats, toDuty, applyToDesign };
+  /**
+   * 요구 조건 제안 (시뮬레이션 추정) — 사용자가 확인 후 선택 적용.
+   *   반복 피크 토크 = 기록 최대 |토크| · 정격(연속) 토크 = 기록 RMS 토크(열·연속 등가, 가정) ·
+   *   정격 입력 회전수 = 회전 구간의 시간가중 평균 |각속도| ÷ 6 × 감속비 · 최대 입력 회전수 = 최대 |각속도| ÷ 6 × 감속비
+   *   비상 토크는 기록으로 정하지 않는다(충격 시나리오 의존) — 기록 최대가 현재 비상값을 넘으면 경고만.
+   */
+  function suggest(s, opt) {
+    const o = Object.assign({ stopDegS: 1 }, opt);
+    const st = stats(s), n = s.t.length; let tm = 0, vs = 0;
+    for (let i = 0; i < n; i++) {
+      const dt = i + 1 < n ? s.t[i + 1] - s.t[i] : (n > 1 ? s.t[n - 1] - s.t[n - 2] : 0);
+      if (!(dt > 0) || Math.abs(s.vel[i]) < o.stopDegS) continue;
+      tm += dt; vs += Math.abs(s.vel[i]) * dt;
+    }
+    const r = o.ratio > 0 ? o.ratio : NaN, r6 = x => Number.isFinite(x) ? +x.toPrecision(6) : NaN;
+    return { Tpeak: r6(st.peak), Trated: r6(st.rms), rpm: r6(tm ? vs / tm / 6 * r : 0), rpmMax: r6(st.vmaxDegS / 6 * r), movingFrac: st.duration ? tm / st.duration : 0, source: '시뮬레이션 추정' };
+  }
+
+  /** 제안값을 설계 요구에 적용 (선택 항목만). 반환: 이전 값 */
+  function applySuggest(D, sg, keys = ['Trated', 'Tpeak', 'rpm']) {
+    const prev = {}; for (const k of keys) { prev[k] = D.req[k]; if (Number.isFinite(sg[k]) && sg[k] > 0) D.req[k] = sg[k]; }
+    return prev;
+  }
+
+  const api = { parseRobotCsv, stats, toDuty, applyToDesign, suggest, applySuggest };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PGDDutyImport = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

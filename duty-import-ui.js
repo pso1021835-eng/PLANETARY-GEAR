@@ -28,7 +28,7 @@
          <button class="btn" id="diClose" type="button">닫기</button></p>`;
     document.body.appendChild(dlg);
     const $ = id => dlg.querySelector('#' + id);
-    let parsed = null, result = null, prev = null;
+    let parsed = null, result = null, prev = null, lastSg = null, prevSg = null;
 
     const preview = () => {
       result = null; $('diApply').disabled = true;
@@ -41,6 +41,13 @@
           최대 |토크| <b>${f(st.peak)} N·m</b>${Tr ? ` (정격의 ${f(st.peak / Tr * 100, 0)} %)` : ''} · RMS ${f(st.rms)} · 3제곱 평균 ${f(st.cubic)} N·m · 최대 각속도 ${f(st.vmaxDegS, 1)} °/s</p>
           ${result.ext ? `<p>관절 반력(시뮬레이션 추정) 최대 Fr ${f(result.ext.peak.Fr, 0)} N · Fa ${f(result.ext.peak.Fa, 0)} N · M ${f(result.ext.peak.M, 2)} N·m → 정격 토크 기준 외력 Fr ${f(result.ext.Fr, 0)} N · Fa ${f(result.ext.Fa, 0)} N · M ${f(result.ext.M, 2)} N·m (외력 ∝ 관절 토크 가정). 구간별 외력 %는 세 성분 중 가장 큰 비율.</p>`
             : '<p class="note">이 CSV에는 관절 반력 열이 없습니다 — 외력은 기존 값을 유지합니다 (로봇팔 사이트의 <b>감속기 판정 페이지</b>에서 저장한 CSV에 반력이 들어 있습니다).</p>'}
+          ${(() => { const sg = DI().suggest(s, { ratio: +$('diRatio').value, stopDegS: +$('diStop').value }); lastSg = sg;
+            const row = (k, label, cur, val, unit) => `<tr><td class="l"><label><input type="checkbox" data-sg="${k}"> ${label}</label></td><td>${f(cur, k === 'rpm' ? 0 : 2)}</td><td><b>${f(val, k === 'rpm' ? 0 : 2)}</b> ${unit}</td></tr>`;
+            return `<p><b>요구 조건 제안</b> (시뮬레이션 추정 — 체크한 항목만 적용)</p><table><tr><th class="l">항목</th><th>현재</th><th>기록 기준 제안</th></tr>
+              ${row('Tpeak', '반복 피크 토크 = 기록 최대', D.req.Tpeak, sg.Tpeak, 'N·m')}
+              ${row('Trated', '정격(연속) 토크 = 기록 RMS (가정)', D.req.Trated, sg.Trated, 'N·m')}
+              ${row('rpm', '정격 입력 회전수 = 회전 구간 평균', D.req.rpm, sg.rpm, 'rpm')}</table>
+              <p class="note">기록 최대 입력 회전수 ${f(sg.rpmMax, 0)} rpm · 회전 시간 비율 ${f(sg.movingFrac * 100, 0)} %. 비상 토크는 충격 시나리오에 따라 정하므로 기록으로 제안하지 않습니다.</p>`; })()}
           ${Tr && st.peak > (D.req.Tpeak || Infinity) ? '<p class="warn">기록의 최대 토크가 현재 피크 토크 요구값보다 큽니다 — 1-2/1-3 요구 토크도 확인하세요.</p>' : ''}
           <div class="scroll" style="max-height:220px"><table><tr><th>구간</th><th>토크 N·m</th><th>시간 s</th><th>비중</th><th>회전</th><th>입력 rpm</th></tr>
           ${result.duty.map((r, i) => `<tr><td>${i + 1}</td><td>${f(r.Tnm)}</td><td>${f(r.time, 3)}</td><td>${f(r.time / st.duration * 100, 1)} %</td><td>${r.mode === 'stop' ? '정지' : '회전'}</td><td>${f(r.rpm, 0)}</td></tr>`).join('')}
@@ -64,8 +71,10 @@
       } catch (e) { parsed = null; $('diOut').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
     };
     ['diJoint', 'diRatio', 'diNT', 'diNV', 'diStop'].forEach(id => $(id).onchange = preview);
-    $('diApply').onclick = () => { if (!result) return; prev = DI().applyToDesign(D, result, { setExt: $('diExt').checked }); $('diUndo').disabled = false; changed(); $('diOut').insertAdjacentHTML('afterbegin', '<p class="ok">부하 스펙트럼 표에 적용했습니다.</p>'); };
-    $('diUndo').onclick = () => { if (!prev) return; D.req.duty = prev.duty; D.req.dutyUnits = prev.dutyUnits; D.req.ext = prev.ext; prev = null; $('diUndo').disabled = true; changed(); };
+    $('diApply').onclick = () => { if (!result) return; prev = DI().applyToDesign(D, result, { setExt: $('diExt').checked });
+      const keys = [...dlg.querySelectorAll('[data-sg]:checked')].map(c => c.dataset.sg);
+      prevSg = keys.length && lastSg ? DI().applySuggest(D, lastSg, keys) : null; $('diUndo').disabled = false; changed(); $('diOut').insertAdjacentHTML('afterbegin', '<p class="ok">부하 스펙트럼 표에 적용했습니다.</p>'); };
+    $('diUndo').onclick = () => { if (!prev) return; D.req.duty = prev.duty; D.req.dutyUnits = prev.dutyUnits; D.req.ext = prev.ext; if (prevSg) Object.assign(D.req, prevSg); prev = prevSg = null; $('diUndo').disabled = true; changed(); };
     $('diClose').onclick = () => { dlg.close(); dlg.remove(); };
     dlg.showModal();
   }

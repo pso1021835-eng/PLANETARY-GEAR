@@ -82,4 +82,14 @@ assert.equal(JSON.stringify(prev.duty), before);
   assert.ok(Number.isFinite(RA.outBearing.L10h), '출력 베어링 수명 계산');
 }
 
+// 8. 요구 조건 제안: 피크 = 최대 |T|, 정격 = RMS, 정격 rpm = 회전 구간 평균 |°/s|/6×i
+{
+  const sg = DI.suggest(P.series.joint_a, { ratio: 4.5 });
+  near(sg.Tpeak, 12, 1e-9, '피크 제안'); near(sg.Trated, S.rms, 1e-4, '정격 제안 = RMS');
+  const vmean = (30 * 2 + 120 * 1 + 60 * 0.5) / 3.5;   // 정지 1.5 s 제외
+  near(sg.rpm, vmean / 6 * 4.5, 0.05, '정격 rpm 제안'); near(sg.rpmMax, 120 / 6 * 4.5, 1e-6, '최대 rpm');
+  const dS = E.defaultDesign(); const pv = DI.applySuggest(dS, sg, ['Tpeak']);
+  near(dS.req.Tpeak, 12, 1e-9, '선택 항목만 적용'); assert.equal(pv.Tpeak !== undefined, true); assert.notEqual(dS.req.Trated, sg.Trated);
+}
+
 console.log(`duty import: all passed (구간 ${R.duty.length}, 수명 ${L1.minLife.toFixed(1)} h, 지배 ${L1.gov?.mode || '-'})`);
