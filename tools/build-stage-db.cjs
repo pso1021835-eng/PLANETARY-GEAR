@@ -102,7 +102,8 @@ for (const beta of BETAS) for (const m of MODS) {
         if (!zeroOK) {
           const prof = findProfile(st);
           if (!prof) continue;
-          Object.assign(st, prof); shift = true;
+          Object.assign(st, prof);
+          shift = Math.abs(st.xs) > 1e-6 || Math.abs(st.xp) > 1e-6 || Math.abs(st.xr) > 1e-6;
         }
         const ev = evaluate(st);
         if (!ev || !Number.isFinite(ev.rated)) continue;

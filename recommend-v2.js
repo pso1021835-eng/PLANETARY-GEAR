@@ -33,7 +33,8 @@
     minRingTeeth: 36,                        // 탐색 가정값
     maxRingTeeth: 130,                       // T26c 사용자 확정: 1·2단 링기어 잇수 상한 Zr ≤ 130
     minGearTeeth: 12,                        // 탐색 가정값
-    ringTeethBand: 2,                        // 롤러 피치원 근처 하한 밴드 (AD-2)
+    ringTeethBand: 2,                        // 구 AD-2 롤러 피치원 하한 밴드 (ringPitchBandOnly=true일 때만 강제)
+    ringPitchBandOnly: false,                // PG-IMP-2 ⑤: v3 통일 — 물리 간섭만 차단, 피치원 근접도는 순위
     adjMargin: 2.5,                          // KHK 무전위 P+2 + 0.5m 탐색 가정값
     bMin: 3,                                 // 최소 치폭 mm (AD-2)
     bMinPerMod: 10,                          // T29 사용자 규칙: 각 단 치폭 b ≥ 10·m
@@ -528,6 +529,7 @@
     const allowShift = !!passCfg.allowShift;
     const hollow = spec.hollow > 0 ? spec.hollow : 0;
     const Dcap = Math.min(bearing.D, spec.OD > 0 ? spec.OD : bearing.D);
+    const usePitchBand = spec.ringPitchBandOnly ?? RULE.ringPitchBandOnly;
     const keepPerBin = opt.groupKeep || RULE.groupKeep;
     const modes = spec.modes || { one: true, shared: true, sep: true };
 
@@ -686,7 +688,11 @@
         if (!m2MatchesTier && !m2HasSep) { doneTasks++; continue; }
         const mt2 = m2 / cosB;
         const Rt = dp * cosB / m2;
-        const R2lo = Math.max(RULE.minRingTeeth, Math.round(Rt) - RULE.ringTeethBand);
+        const usePitchBand = spec.ringPitchBandOnly ?? RULE.ringPitchBandOnly;
+        const R2phys = Math.max(RULE.minRingTeeth, Math.ceil((bearing.d + 1.8 + 2 * m2) / mt2));
+        const R2lo = usePitchBand
+          ? Math.max(RULE.minRingTeeth, Math.round(Rt) - RULE.ringTeethBand)
+          : Math.min(Math.max(RULE.minRingTeeth, Math.round(Rt) - RULE.ringTeethBand), R2phys);
         const R2hi = Math.min(RULE.maxRingTeeth, Math.max(R2lo, Math.floor((Dcap - 10.5 * m2) / mt2)));
         const singleBounds = [Math.min(RULE.stageRatio[0], Math.max(2, Math.floor(target))), RULE.stageRatio[1]];
 
@@ -889,18 +895,21 @@
         }
       }
 
+      const pocketR = out ? Math.min(2, Math.max(0.5, Math.floor(b + 0.6) / 2)) : null;
+      const baseSunBrg = base.stages?.[i]?.sunBearing ? clone(base.stages[i].sunBearing) : undefined;
       return Object.assign(clone(tpl), {
         s: c.s, p: c.p, r: c.R, n: c.n, m, beta: sBeta, b, grade,
         xs: +prof.xs.toFixed(4), xp: +prof.xp.toFixed(4), xr: +prof.xr.toFixed(4),
         autoRingShift: false,
         sunBore, planetBore: boreP, ringOD: null,
         tipChamfer: [0, 0, 0],
+        ...(baseSunBrg ? { sunBearing: baseSunBrg } : {}),
         bearing: { name: `풀니들 Ø${nDw} × ${Z} (추정)`, C: Math.round(1600 * bscale), C0: Math.round(1500 * bscale), count: 1 },
         pin: out
           ? { d: pin, type: 'double', material: 'SUJ2', wall: plate, allow: 1200, holeMode: 'through', depth: null }
           : { d: pin, type: 'single', material: 'SUJ2', wall: plate, allow: 1200, holeMode: 'through', depth: null },
         carrier: out
-          ? { width: carrierW, groove: null, pocket: null, pocketShape: 'slot', outerD, innerD: null, bossD, bossT, material: 'S45C' }
+          ? { width: carrierW, groove: null, pocket: null, pocketR, pocketShape: 'slot', outerD, innerD: null, bossD, bossT, material: 'S45C' }
           : { width: carrierW, outerD: null, innerD: null, bossT: 0, bossD: null, axialClearance: 0.3, material: 'S45C' },
       });
     });
@@ -1142,6 +1151,22 @@
     }
     if (!dynamics.stiffOk) {
       addFail('dyn:stiff', '비틀림 강성', D.req.stiffMin, dynamics.stiffnessOut, 'N·m/arcmin', 'min', '요구 강성 제약');
+    }
+    // PG-IMP-2 ⑨: 포켓-이끝 겹침 · 축 결합 미달(2-5/2-6) · 핀 전단(PG-IMP-1 연동)
+    for (const stg of R.ctx.stages) {
+      const pWarn = (stg.carrier?.warnings || []).find(w => w.includes('포켓 모서리 R'));
+      if (pWarn) addFail(`carrier:pocket-tip-${stg.i + 1}`, `${stg.i + 1}단 캐리어 포켓 R–유성 이끝 겹침`, 'pass', 'fail', '', 'status', 'carrier-geometry.js 포켓 R 간섭');
+    }
+    if (CK['2-5'] && CK['2-5'].ok === false) {
+      addFail('joint:2-5', '2단 썬–1단 캐리어 결합 미달', 'pass', 'fail', '', 'status', 'checks.js 2-5');
+    }
+    if (CK['2-6'] && CK['2-6'].ok === false) {
+      addFail('joint:2-6', '1단 썬–모터축 결합 미달', 'pass', 'fail', '', 'status', 'checks.js 2-6');
+    }
+    for (const cp of R.carrierPin || []) {
+      if (Number.isFinite(cp.Sshear) && cp.Sshear < 1 - 1e-9) {
+        addFail(`pin:shear-${cp.stage}`, `${cp.stage}단 유성 핀 전단 안전율`, 1, cp.Sshear, '', 'min', '핀 전단 강도(PG-IMP-1)');
+      }
     }
 
     const fails = [...failMap.values()];
@@ -1852,6 +1877,11 @@
       strictInteger: !relaxRatio,
       ratioTolPct: relaxRatio ? Math.min(1, rawSpec.ratioTolPct > 0 ? +rawSpec.ratioTolPct : 1) : 0,
       allowCarburize: rawSpec.allowCarburize !== false,
+      allowShift: rawSpec.allowShift !== false,
+      ringPitchBandOnly: rawSpec.ringPitchBandOnly ?? RULE.ringPitchBandOnly,
+      ns: Array.isArray(rawSpec.ns) && rawSpec.ns.length ? rawSpec.ns.map(Number) : null,
+      ns2: Array.isArray(rawSpec.ns2) && rawSpec.ns2.length ? rawSpec.ns2.map(Number) : null,
+      minSunPCD: rawSpec.minSunPCD > 0 ? +rawSpec.minSunPCD : 0,
       basis: rawSpec.basis || baseDesign.loads?.basis || 'iso',
       bearing: rawSpec.bearing || null,
       lockBearing: !!rawSpec.lockBearing,
@@ -1879,15 +1909,16 @@
     const checkpoint = createCheckpoint(signal);
 
     // 전위 최후순위(T22b): Phase 0 = 무전위(allowShift:false)로 모듈 1→2→3순위 먼저 탐색 → 부족 시에만 Phase 1 = 전위 허용(allowShift:true)
+    // PG-IMP-2 ④: 전문가 폼에서 allowShift=false 지정 시 전위 단계 생략, ns 지정 시 반영
+    const nsPrim = spec.ns ? spec.ns.filter(n => RULE.planetPrimary.includes(n)) : RULE.planetPrimary;
+    const nsExt = spec.ns ? spec.ns.filter(n => !RULE.planetPrimary.includes(n)) : RULE.planetExtended;
+    const mkPass = (allowShift, keep1, keep2) => [
+      nsPrim.length ? { name: `n3-${allowShift ? 'shift' : 'zero'}`, ns: nsPrim, allowShift, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: keep1 } : null,
+      nsExt.length ? { name: `n4to6-${allowShift ? 'shift' : 'zero'}`, ns: nsExt, allowShift, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: keep2 } : null,
+    ].filter(Boolean);
     const shiftPhases = [
-      [
-        { name: 'n3-zero', ns: RULE.planetPrimary, allowShift: false, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: opt.groupKeep || RULE.groupKeep },
-        { name: 'n4to6-zero', ns: RULE.planetExtended, allowShift: false, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: EX ? EXKEEP : 2 },
-      ],
-      [
-        { name: 'n3-shift', ns: RULE.planetPrimary, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: EX ? EXKEEP : Math.min(2, opt.groupKeep || RULE.groupKeep) },
-        { name: 'n4to6-shift', ns: RULE.planetExtended, allowShift: true, strictInteger: spec.strictInteger, ratioTolPct: spec.ratioTolPct, keep: EX ? EXKEEP : 1 },
-      ],
+      mkPass(false, opt.groupKeep || RULE.groupKeep, EX ? EXKEEP : 2),
+      ...(spec.allowShift ? [mkPass(true, EX ? EXKEEP : Math.min(2, opt.groupKeep || RULE.groupKeep), EX ? EXKEEP : 1)] : []),
     ];
 
     const allEvaluated = [], deferred = [];
@@ -2026,7 +2057,7 @@
 
     // Keep enough rated near-misses to explain a shortfall without rating every identical seat failure.
     for (const entry of deferred.sort((a, b) => (a.bearingRank - b.bearingRank) || compareShortlist(a.cand, b.cand))) {
-      if (dedupeByGearCombo(allEvaluated).length >= spec.topN) break;
+      if (pickRepresentativeTop(allEvaluated, spec.topN).length >= spec.topN) break;
       await checkpoint();
       const row = evaluateDesign(entry.D, spec, entry.cand, entry.bs, { strictInteger: spec.strictInteger, fastStageCap: true }, evalEnv);
       if (row.ok && !verifyInvariants(row, spec, spec.strictInteger, evalEnv).length) {

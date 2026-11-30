@@ -11,7 +11,8 @@
   const RULE = {
     mods: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0], beta: 12, n: 3, ratioTolPct: 1, grade: 6,
     s0: 1.0,             // 베어링 허용 모멘트를 정할 정적 안전율
-    ringTeethBand: 2,    // 2단 링 잇수: 롤러 피치원 근처(−2잇)부터 링 외경이 베어링 외경 D에 닿을 때까지
+    ringTeethBand: 2,    // 구 AD-2 롤러 피치원 하한 밴드 (ringPitchBandOnly=true일 때만 강제)
+    ringPitchBandOnly: false, // PG-IMP-2 ⑤: v3 통일 — 물리 간섭(보스<링 내경·외경≤D)만 차단, 롤러 피치원 근접도는 순위로
     stageRatio: [3, 10], // 단 감속비 범위
     bMin: 3, bPerD1: 1.0, // 치폭 하한 3 mm, 상한 = 작은 기어 피치원 × 1.0 (ISO 권장 b/d1 ≤ 1)
     gap0: 3,             // 1·2단 캐리어 간격 빈칸 기본 (mm)
@@ -72,9 +73,13 @@
     const lcache = new Map(), list = (m, R) => { const k = m + '/' + R; if (!lcache.has(k)) lcache.set(k, stageList(REC, m, R, shift)); return lcache.get(k); };
     const one = i <= RULE.stageRatio[1] + 1e-9;
     let nRing = 0;
+    const usePitchBand = spec.ringPitchBandOnly ?? RULE.ringPitchBandOnly;
+    const minBore = spec.bearing?.d || 0;
     for (const m2 of RULE.mods) {
       const Rt = dp * cosB / m2, Rhi = Math.max(Math.round(Rt) + RULE.ringTeethBand, Math.floor((spec.Dout - 10.5 * m2) / mtOf(m2)));
-      for (let R2 = Math.round(Rt) - RULE.ringTeethBand; R2 <= Rhi; R2++) {
+      const RloPhys = minBore > 0 ? Math.max(36, Math.ceil((minBore + 1.8 + 2 * m2) / mtOf(m2))) : 36;
+      const Rlo = usePitchBand ? Math.max(36, Math.round(Rt) - RULE.ringTeethBand) : Math.min(Math.max(36, Math.round(Rt) - RULE.ringTeethBand), RloPhys);
+      for (let R2 = Rlo; R2 <= Rhi; R2++) {
         if (R2 < 36) continue; nRing++;
         const od2 = ringODest(m2, R2), dev = mtOf(m2) * R2 - dp;
         for (const o2 of list(m2, R2)) {
