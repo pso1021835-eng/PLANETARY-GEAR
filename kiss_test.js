@@ -1,4 +1,4 @@
-// Regression against two KISSsoft 2026-SP2 reports (HDS_82pi_1stage_common_R2 spur · planetary set helical, ISO 6336:2019).
+// Regression against two reference KISSsoft reports (ref-case-1-spur · ref-case-2-helical, ISO 6336:2019).
 // Same inputs as the report; the 'iso' basis must reproduce the report within the tolerances below.
 const E = require('./engine.js');
 const D = E.defaultDesign();
@@ -37,7 +37,7 @@ add('SF sun', sun.SF, 1.26, .03); add('SF planet S', pS.SF, 0.74, .03); add('SF 
 add('life planet root h', o.spectrum.list.find(p => p.id === '0-1-1').lifeH, 0.02178, .1);
 add('efficiency', o.eff.total * 100, 97.457, .005);
 
-// ---- case 2: KISSsoft report "Planetary gear set helical" (z 42/42/126, m 0.6, β 12°, ring tip chamfer hK 0.1 mm)
+// ---- ref-case-2-helical (z 42/42/126, m 0.6, β 12°, ring tip chamfer hK 0.1 mm)
 {
   const H = E.defaultDesign();
   H.config = { stages: 1, sharedRing: false, floatingSun: false };

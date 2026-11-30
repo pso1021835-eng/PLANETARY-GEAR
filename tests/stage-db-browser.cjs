@@ -136,8 +136,30 @@ function serve() {
     await page.waitForSelector('#stageDbDlg[open]');
     assert.equal(await page.evaluate(() => document.getElementById('stageDbDlg').open), true, '파일 메뉴로 기어 DB 열기 확인');
 
+    // 7) 개별 기어 보기: 단 조합을 기어로 분해 → 기어 하나를 골라 그 기어를 쓰는 조합만 보기 → 해제
+    await page.click('#sdbViewGear');
+    await page.waitForFunction(() => window.PGDStageDBView.state().view === 'gear');
+    const gv = await page.evaluate(() => ({
+      st: window.PGDStageDBView.state(),
+      heads: [...document.querySelectorAll('#sdbThead th')].map(el => el.textContent.trim()),
+      first: +document.querySelector('#sdbTbody td[data-k="nStage"]').dataset.v,
+      kinds: [...document.querySelectorAll('#sdbTbody td[data-k="kind"]')].map(td => td.textContent),
+      csvHead: window.PGDStageDBView.toCSV().split(String.fromCharCode(13, 10))[0],
+    }));
+    assert.ok(gv.st.total > 1000 && gv.st.gearStats.mismatch === 0, `개별 기어 수: ${gv.st.total}`);
+    assert.ok(gv.heads.some(h => h.includes('이끝원 지름')) && gv.heads.some(h => h.includes('쓰는 단 조합')), '기어표 열 이름');
+    assert.ok(gv.first > 1 && gv.kinds.every(k => /외치|내치/.test(k)), '기본 정렬 = 많이 쓰이는 기어부터');
+    assert.ok(gv.csvHead.includes('전위계수') && gv.csvHead.includes('이끝 두께'), `기어표 CSV 헤더: ${gv.csvHead}`);
+    await page.click('#sdbTbody [data-sdb-pick]');
+    await page.waitForFunction(() => window.PGDStageDBView.state().view === 'stage');
+    const picked = await page.evaluate(() => ({ st: window.PGDStageDBView.state(), chip: document.querySelector('[data-sdb-chip="gearPick"]')?.textContent || '' }));
+    assert.equal(picked.st.filtered, gv.first, '선택 기어를 쓰는 단 조합 수 = 기어표의 사용 횟수');
+    assert.match(picked.chip, /선택 기어/);
+    await page.click('[data-sdb-unpick]');
+    assert.equal((await page.evaluate(() => window.PGDStageDBView.state())).filtered, init.st.total, '기어 선택 해제 후 전체 복원');
+
     assert.equal(errors.length, 0, `브라우저 에러 없음: ${errors.join('; ')}`);
-    console.log(`stage-db-browser: PASS (total=${init.st.total}, n3=${afterN3.st.filtered}, n3+OD50-70=${afterOD.st.filtered}, sort/page/CSV/menu OK, errors=0)`);
+    console.log(`stage-db-browser: PASS (gears=${gv.st.total}, total=${init.st.total}, n3=${afterN3.st.filtered}, n3+OD50-70=${afterOD.st.filtered}, sort/page/CSV/menu OK, errors=0)`);
   } finally {
     await browser.close();
     server.close();

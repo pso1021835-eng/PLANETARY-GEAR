@@ -375,8 +375,9 @@
     rows: [['D', 'num', 'stages.{i}.pin.d', '{s}단 핀 지름 mm', { st: 1 }], ['D', 'sel', 'stages.{i}.pin.holeMode', '{s}단 조립홀', { st: 1, o: [['through', '관통'], ['blind', '깊이 지정']] }],
       ['D', 'num', 'stages.{i}.pin.depth', '{s}단 원통 깊이 mm', { st: 1, if: (D, i) => D.stages[i].pin.holeMode === 'blind' }],
       ['D', 'sel', 'stages.{i}.pin.material', '{s}단 핀 소재', { st: 1, o: [['SUJ2', 'SUJ2'], ['SCM440', 'SCM440'], ['S45C', 'S45C']] }],
-      ['A', 'num', 'stages.{i}.pin.allow', '{s}단 핀 허용 굽힘 MPa', { st: 1 }], ['A', 'num', 'carrier.allowP', '캐리어 구멍 허용 면압 MPa'],
-      ['C', '굽힘 / 면압 안전율 (듀티 전체 최저)', c => (c.R?.carrierPin || []).map((x, i) => `${i + 1}단 굽힘 ${f(x.Sbend, 2)} (${x.modes.bend.kind} ${f(x.modes.bend.T, 1)} N·m) / 면압 ${f(x.Spress, 2)} (${x.modes.press.kind} ${f(x.modes.press.T, 1)} N·m)`).join(' · ') || '—', 'σ = M/Z, p = F/(d·L)']],
+      ['A', 'num', 'stages.{i}.pin.allow', '{s}단 핀 허용 굽힘 MPa', { st: 1 }], ['A', 'num', 'stages.{i}.pin.allowShear', '{s}단 핀 허용 전단 MPa (빈칸: 굽힘/√3 가정)', { st: 1 }],
+      ['A', 'num', 'carrier.allowP', '캐리어 구멍 허용 면압 MPa'],
+      ['C', '굽힘 / 전단 / 면압 안전율 (듀티 전체 최저)', c => (c.R?.carrierPin || []).map((x, i) => `${i + 1}단 굽힘 ${f(x.Sbend, 2)} / 전단 ${f(x.Sshear, 2)} (${x.modes.shear.kind || '—'}) / 면압 ${f(x.Spress, 2)}`).join(' · ') || '—', 'σ = M/Z, τ = 4V/(3A), p = F/(d·L)']],
     up: ['1-2', '3-9'], k: '안전율 ≥ 1 (회전·정지 유지·지정 피크·비상 중 최저)', ok: c => c.R?.verdict?.find(v => (v.id || v.k) === '유성 핀·캐리어 정적 (듀티 전체)')?.ok ?? null };
   I['6-5'] = { what: '핀의 굽힘 응력·처짐·치폭 방향 기울기를 확인한다.',
     how: '핀을 지지 스팬(양단) 또는 외팔 길이(편단)의 보로 보고, 유성 1개 반경 하중으로 처짐 δ와 치폭 끝 기울기를 구한다.',
@@ -387,7 +388,10 @@
   I['6-6'] = { what: '캐리어 비틀림 강성과 그로 인한 핀 기울기를 확인한다.',
     how: '두 판 사이 비틀림 와인드업을 기둥 보 모델로 구해 핀 원주 기울기(fsh)와 감속기 비틀림 강성(10-3)에 넣는다. 판 자체 굽힘은 제외.',
     why: '캐리어가 비틀리면 핀이 기울어 KHβ가 커지고 출력 강성이 떨어진다. FEA(11-2)로 검증할 대상이다.',
-    rows: [['P', '캐리어 비틀림 강성', c => (c.R?.stiffness?.stages || []).map(s => `${s.stage}단 ${Number.isFinite(s.Kcar) ? f(s.Kcar / 1000, 0) + ' N·m/mrad' : '강체'}`).join(' · ') || '—', '기둥 보 모델 (판 강체 가정)'],
+    rows: [['A', 'chk', 'loads.experimentalSupport', '추가 지지 변형 사용 (전문가 추정 · 기본 꺼짐)'],
+      ['A', 'num', 'stages.{i}.bearing.needleTiltStiffness', '{s}단 니들 틸트 강성 N·mm/rad', { st: 1, if: D => D.loads.experimentalSupport }],
+      ['A', 'num', 'stages.{i}.carrier.seatTiltCompliance', '{s}단 캐리어 핀 좌 기울기 컴플라이언스 rad/N', { st: 1, if: D => D.loads.experimentalSupport }],
+      ['P', '캐리어 비틀림 강성', c => (c.R?.stiffness?.stages || []).map(s => `${s.stage}단 ${Number.isFinite(s.Kcar) ? f(s.Kcar / 1000, 0) + ' N·m/mrad' : '강체'}`).join(' · ') || '—', '기둥 보 모델 (판 강체 가정)'],
       ['P', 'fsh 캐리어 기여', c => rows(c).length ? `${f(mx(c, 'fshCar'), 2)} µm` : '—', '와인드업 × 치폭']],
     w: ['carStiff'], up: ['6-3', '3-8'], k: '판정은 11-2(FEA 비교)에서' };
   I['6-7'] = { what: 'C1–S2 결합부가 피크 토크를 여유 있게 견디는지 본다.',
@@ -508,7 +512,7 @@
     how: '3D 형상 부피 × 밀도(강 7.85, AL 2.7 g/cm³) 합계. 형상 근사이므로 측정과 비교한다.',
     why: '로봇 관절 중량·관성은 상위 관절 토크를 바꾼다.',
     rows: [['C', '중량', c => c.X?.mass ? `${f(c.X.mass, 0)} g` : '—', 'Σ 부피 × 밀도'], ['M', 'num', 'verify.massMeas', '측정 중량 g (시제품)'], ['D', 'num', 'req.massMax', '중량 목표 g']],
-    w: ['bom'], k: '중량 ≤ 목표 (입력 시)', ok: c => c.D.req.massMax && c.X?.mass ? c.X.mass <= c.D.req.massMax : null };
+    w: ['bom', 'motor'], k: '중량 ≤ 목표 (입력 시)', ok: c => c.D.req.massMax && c.X?.mass ? c.X.mass <= c.D.req.massMax : null };
 
   // ============================================================== 11 검증
   I['11-1'] = { what: '공차 시편 시뮬레이션: 가공·조립·정렬 오차를 무작위로 넣은 시편 N개로 강도 분포를 구한다.',

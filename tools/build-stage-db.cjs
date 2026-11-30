@@ -14,6 +14,7 @@ globalThis.PGDCarrier = require(path.join(root, 'carrier-geometry.js'));
 require(path.join(root, 'viewer3d.js'));
 require(path.join(root, 'checks.js'));
 const V2 = require(path.join(root, 'recommend-v2.js'));
+const SR = require(path.join(root, 'shift-rule.js'));   // 전위 선정 규칙(설명 가능) — 2026-11-30
 const BRG = globalThis.PGDBearings.crossRoller.find(b => /RA6008/.test(b.model || b.name || '')) || globalThis.PGDBearings.crossRoller[0];
 const RAD = Math.PI / 180;
 
@@ -22,7 +23,7 @@ const BETAS = [0, 12];
 const NS = [3, 4, 5];
 const I_MIN = 3, I_MAX = 10;                           // 단 감속비 범위 (사용자 2026-11-29: 0.5단위 제한 해제 — 두 단의 곱만 요청값과 정확히 일치하면 됨)
 const ZMIN = 12, ZR_MAX = 130, ADJ = 2.5, SHIFT_LIMIT = 0.5;
-const BASIS = { grade: 6, KA: 1.25, lifeH: 20000, rpm: 2000, bRule: '10m', kgMode: 'agma', version: 'd010-2', stageRatio: 'free 3~10' };
+const BASIS = { grade: 6, KA: 1.25, lifeH: 20000, rpm: 2000, bRule: '10m', kgMode: 'agma', version: 'd010-3', stageRatio: 'free 3~10', shiftRule: SR.RULE.version };
 
 const args = process.argv.slice(2);
 const out = path.resolve(args.find(a => !a.startsWith('--')) || path.join(root, 'stage-db.js'));
@@ -42,17 +43,12 @@ function baseDesign() {
 const BASE = baseDesign();
 
 const geomFails = geo => [...geo.errors, ...geo.checks.filter(c => !c.ok && !c.k.includes('ε')).map(c => c.k)];
-const ringGrid = [0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.4, -0.4, 0.5, -0.5];
-const sumGrid = [0, ...Array.from({ length: 20 }, (_, i) => [(i + 1) / 20, -(i + 1) / 20]).flat()];
-
+// 전위 선정: shift-rule.js (유성·링 표준 전위 → 최대 미끄럼률 최소 → 전위량 최소). 이전 방식은 격자의 첫 통과값이었다.
+// 1순위 전위가 캐리어·핀 배치 등으로 평가되지 않으면 규칙 순서대로 다음 후보를 쓴다(최대 60개).
 function findProfile(st) {
-  for (const xr of ringGrid) for (const sum of sumGrid) {
-    const xp = xr - E.ringShiftOffset(st, sum), xs = sum - xp;
-    if (!Number.isFinite(xp) || Math.max(Math.abs(xs), Math.abs(xp)) > SHIFT_LIMIT + 1e-10) continue;
-    const geo = E.geometry({ ...st, xs, xp, xr });
-    if (!geomFails(geo).length) return { xs, xp, xr };
-  }
-  return null;
+  let ev = null;
+  const r = SR.select(E, st, { accept: c => { const e = evaluate({ ...st, xs: c.xs, xp: c.xp, xr: c.xr }); if (e && Number.isFinite(e.rated)) { ev = e; return true; } return false; } });
+  return r ? { xs: r.xs, xp: r.xp, xr: r.xr, ev } : null;
 }
 
 function evaluate(st) {
@@ -96,16 +92,17 @@ for (const beta of BETAS) for (const m of MODS) {
         if (P < ZMIN) continue;
         if (P === nominal - 1 && nominalZeroOK) continue;   // 무전위 성립 시 전위 대안 불필요 (사용자: 배치 불가일 때만 전위)
         const st = { s: S, p: P, r: Rr, n, m, beta, alpha: 20, b: +(10 * m).toFixed(3), xs: 0, xp: 0, xr: 0 };
-        let shift = false;
+        let shift = false, preEv = null;
         const zeroOK = S + 2 * P === Rr && (S + P) * Math.sin(Math.PI / n) > P + ADJ && !geomFails(E.geometry(st)).length;
-        if (zeroOK && P === nominal) nominalZeroOK = true;
         if (!zeroOK) {
           const prof = findProfile(st);
           if (!prof) continue;
-          Object.assign(st, prof); shift = true;
+          Object.assign(st, { xs: prof.xs, xp: prof.xp, xr: prof.xr }); preEv = prof.ev;
+          shift = Math.abs(st.xs) > 1e-6 || Math.abs(st.xp) > 1e-6 || Math.abs(st.xr) > 1e-6;
         }
-        const ev = evaluate(st);
+        const ev = preEv || evaluate(st);
         if (!ev || !Number.isFinite(ev.rated)) continue;
+        if (zeroOK && P === nominal) nominalZeroOK = true;   // 무전위안이 평가까지 통과했을 때만 전위 대안을 생략 (감사 E 지적)
         rows.push([+i.toFixed(4), m, beta, n, S, P, Rr, shift ? 1 : 0, +st.xs.toFixed(6), +st.xp.toFixed(6), +st.xr.toFixed(6),   // R-D010B 차단1: 중심거리 보존
           st.b, +ev.OD.toFixed(2), +ev.rated.toFixed(3), +ev.fatigue.toFixed(3), +ev.stat.toFixed(3)]);
         if (rows.length >= LIMIT) break outer;
