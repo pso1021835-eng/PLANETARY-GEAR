@@ -65,6 +65,8 @@ jobs:
         run: node bearing_pin_verify_test.js
       - name: 역구동 하중 경로 및 효율
         run: node backdrive_test.js
+      - name: 로봇팔 CSV → 부하 스펙트럼 변환·수명 연결
+        run: node duty_import_test.js
       - name: 문법 검사
         run: for f in *.js; do node --check "$f" || exit 1; done
 
@@ -80,3 +82,4 @@ jobs:
           node tests/ui-a11y-browser.cjs
           node tests/report-browser.cjs
           node tests/simple-flow-browser.cjs
+          node tests/duty-import-browser.cjs

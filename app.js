@@ -1067,7 +1067,7 @@ const W = {
         <td><select data-p="req.duty.${i}.mode" data-t="str">${[['rated', '정격 rpm 사용'], ['set', '지정 rpm으로 회전'], ['stop', '0 rpm 정지 (유지 토크)']].map(([k, t]) => `<option value="${k}" ${k === m ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
         <td>${m === 'set' ? `<input type="number" data-p="req.duty.${i}.rpm" data-t="num" value="${l.rpm ?? ''}" style="width:90px">` : `<span class="note">${m === 'stop' ? '0' : `${D.req.rpm} (정격)`}</span>`}</td>
         <td><input type="number" data-p="req.duty.${i}.ext" data-t="num" value="${l.ext ?? ''}" placeholder="${fmt(Math.abs(T / D.req.Trated * 100), 1)}" style="width:80px"></td><td><button class="btn" data-del="${i}">삭제</button></td></tr>`; }).join('')}
-      </table></div><p><button class="btn" id="addDuty">구간 추가</button> <span class="note">시간 합 ${fmt(tot, 2)} ${sec ? '초' : '%'} — 시간 비중 = 구간 시간 / 합 (정지·무부하 구간 포함 전체 경과 시간 기준) · ${Nm ? 'N·m로 입력한 값은 그대로 보관 (정격 토크를 바꿔도 유지)' : '% 값은 정격 토크 대비'} · 정지 구간은 회전수 0(피로 손상 없음), 유지 토크는 정적 판정 · 음수 rpm = 역회전</span></p>${dutyChart()}</div>`;
+      </table></div><p><button class="btn" id="addDuty">구간 추가</button> <button class="btn" id="impDuty" title="로봇팔 토크–각변위 사이트에서 저장한 CSV의 관절 출력 토크·각속도를 부하 스펙트럼으로 변환">로봇팔 CSV 불러오기</button> <span class="note">시간 합 ${fmt(tot, 2)} ${sec ? '초' : '%'} — 시간 비중 = 구간 시간 / 합 (정지·무부하 구간 포함 전체 경과 시간 기준) · ${Nm ? 'N·m로 입력한 값은 그대로 보관 (정격 토크를 바꿔도 유지)' : '% 값은 정격 토크 대비'} · 정지 구간은 회전수 0(피로 손상 없음), 유지 토크는 정적 판정 · 음수 rpm = 역회전</span></p>${dutyChart()}</div>`;
   },
   finder() {
     const st = R?.ctx?.stages || [];
@@ -1387,6 +1387,7 @@ const WB = {
   },
   case(m) { const b = m.querySelector('#cApply'); if (b) b.onclick = () => { E.applyCase(D, m.querySelector('#cPos').value + '-' + m.querySelector('#cAxis').value, R?.ratio); D.anim.rpm = D.req.rpm; changed(); }; },
   duty(m) {
+    const imp = m.querySelector('#impDuty'); if (imp && window.PGDDutyImportUI) imp.onclick = () => window.PGDDutyImportUI.open(D, changed);
     const a = m.querySelector('#addDuty'); if (a) a.onclick = () => { const l = { torque: 50, time: 10, rpm: 0, mode: 'rated' }; if (dutyUnits().torque === 'Nm') l.Tnm = +(D.req.Trated * .5).toPrecision(12); D.req.duty.push(l); changed(); };
     m.querySelectorAll('[data-dunit]').forEach(sl => sl.onchange = () => { setDutyUnit(sl.dataset.dunit, sl.value); changed(); });
     m.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { D.req.duty.splice(+b.dataset.del, 1); changed(); });
