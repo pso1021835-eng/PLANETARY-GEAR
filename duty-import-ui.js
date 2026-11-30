@@ -20,6 +20,7 @@
         <label class="f">토크 구간 수(부호별)<input type="number" id="diNT" value="12" min="2" max="50"></label>
         <label class="f">속도 구간 수(방향별)<input type="number" id="diNV" value="6" min="1" max="30"></label>
         <label class="f">정지 기준 (°/s)<input type="number" id="diStop" value="1" step="any"></label>
+        <label class="f">출력 베어링 외력<span><input type="checkbox" id="diExt" checked disabled> CSV 관절 반력으로 채우기</span></label>
       </div>
       <div id="diOut" class="note"></div>
       <p><button class="btn primary" id="diApply" type="button" disabled>표에 적용</button>
@@ -38,11 +39,14 @@
         const st = result.stats, Tr = D.req.Trated;
         $('diOut').innerHTML = `<p>기록 ${f(st.duration, 2)} s · ${st.samples} 표본 → <b>${result.duty.length}개 구간</b>${result.dropped ? ` (아주 짧은 칸 ${result.dropped}개는 가까운 구간에 합침)` : ''}.<br>
           최대 |토크| <b>${f(st.peak)} N·m</b>${Tr ? ` (정격의 ${f(st.peak / Tr * 100, 0)} %)` : ''} · RMS ${f(st.rms)} · 3제곱 평균 ${f(st.cubic)} N·m · 최대 각속도 ${f(st.vmaxDegS, 1)} °/s</p>
+          ${result.ext ? `<p>관절 반력(시뮬레이션 추정) 최대 Fr ${f(result.ext.peak.Fr, 0)} N · Fa ${f(result.ext.peak.Fa, 0)} N · M ${f(result.ext.peak.M, 2)} N·m → 정격 토크 기준 외력 Fr ${f(result.ext.Fr, 0)} N · Fa ${f(result.ext.Fa, 0)} N · M ${f(result.ext.M, 2)} N·m (외력 ∝ 관절 토크 가정). 구간별 외력 %는 세 성분 중 가장 큰 비율.</p>`
+            : '<p class="note">이 CSV에는 관절 반력 열이 없습니다 — 외력은 기존 값을 유지합니다 (로봇팔 사이트의 <b>감속기 판정 페이지</b>에서 저장한 CSV에 반력이 들어 있습니다).</p>'}
           ${Tr && st.peak > (D.req.Tpeak || Infinity) ? '<p class="warn">기록의 최대 토크가 현재 피크 토크 요구값보다 큽니다 — 1-2/1-3 요구 토크도 확인하세요.</p>' : ''}
           <div class="scroll" style="max-height:220px"><table><tr><th>구간</th><th>토크 N·m</th><th>시간 s</th><th>비중</th><th>회전</th><th>입력 rpm</th></tr>
           ${result.duty.map((r, i) => `<tr><td>${i + 1}</td><td>${f(r.Tnm)}</td><td>${f(r.time, 3)}</td><td>${f(r.time / st.duration * 100, 1)} %</td><td>${r.mode === 'stop' ? '정지' : '회전'}</td><td>${f(r.rpm, 0)}</td></tr>`).join('')}
           </table></div>
           <p class="note">수명 = 이 기록이 설계 수명(1-6) 동안 같은 비율로 반복된다는 가정의 Miner 누적 손상입니다. 짧은 기록은 실제 사용 비율을 대표하는지 확인하세요.</p>`;
+        $('diExt').disabled = !result.ext; if (!result.ext) $('diExt').checked = false;
         $('diApply').disabled = false;
       } catch (e) { $('diOut').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
     };
@@ -60,8 +64,8 @@
       } catch (e) { parsed = null; $('diOut').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
     };
     ['diJoint', 'diRatio', 'diNT', 'diNV', 'diStop'].forEach(id => $(id).onchange = preview);
-    $('diApply').onclick = () => { if (!result) return; prev = DI().applyToDesign(D, result); $('diUndo').disabled = false; changed(); $('diOut').insertAdjacentHTML('afterbegin', '<p class="ok">부하 스펙트럼 표에 적용했습니다.</p>'); };
-    $('diUndo').onclick = () => { if (!prev) return; D.req.duty = prev.duty; D.req.dutyUnits = prev.dutyUnits; prev = null; $('diUndo').disabled = true; changed(); };
+    $('diApply').onclick = () => { if (!result) return; prev = DI().applyToDesign(D, result, { setExt: $('diExt').checked }); $('diUndo').disabled = false; changed(); $('diOut').insertAdjacentHTML('afterbegin', '<p class="ok">부하 스펙트럼 표에 적용했습니다.</p>'); };
+    $('diUndo').onclick = () => { if (!prev) return; D.req.duty = prev.duty; D.req.dutyUnits = prev.dutyUnits; D.req.ext = prev.ext; prev = null; $('diUndo').disabled = true; changed(); };
     $('diClose').onclick = () => { dlg.close(); dlg.remove(); };
     dlg.showModal();
   }

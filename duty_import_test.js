@@ -63,4 +63,23 @@ assert.ok(L1.reversal, '역방향 하중 인식');
 const d3 = E.defaultDesign(); const before = JSON.stringify(d3.req.duty); const prev = DI.applyToDesign(d3, R);
 assert.equal(JSON.stringify(prev.duty), before);
 
+// 7. 관절 반력 열(감속기 판정 페이지 CSV) → 출력 베어링 외력 기준값·구간 %
+{
+  const h2 = head + ',joint_Fa_N,joint_Fr_N,joint_M_Nm'; const rw = [h2]; let tt = 0;
+  for (const [dur, q, v, fa, fr, m] of [[2.0, 12, 30, 40, 300, 6], [1.0, -6, -120, 20, 150, 3]]) for (let k = 0; k < dur / 0.001 - 0.5; k++) {
+    rw.push([tt.toFixed(4), 'j', 0, 0, 0, 0, v, q, q, 20, 0, 1, 0, 0, 0, 0, 'pos', 0, 0, 0, 0, fa, fr, m].join(',')); tt += 0.001;
+  }
+  const PW = DI.parseRobotCsv(rw.join(String.fromCharCode(10)));
+  assert.ok(PW.series.j.hasWrench, '반력 열 인식');
+  assert.ok(!P.series.joint_a.hasWrench, '반력 열 없는 CSV');
+  const RW = DI.toDuty(PW.series.j, { ratio: 4.5, Trated: 6 });   // 정격 6 N·m, 기록 최대 12 N·m → 기준 = 최대 반력 × 0.5
+  near(RW.ext.Fr, 150, 1e-6, 'Fr 기준'); near(RW.ext.M, 3, 1e-6, 'M 기준'); near(RW.ext.peak.Fr, 300, 1e-6, 'Fr 최대');
+  near(RW.duty.find(r => r.Tnm > 0).ext, 200, 1e-6, '최대 구간 ext % = 최대/기준');
+  near(RW.duty.find(r => r.Tnm < 0).ext, 100, 1e-6, '반 구간 ext %');
+  const dW = E.defaultDesign(); const prevW = DI.applyToDesign(dW, RW, { setExt: true });
+  assert.deepEqual(dW.req.ext, { Fr: 150, Fa: 20, M: 3 }); assert.deepEqual(prevW.ext, { Fr: 0, Fa: 0, M: 0 });
+  prep(dW); const RA = E.analyze(dW);
+  assert.ok(Number.isFinite(RA.outBearing.L10h), '출력 베어링 수명 계산');
+}
+
 console.log(`duty import: all passed (구간 ${R.duty.length}, 수명 ${L1.minLife.toFixed(1)} h, 지배 ${L1.gov?.mode || '-'})`);
