@@ -69,6 +69,8 @@ jobs:
         run: node duty_import_test.js
       - name: 실측 경도 곡선(모듈 비례) vs 표면 아래 전단
         run: node case_profile_test.js
+      - name: 검사 제원 Fp·Fα·Fβ (ISO 1328-1 식 형태)
+        run: node inspection_test.js
       - name: 문법 검사
         run: for f in *.js; do node --check "$f" || exit 1; done
 

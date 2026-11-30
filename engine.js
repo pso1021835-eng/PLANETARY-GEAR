@@ -36,6 +36,10 @@
       helixSlope: r1328((0.05 * Math.sqrt(d) + 0.35 * Math.sqrt(b) + 4) * s),
       helixForm: r1328((0.07 * Math.sqrt(d) + 0.45 * Math.sqrt(b) + 4) * s),
       runout: r1328(0.9 * (0.002 * d + 0.55 * Math.sqrt(d) + 0.7 * m + 12) * s),
+      // 검사 제원(ISO 1328-1:2013 형태, 원문 미확보 — KN-008): 누적 피치 Fp, 전체 치형 Fα = √(fHα²+ffα²), 전체 잇줄 Fβ = √(fHβ²+ffβ²)
+      cumPitch: r1328((0.002 * d + 0.55 * Math.sqrt(d) + 0.7 * m + 12) * s),
+      profileTotal: r1328(Math.hypot(0.4 * m + 0.001 * d + 4, 0.55 * m + 5) * s),
+      helixTotal: r1328(Math.hypot(0.05 * Math.sqrt(d) + 0.35 * Math.sqrt(b) + 4, 0.07 * Math.sqrt(d) + 0.45 * Math.sqrt(b) + 4) * s),
       d
     };
   }
