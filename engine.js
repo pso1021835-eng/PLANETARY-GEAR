@@ -1266,6 +1266,44 @@
     return { stages: st, total };
   }
 
+  // ============================================================ 효율 곡선 · 듀티 평균 손실 · 열평형 온도 (근사 · C등급)
+  // 손실 = 치합(efficiency(): Niemann Hv·μ) + 유성 니들 마찰 + 출력 베어링 마찰 + 기타(otherLoss %) + 씰 드래그(perf.sealTorque, 기본 0).
+  // 베어링 마찰 M = μb·P·d/2 (SKF 단순식, μb 니들 0.0025 · 크로스 롤러 0.003 — 가정값). 하우징 방열 Q = α·A·ΔT, α = perf.alphaHousing(기본 15 W/m²K 자연대류, 가정).
+  function lossAt(ctx, D, Tout, rpmIn) {
+    const eff = efficiency(ctx, D, Tout), r = evaluate(ctx, { Tout, rpm: rpmIn, cycles: () => 1e8 });
+    const wIn = Math.abs(rpmIn) * 2 * Math.PI / 60, Pout = Math.abs(Tout) * wIn / ctx.ratio;
+    const Pmesh = Pout * (1 / eff.total - 1);
+    let Pnb = 0;
+    ctx.stages.forEach(stg => {
+      const so = r.stages[stg.i], dpin = +stg.st.pin?.d || 5, wrel = so.planetRel * 2 * Math.PI / 60;
+      Pnb += stg.st.n * 0.0025 * so.pinForce * dpin / 2000 * wrel;                     // W (N·m·rad/s)
+    });
+    const ob = D.outBearing || {}, ext = D.req.ext || { Fr: 0, Fa: 0, M: 0 }, k = D.req.Trated ? Math.abs(Tout) / D.req.Trated : 0;
+    const P0 = ob.dp > 0 ? (ext.Fr + 2000 * ext.M / ob.dp + 0.44 * ext.Fa) * k : 0;
+    const wOut = wIn / ctx.ratio, Pob = ob.dp > 0 ? 0.003 * P0 * ob.dp / 2000 * wOut : 0;
+    const Pseal = (+D.perf?.sealTorque || 0) * wOut;
+    const Pin = Pout + Pmesh + Pnb + Pob + Pseal;
+    return { Pin, Pout, Ploss: Pin - Pout, eta: Pin > 0 ? Pout / Pin : NaN, parts: { mesh: Pmesh, needle: Pnb, outBearing: Pob, seal: Pseal } };
+  }
+  function thermal(ctx, D) {
+    const Tr = D.req.Trated, n = D.req.rpm;
+    const curve = [0.1, 0.25, 0.5, 1].map(fr => ({ frac: fr, ...lossAt(ctx, D, Tr * fr, n) }));
+    // housing surface (가정): OD = 요구 외경 또는 링 이뿌리원 + 2·(2m + 3 mm), 길이 = 요구 길이 또는 Σ치폭 + 10 mm/단
+    const ring = ctx.stages[0].geo.parts[2];
+    const OD = D.req.Dmax > 0 ? D.req.Dmax : Math.abs(ring.df) + 2 * (2 * ctx.stages[0].st.m + 3);
+    const L = D.req.Lmax > 0 ? D.req.Lmax : ctx.stages.reduce((a, s) => a + s.geo.meshes[0].b + 10, 0);
+    const A = (Math.PI * OD * L + 2 * Math.PI * OD * OD / 4) / 1e6;                     // m²
+    const alpha = +D.perf?.alphaHousing || 15, amb = +D.perf?.ambient || 25;
+    // duty-averaged loss over rotating levels (time weights incl. stops): uses the duty table (e.g. 로봇팔 CSV 불러오기)
+    const levels = dutyLevels(D);
+    let Pavg = 0;
+    for (const l of levels) { if (!l.rotating || !l.loaded) continue; Pavg += lossAt(ctx, D, l.T, l.rpm).Ploss * l.frac; }
+    const Prated = curve[curve.length - 1].Ploss;
+    return { curve, Prated, Pduty: Pavg, A, OD, L, alpha, ambient: amb,
+      dTrated: Prated / (alpha * A), dTduty: Pavg / (alpha * A), Trated: amb + Prated / (alpha * A), Tduty: amb + Pavg / (alpha * A),
+      src: '근사 · 치합 Niemann·μ 모델 + 베어링 μ·P·d/2(가정 μ) + 기타 손실 % · 하우징 자연대류 α 가정(모터 발열 미포함)' };
+  }
+
   // Reverse power flow with the ring held. In the carrier frame the ring drives
   // P→S. Willis gives ωs/ωc=1+k, and |Tr/Ts|=k/η0 (Actuators 15(7), 396, eq. 16).
   function backdriveMeshEfficiency(k, eta0) {
@@ -1472,21 +1510,47 @@
     const meshMargins = st.flatMap(s => s.jt.map((v, j) => ({ stage: s.stage, mesh: j ? '유성–링' : '선–유성', min: s.jtRange ? s.jtRange[j][0] : v })));
     return { stages: st, meshMargins, ok: meshMargins.every(m => m.min >= 0) && am(outMax) <= D.req.backlashMax, arcmin: am(out), range: [am(outMin), am(outMax)] };
   }
-  function stiffness(ctx, D) {
-    // gear-mesh + pin compliance only (housing, carrier, bearings not included) at rated torque
-    const r = evaluate(ctx, { Tout: D.req.Trated, rpm: D.req.rpm, cycles: () => 1e8 });
-    let c = 0, ratioAfter = 1;
+  // needle (full-complement) bearing geometry: explicit fields, else parsed from the name "Ø1.5×4.6 × 16"
+  function needleGeom(br) {
+    if (!br) return null;
+    if (br.Dw > 0 && br.Lw > 0 && br.Z > 0) return { Dw: +br.Dw, Lw: +br.Lw, Z: +br.Z };
+    const m = /Ø\s*([\d.]+)\s*×\s*([\d.]+)\s*×\s*(\d+)/.exec(br.name || '');
+    return m ? { Dw: +m[1], Lw: +m[2], Z: +m[3] } : null;
+  }
+  // radial secant stiffness of a needle/roller bearing (N/mm) at radial load F: Qmax = 4.08·F/Z, δ = 7.68e-5·Qmax^0.9/Lw^0.8 (Palmgren, line contact both races)
+  function needleRadialK(g, F) { if (!g || !(F > 0)) return Infinity; const Q = 4.08 * F / g.Z, dl = 7.68e-5 * Q ** 0.9 / g.Lw ** 0.8; return F / dl; }
+  function stiffnessAt(ctx, D, Tout) {
+    // gear mesh + pin bending + planet needle bearing (radial, secant) + carrier windup, in series; ring/housing and output bearing excluded
+    const r = evaluate(ctx, { Tout, rpm: D.req.rpm, cycles: () => 1e8 });
+    let c = 0, ratioAfter = 1, needleMissing = false;
     const per = [...ctx.stages].reverse().map(stg => {
       const so = r.stages[stg.i], a = stg.geo.meshes[0].center, n = stg.st.n;
       const keff = so.ktan * 1000;                  // N/mm, planet tangential incl. pin
       const Kmesh = n * keff * a * a / 1000;        // N·m/rad at carrier (meshes + pins)
-      const Kc = 1 / (1 / Kmesh + 1 / so.car.ktor);  // + carrier web windup
+      const g = needleGeom(stg.st.bearing), cnt = Math.max(1, stg.st.bearing?.count || 1);
+      const kn = g ? needleRadialK(g, so.pinForce / cnt) * cnt : Infinity;   // N/mm per planet (bearings in parallel)
+      if (!g) needleMissing = true;
+      const Knb = Number.isFinite(kn) ? n * kn * a * a / 1000 : Infinity;
+      const Kc = 1 / (1 / Kmesh + 1 / Knb + 1 / so.car.ktor);
       c += 1 / (Kc * ratioAfter ** 2);
       ratioAfter *= stg.geo.ratio;
-      return { stage: stg.i + 1, Kc, Kmesh, Kcar: so.car.ktor };
+      return { stage: stg.i + 1, Kc, Kmesh, Knb, Kcar: so.car.ktor };
     }).reverse();
-    const K = 1 / c; // N·m/rad at output
-    return { stages: per, NmPerArcmin: K * Math.PI / (180 * 60) };
+    return { K: 1 / c, stages: per, needleMissing };
+  }
+  function stiffness(ctx, D) {
+    const am = K => K * Math.PI / (180 * 60);
+    const main = stiffnessAt(ctx, D, D.req.Trated);
+    // load dependence (mesh stiffness & needle contact are nonlinear): 10 %, 25 %, 50 %, 100 % rated
+    const atLoad = [0.1, 0.25, 0.5, 1].map(fr => ({ frac: fr, NmPerArcmin: am(stiffnessAt(ctx, D, D.req.Trated * fr).K) }));
+    // lost motion ≈ backlash + elastic windup over ±3 % rated torque (근사, 히스테리시스·마찰 미포함)
+    const K3 = stiffnessAt(ctx, D, D.req.Trated * 0.03).K, wind = 2 * 0.03 * D.req.Trated / K3 * 180 / Math.PI * 60;
+    const bl = backlash(ctx, D);
+    // legacy value (mesh + pin + carrier only) kept for comparison
+    let c0 = 0, rA = 1; [...main.stages].reverse().forEach((s, j) => { const Kc0 = 1 / (1 / s.Kmesh + 1 / s.Kcar); const stg = ctx.stages[ctx.stages.length - 1 - j]; c0 += 1 / (Kc0 * rA ** 2); rA *= stg.geo.ratio; });
+    return { stages: main.stages, NmPerArcmin: am(main.K), NmPerArcminMeshPinCarrier: am(1 / c0), atLoad,
+      lostMotion: { arcmin: [bl.range[0] + wind, bl.range[1] + wind], windupArcmin: wind, backlashArcmin: bl.range, def: '백래시 + ±3 % 정격 토크 탄성 변형 (근사)' },
+      needleMissing: main.needleMissing, src: '근사 · 치합(ISO 6336-1 c′·cγ) + 핀 굽힘 + 니들 접촉(Palmgren) + 캐리어; 링·하우징·출력 베어링 미포함' };
   }
 
   // ------------------------------------------------------------ Monte Carlo (virtual validation)
@@ -1617,6 +1681,7 @@
       if (wm < 100) out.warns.push(`ISO 방법 C 저하중 영역: 정격 Fm/b 최소 ${wm.toFixed(0)} N/mm < 100 N/mm — 공차(µm)가 치 처짐보다 커서 KHβ·KHα${D.loads.kgMode === 'model' ? '·Kγ(모델)' : ''}가 하중이 낮을수록 커집니다. 소형 감속기에서는 실측보다 크게 보수적이므로 오차 0 기준 용량과 함께 보세요 (basisBand).`);
     }
     out.eff = efficiency(ctx, D, D.req.Trated);
+    try { out.thermal = thermal(ctx, D); } catch (e) { out.thermal = { error: String(e.message || e) }; }
     out.backlash = backlash(ctx, D);
     out.tooth = toothData(ctx);
     out.stiffness = stiffness(ctx, D);

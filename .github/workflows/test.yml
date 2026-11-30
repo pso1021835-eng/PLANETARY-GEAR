@@ -71,6 +71,8 @@ jobs:
         run: node case_profile_test.js
       - name: 검사 제원 Fp·Fα·Fβ (ISO 1328-1 식 형태)
         run: node inspection_test.js
+      - name: 니들 포함 비틀림 강성·로스트모션·효율 곡선·열평형 (근사)
+        run: node stiffness_thermal_test.js
       - name: 문법 검사
         run: for f in *.js; do node --check "$f" || exit 1; done
 

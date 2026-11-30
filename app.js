@@ -1259,9 +1259,20 @@ const W = {
   },
   eff() {
     if (!R?.eff) return '';
-    return `<div class="card"><h3>효율 (정격) ${fmt(R.eff.total * 100, 1)} %</h3>
+    return W.thermalCard() + `<div class="card"><h3>효율 (정격) ${fmt(R.eff.total * 100, 1)} %</h3>
       <table><tr><th>단</th><th>썬–유성</th><th>유성–링</th><th>기어만</th><th>단 효율</th></tr>${R.eff.stages.map(s => `<tr><td>${s.stage}단</td><td>${fmt(s.etaMesh[0] * 100, 2)}</td><td>${fmt(s.etaMesh[1] * 100, 2)}</td><td>${fmt(s.gear * 100, 2)}</td><td>${fmt(s.eta * 100, 2)}</td></tr>`).join('')}</table>
       <p class="note">치합 손실: Ohlendorf 손실계수 HV × μ. 고정 링·썬 입력 유성 효율식. '기어만'이 KISSsoft 치합 효율 ηz에 대응하고, '단 효율'은 기타 손실 ${fmt(D.perf.otherLoss, 1)} %/단(베어링·씰·교반)을 더 뺀 값입니다. HV는 KISSsoft와 같고 μ 모델(ISO/TR 14179-2)은 KISSsoft의 Niemann μ보다 낮게 나옵니다.</p></div>`;
+  },
+  thermalCard() {
+    const T = R?.thermal; if (!T || T.error) return T?.error ? `<p class="bad">열 계산 오류: ${esc(T.error)}</p>` : '';
+    return `<div class="card"><h3>효율 곡선 · 열평형 온도 <span class="srcchip">근사</span></h3>
+      <table><tr><th>정격 대비</th>${T.curve.map(c => `<th>${fmt(c.frac * 100, 0)} %</th>`).join('')}</tr>
+      <tr><td>효율</td>${T.curve.map(c => `<td>${fmt(c.eta * 100, 1)} %</td>`).join('')}</tr>
+      <tr><td>손실 W (치합/니들/출력 베어링)</td>${T.curve.map(c => `<td>${fmt(c.Ploss, 1)} (${fmt(c.parts.mesh, 1)}/${fmt(c.parts.needle, 1)}/${fmt(c.parts.outBearing, 1)})</td>`).join('')}</tr></table>
+      <table><tr><td>방열 면적 (외경 ${fmt(T.OD, 0)} × 길이 ${fmt(T.L, 0)} mm, 가정)</td><td>${fmt(T.A * 1e4, 1)} cm²</td></tr>
+      <tr class="${T.Trated > 100 ? 'bad' : ''}"><td>정격 연속 운전 평형 온도 (주위 ${T.ambient} °C, α ${T.alpha} W/m²K)</td><td>${fmt(T.Trated, 0)} °C</td></tr>
+      <tr class="${T.Tduty > 100 ? 'bad' : ''}"><td>부하 스펙트럼 평균 손실 ${fmt(T.Pduty, 1)} W → 평형 온도</td><td><b>${fmt(T.Tduty, 0)} °C</b></td></tr></table>
+      <p class="note">${esc(T.src)}. 로봇 관절은 간헐 운전이 보통이므로 '부하 스펙트럼'(로봇팔 CSV 불러오기)으로 평균 손실을 보는 것이 현실적입니다. 실제로는 로봇 구조로의 전도 방열이 더해져 온도는 이보다 낮습니다.</p></div>`;
   },
   bl() {
     if (!R?.backlash) return '';
@@ -1270,9 +1281,12 @@ const W = {
       ${R.backlash.meshMargins.map(m => `<tr class="${m.min < 0 ? 'bad' : ''}"><td>${m.stage}단 ${m.mesh} · 최소 여유</td><td>${fmt(m.min, 2)} µm · ${m.min < 0 ? '간섭 가능' : '충족'}</td></tr>`).join('')}
       <tr><td>출력축 최대 백래시</td><td>${fmt(R.backlash.range[1], 2)} / 허용 ${fmt(D.req.backlashMax, 2)} arcmin</td></tr>
       ${R.backlash.stages.map(s => `<tr><td>${s.stage}단 기여 (출력축 환산)</td><td>${fmt(s.arcminOut, 2)} arcmin</td></tr>`).join('')}
-      <tr><td>비틀림 강성 (치합 + 핀 + 캐리어)</td><td>${fmt(R.stiffness.NmPerArcmin, 2)} N·m/arcmin</td></tr>
-      ${R.stiffness.stages.map(s => `<tr><td>${s.stage}단 캐리어 기준 · 치합+핀 / 캐리어</td><td>${fmt(s.Kmesh * Math.PI / 10800, 1)} / ${Number.isFinite(s.Kcar) ? fmt(s.Kcar * Math.PI / 10800, 1) : '강체'} N·m/′</td></tr>`).join('')}</table>
-      <p class="note">하우징·출력 베어링 비틀림, 저토크 비선형 영역은 뺀 값입니다.</p></div>`;
+      <tr><td>비틀림 강성 (치합 + 핀 + 니들 + 캐리어) <span class="srcchip">근사</span></td><td><b>${fmt(R.stiffness.NmPerArcmin, 2)} N·m/arcmin</b>${R.stiffness.needleMissing ? ' <span class="warn">니들 치수 미상 — 니들 미포함</span>' : ''}</td></tr>
+      <tr><td>참고: 니들 제외 (이전 계산)</td><td>${fmt(R.stiffness.NmPerArcminMeshPinCarrier, 2)} N·m/arcmin</td></tr>
+      ${R.stiffness.stages.map(s => `<tr><td>${s.stage}단 캐리어 기준 · 치합+핀 / 니들 / 캐리어</td><td>${fmt(s.Kmesh * Math.PI / 10800, 1)} / ${Number.isFinite(s.Knb) ? fmt(s.Knb * Math.PI / 10800, 1) : '—'} / ${Number.isFinite(s.Kcar) ? fmt(s.Kcar * Math.PI / 10800, 1) : '강체'} N·m/′</td></tr>`).join('')}
+      <tr><td>토크별 강성 (10 / 25 / 50 / 100 % 정격)</td><td>${(R.stiffness.atLoad || []).map(a => fmt(a.NmPerArcmin, 1)).join(' / ')} N·m/arcmin</td></tr>
+      ${R.stiffness.lostMotion ? `<tr><td>로스트 모션 (백래시 + ±3 % 정격 탄성) <span class="srcchip">근사</span></td><td>${fmt(R.stiffness.lostMotion.arcmin[0], 2)}~${fmt(R.stiffness.lostMotion.arcmin[1], 2)} arcmin</td></tr>` : ''}</table>
+      <p class="note">니들 접촉 강성(Palmgren 선접촉)·치합 강성의 하중 의존을 반영했습니다. 링·하우징·출력 베어링 비틀림, 마찰 히스테리시스는 뺀 값입니다(근사).</p></div>`;
   },
   mc() {
     return `<div class="card"><h3>몬테카를로 실행</h3><p><button class="btn primary" id="runMC">가상 검증 실행</button></p><div class="prog"><i id="prog"></i></div><div id="mcOut">${mcHTML()}</div></div>`;
